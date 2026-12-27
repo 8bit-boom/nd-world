@@ -4,7 +4,7 @@
 //! stopped meanwhile is dropped. The words and readers are in `entity_steps.rs`.
 use super::entity_draft::{self, Draft};
 use super::entity_steps::{self as steps, Style};
-use super::{agent, drafts, light, prose};
+use super::{agent, drafts, entity_ask, light, prose};
 use crate::ai::Backend;
 use crate::config::Config;
 use axum::body::Body;
@@ -141,7 +141,8 @@ fn refuse(db: &Connection, wid: i64, d: &Draft, step: &str, field: &str, how: &s
             let at = d.run.get("cut_in").and_then(Value::as_str).unwrap_or("body");
             d.text(at).trim().is_empty().then_some("There is no text to continue")
         }
-        "write" if how.is_empty() => ["name", "summary", "body"].iter().all(|k| d.text(k).trim().is_empty()).then_some("Write a few words about what you want to make first").filter(|_| d.idea.trim().is_empty()),
+        "write" if how.is_empty() => ["name", "summary", "body"].iter().all(|k| d.text(k).trim().is_empty()).then_some("Write a few words about what you want to make first").filter(|_| d.idea.trim().is_empty() && entity_ask::answered_text(d).is_none()),
+        "questions" => entity_ask::refuse(d, how),
         "field" => {
             if !steps::HOWS.contains(&how) {
                 return Some("how must be suggest, improve, shorter, longer or fix");
@@ -153,7 +154,7 @@ fn refuse(db: &Connection, wid: i64, d: &Draft, step: &str, field: &str, how: &s
     }
 }
 
-/// `POST …/entity-drafts/{did}/run` `{step: write|field, field?, how?, wish?}`: 202 and the draft; 409 while a step runs; 503 without an AI
+/// `POST …/entity-drafts/{did}/run` `{step: questions|write|field, field?, how?, wish?, keep?}`: 202 and the draft; 409 while a step runs; 503 without an AI
 pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<String, Value>, lang: String) -> Response<Body> {
     let text = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let (step, field, how, wish) = (text("step"), text("field"), text("how"), text("wish"));
@@ -170,7 +171,7 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64,
         return super::detail(StatusCode::SERVICE_UNAVAILABLE, "The database is busy; try again");
     }
     let started = (|| -> Result<i64, (StatusCode, &'static str)> {
-        let d = entity_draft::fetch(db, wid, pid, did).ok_or((StatusCode::NOT_FOUND, "No such draft in this project"))?;
+        let mut d = entity_draft::fetch(db, wid, pid, did).ok_or((StatusCode::NOT_FOUND, "No such draft in this project"))?;
         if d.status != "open" {
             return Err((StatusCode::CONFLICT, "This draft has already made its entity"));
         }
@@ -181,6 +182,11 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64,
             return Err((StatusCode::BAD_REQUEST, why));
         }
         let failed = (StatusCode::INTERNAL_SERVER_ERROR, "Could not start the step");
+        if step == "questions" {
+            if let Some(picks) = input.get("keep") {
+                entity_ask::keep(db, &mut d, picks).map_err(|_| (StatusCode::BAD_REQUEST, "The answers on the card do not fit its questions"))?;
+            }
+        }
         let jid = agent::insert_job(db, wid, pid, PLAYBOOK, &json!([{"step": step, "detail": "Entities tab"}]), &json!({"draft": did, "goal": d.text("name")})).ok_or(failed)?;
         let mut run = json!({"job_id": jid, "step": step, "field": field, "how": how, "wish": wish, "state": "running", "phase": "text", "started": super::now_secs()});
         if how == "continue" {
@@ -228,8 +234,8 @@ fn commit(cfg: &Config, q: &Request, change: impl FnOnce(&Connection, &mut Draft
     };
     change(&db, &mut d);
     let ok = db.execute(
-        "UPDATE ai_entity_drafts SET fields_json=?1, offers_json=?2, undo_json=?3, run_json=?4, updated_at=?5 WHERE id=?6",
-        params![Value::Object(d.fields).to_string(), Value::Object(d.offers).to_string(), Value::Object(d.undo).to_string(), Value::Object(d.run).to_string(), super::now_secs(), q.did],
+        "UPDATE ai_entity_drafts SET fields_json=?1, offers_json=?2, undo_json=?3, run_json=?4, updated_at=?5, ask_json=?7 WHERE id=?6",
+        params![Value::Object(d.fields).to_string(), Value::Object(d.offers).to_string(), Value::Object(d.undo).to_string(), Value::Object(d.run).to_string(), super::now_secs(), q.did, Value::Object(d.ask).to_string()],
     ).is_ok() && db.execute_batch("COMMIT").is_ok();
     if !ok {
         let _ = db.execute_batch("ROLLBACK");
@@ -391,7 +397,10 @@ async fn run(cfg: Config, q: Request) {
         let Some(db) = super::writes::open(&cfg) else { return };
         (crate::ai::backend(&db), crate::ai::import_model_choice(&cfg, ""))
     };
-    let Some(backend) = backend else { return fail(&cfg, &q, NOT_READY) };
+    let Some(backend) = backend else {
+        // the questions have a built-in set, so they never end without a card
+        return if q.step == "questions" { questions(&cfg, &q, None).await } else { fail(&cfg, &q, NOT_READY) };
+    };
     let name = crate::ai::resolve_model(&backend, &asked).await.0;
     super::refresh_levels(&backend, &name).await;
     let model = {
@@ -403,6 +412,7 @@ async fn run(cfg: Config, q: Request) {
         Model { backend, name, tier, wide, window }
     };
     match (q.step.as_str(), q.how.as_str()) {
+        ("questions", _) => questions(&cfg, &q, Some(&model)).await,
         ("write", "continue") => continue_writing(&cfg, &q, &model).await,
         ("write", _) => write(&cfg, &q, &model).await,
         _ => field(&cfg, &q, &model).await,
@@ -423,6 +433,25 @@ fn kind_of(db: &Connection, wid: i64, d: &Draft) -> String {
         return chosen;
     }
     super::create_ctx::kind_hint_of(db, wid, &d.idea).unwrap_or_default()
+}
+
+/// Step "questions" (4.1): the model's questions, or the built-in ones; it never fails for what the model said
+async fn questions(cfg: &Config, q: &Request, m: Option<&Model>) {
+    let tier = m.map_or(light::Tier::Large, |m| m.tier);
+    let (user, kind, ru, style) = {
+        let Some((db, d, style)) = draft_and_style(cfg, q) else { return };
+        let kind = kind_of(&db, q.wid, &d);
+        let query = format!("{} {}", d.idea, d.text("name"));
+        let ru = style.language.contains("Russian");
+        let world = m.map(|m| steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window)).unwrap_or_default();
+        (entity_ask::request(&d, &kind, &world, tier, &style, ru), kind, ru, style)
+    };
+    let model = entity_ask::Model { backend: m.map(|m| &m.backend), name: m.map_or("", |m| &m.name), window: m.map_or(0, |m| m.window) };
+    let found = entity_ask::ask_model(&model, &user, &style.language, steps::temperature(&style), &|| wanted(cfg, q.jid)).await;
+    commit(cfg, q, |db, d| {
+        let note = entity_ask::apply(db, q.wid, d, found, &kind, &q.how, tier, ru);
+        finish(db, q, d, false, "body", note);
+    });
 }
 
 /// Step "write" (4.3): the text first, saved as soon as it is there; then one request that reads tags, connections and the template's fields out of it

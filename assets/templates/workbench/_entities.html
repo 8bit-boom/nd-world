@@ -23,6 +23,7 @@
     <div id="wb-ent-work">
       <div class="wb-ent-steps" role="group" aria-label="Steps">
         <button type="button" class="new-chat-btn" data-ent-step="idea">Idea</button>
+        <button type="button" class="new-chat-btn" data-ent-step="questions">Questions</button>
         <button type="button" class="new-chat-btn" data-ent-step="form">Form</button>
         <button type="button" class="new-chat-btn" data-ent-step="preview">Preview</button>
       </div>
@@ -72,12 +73,28 @@
               <option value="ru">Russian</option>
             </select>
           </div>
+          <div class="wb-ent-field">
+            <label for="wb-ent-set-questions">Ask me questions</label>
+            <select id="wb-ent-set-questions" class="wb-input" data-ent-setting="questions">
+              <option value="true">Questions first</option>
+              <option value="false">No questions</option>
+            </select>
+          </div>
         </details>
         <div class="wb-ent-actions">
+          <button type="button" class="save-chat-btn wb-ent-primary" id="wb-ent-askq">Ask me questions first</button>
           <button type="button" class="save-chat-btn wb-ent-primary" id="wb-ent-write">Write it now</button>
           <button type="button" class="new-chat-btn" id="wb-ent-by-hand">Fill in by hand</button>
         </div>
         <p class="wb-ent-off" id="wb-ent-off" hidden><span id="wb-ent-off-why"></span> <a href="/settings?tab=system#llm-api-key">AI settings</a></p>
+      </section>
+
+      <section id="wb-ent-questions" aria-label="Questions" hidden>
+        <p class="wb-ent-off" id="wb-ent-q-note" hidden></p>
+        <p id="wb-ent-q-state" role="status" hidden></p>
+        <div id="wb-ent-q-card"></div>
+        <p id="wb-ent-q-error" role="alert" hidden></p>
+        <div class="wb-ent-actions" id="wb-ent-q-buttons"></div>
       </section>
 
       <div class="wb-ent-columns" id="wb-ent-columns">

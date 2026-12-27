@@ -179,6 +179,7 @@ const CEIL_ENT_WRITE: usize = 850;
 const CEIL_ENT_FIELD: usize = 680;
 const CEIL_ENT_NAME: usize = 650;
 const CEIL_ENT_FACTS: usize = 220;
+const CEIL_ENT_ASK: usize = 450;
 const CREATE: &str = "Create a new NPC who works at the north gate.";
 const PASTE: &str = "Write the entity text for the Iron Guild.";
 const RU: &str = "Опиши новую фракцию в гавани";
@@ -291,6 +292,12 @@ async fn entities_tab_prompts_stay_within_their_ceilings() {
             }
             wait_for_jobs(&db).await;
         }
+        // each tier asks a draft that has no questions yet
+        let new = r.call("POST", "/api/ai/projects/11/entity-drafts", Some(json!({"idea": "a harbour pilot who owes the Iron Guild", "kind": "character"}))).await["draft"]["id"].as_i64().unwrap();
+        let sent = r.job(&format!("/api/ai/projects/11/entity-drafts/{new}/run"), json!({"step": "questions"}), 1).await;
+        let label: &'static str = Box::leak(format!("Entity questions, {tier}").into_boxed_str());
+        rows.push((row(label, &sent), limited.then_some(CEIL_ENT_ASK), None));
+        wait_for_jobs(&db).await;
     }
     print(&rows);
     for (row, ceiling, _) in &rows {

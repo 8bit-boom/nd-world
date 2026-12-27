@@ -239,7 +239,7 @@ Added functions: `d(sides)`, `roll("4d6kh3")` (a map with `total` and `detail`),
   and `…/apply-many` (a report per id). The page (`workbench-review.js` on `workbench-drafts.js`) groups drafts by kind, shows duplicate badges with
   "Merge into #id instead" / "Keep as new", a diff for updates, an edit form, and a bar that applies or discards the ticked ones and says which failed and why.
 
-## The Entities tab (docs/ENTITIES_TAB_PLAN.md, passes 1 and 2)
+## The Entities tab (docs/ENTITIES_TAB_PLAN.md, passes 1 to 3)
 
 Workbench → **Entities** makes one entity at a time, filled in by hand or with the AI's help. A draft is kept on the server
 (table `ai_entity_drafts`, routes `/api/ai/projects/{pid}/entity-drafts…`) and saved while typing, each field with its own revision, so two devices cannot silently overwrite
@@ -249,6 +249,7 @@ note becomes a hidden note on it, and **Undo** removes it and opens the draft ag
 **AI steps** (`world_workbench/entity_run.rs`, prompts and readers in `entity_steps.rs`). **Write it now** asks for the whole entry as plain Markdown, puts the text into name, summary, description and GM note, then reads kind, tags, relations and template fields with one schema-bound request (as `prose.rs` does).
 **✨** beside a field offers Suggest, Improve, Shorter, Longer, Fix language and a wish of your own. The AI fills only empty fields; for a field with text it leaves a suggestion (Use instead / Add below / Dismiss, then one Undo). A `[gmonly]` part is never sent and comes back where it was.
 A step is an `ai_project_jobs` row (playbook `entity_step`): one per draft, `POST …/run`, `…/stop`, `…/offer`; the page asks for the draft every second while it runs, so a reload picks it up again. Failed steps are listed with the jobs, finished ones are not. An answer cut at the length limit keeps its complete part and offers **Continue writing**.
+**Questions** (`world_workbench/entity_ask.rs`, page `static/js/workbench-entities-ask.js`). **Ask me questions first** shows up to three questions (two on small models) with clickable options, the Chat's card. Several answers, own text, "You decide" and **Skip questions** are there on every card; **Ask others** / **Ask more questions** works twice per draft. When the model gives prose, too few options or fails, a built-in set for the kind (English or Russian) takes its place and says so. Answers go to **Write it now** as facts to keep; the field ✨ helpers do not get them. Half-picked answers that were not sent are kept in this browser only. `POST …/entity-drafts/{did}/answers`.
 Creativity, description length and language are kept per project (`wb_settings_json.entity_tab`), apart from the Chat's options. Without a model server the form works as before. Tested against a scripted Studio only, not a real model.
 
 ## A theme in an answer: the `nd-theme` block (TH-14)

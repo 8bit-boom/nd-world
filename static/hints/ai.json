@@ -69,6 +69,7 @@
         {"title": {"en": "Entities", "ru": "Записи"}, "open": "#wb-ent:not([style*=\"none\"])", "items": [
           {"en": "One draft makes one entity. Give a name and a kind, fill the rest by hand, and press Create.", "ru": "Один черновик — одна запись. Укажите имя и тип, заполните остальное и нажмите «Create»."},
           {"en": "“Write it now” asks the AI for the whole entry from your idea. ✨ beside a field helps with that one field.", "ru": "«Write it now» просит ИИ написать всю запись по идее. ✨ у поля помогает только с ним."},
+          {"en": "“Ask me questions first” shows up to three questions to click, or to skip. The writing keeps your answers.", "ru": "«Ask me questions first» задаёт до трёх вопросов с вариантами, их можно пропустить. Ответы учитываются при написании."},
           {"en": "The AI fills only empty fields. For a field with text it makes a suggestion: use it, add it below or dismiss it.", "ru": "ИИ заполняет только пустые поля. Где есть текст, он лишь предлагает: взять, добавить ниже или отклонить."},
           {"en": "Drafts save as you type and wait in the list. The preview can also show what a player would see.", "ru": "Черновики сохраняются по мере ввода и ждут в списке. Предпросмотр умеет показать вид для игрока."},
           {"warn": true, "en": "Deleting a draft cannot be undone. Entities already made are not touched.", "ru": "Удаление черновика не отменить. Уже созданные записи не меняются."},

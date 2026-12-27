@@ -194,3 +194,58 @@ test('a step that wrote meanwhile is taken in; typing and an older answer are no
   assert.deepEqual(r.queue.merge({ fields: { summary: { v: '', rev: 0 } } }), [], 'an answer from before the step');
   assert.equal(r.queue.value('summary'), 'AI summary');
 });
+
+// ── pass 3: questions ──
+const A = require('../../../static/js/workbench-ask.js');
+
+// a card as the page has it, as far as `values` reads it: which inputs are ticked, what is typed
+function fakeForm(state) {
+  const input = (value) => ({ value, checked: true });
+  return {
+    querySelectorAll: (sel) => { const id = /data-q="([^"]+)"/.exec(sel)[1]; return ((state[id] || {}).picked || []).map(input); },
+    querySelector: (sel) => {
+      const m = /name="([odr])-([^"]+)"/.exec(sel);
+      if (!m) return null;
+      const s = state[m[2]] || {};
+      return m[1] === 'o' ? { value: s.other || '' } : { checked: !!(m[1] === 'd' ? s.decide : s.remember) };
+    },
+  };
+}
+
+test('values reads radio, several, own text and "you decide" off a card', () => {
+  const ask = { questions: ['one', 'many', 'text', 'you', 'none'].map((id) => ({ id })) };
+  const got = A.values(fakeForm({ one: { picked: ['A'] }, many: { picked: ['A', 'B'] }, text: { other: 'my own' }, you: { decide: true, picked: ['A'] } }), ask);
+  assert.deepEqual(got.map((v) => v.choices), [['A'], ['A', 'B'], [], ['A'], []]);
+  assert.equal(got[2].other, 'my own');
+  const body = A.collect(got, ' short ');
+  assert.deepEqual(body.answers[1].choices, ['A', 'B']);
+  assert.deepEqual(body.answers[3], { id: 'you', choices: [], other: '', decide: true });
+  assert.equal(body.note, 'short');
+});
+
+test('a card drawn again keeps several answers ticked', () => {
+  const ask = { questions: [{ id: 'q', header: 'h', question: 'Which?', multi: false, options: [{ label: 'A', recommended: true }, { label: 'B' }] }] };
+  const html = A.cardHtml(ask, { answers: { items: [{ id: 'q', choices: ['A', 'B'], other: '' }] }, change: true, noRemember: true });
+  assert.equal((html.match(/type="checkbox" name="q-q" value="[AB]" data-n="\d" checked/g) || []).length, 2);
+  assert.ok(!html.includes('name="r-q"'), 'no "remember" on the Entities tab');
+  assert.match(A.cardHtml(ask, { skipLabel: 'Skip questions' }), /wb-ask-skip">Skip questions</);
+});
+
+test('where the Questions step stands', () => {
+  const card = { ask: { questions: [{ id: 'q' }] }, status: 'open' };
+  const running = { state: 'running', step: 'questions' };
+  assert.equal(E.askState(undefined, {}), 'none');
+  assert.equal(E.askState({}, running), 'thinking');
+  assert.equal(E.askState({}, { state: 'running', step: 'write' }), 'none');
+  assert.equal(E.askState(card, running), 'open', 'the old card stays while others are thought of');
+  assert.equal(E.askState(Object.assign({}, card, { status: 'answered' }), {}), 'answered');
+  assert.equal(E.askState({ status: 'skipped' }, {}), 'skipped');
+  assert.equal(E.askState({}, { state: 'failed', step: 'questions' }), 'none');
+  assert.equal(E.runView({ state: 'running', step: 'questions', seconds: 3 }).text, 'Thinking of questions…');
+});
+
+test('"Ask others" keeps what the GM picked, not what was only preselected', () => {
+  const values = [{ id: 'a', choices: ['X', 'Y'], other: '' }, { id: 'b', choices: ['preselected'], other: '' }, { id: 'c', choices: ['preselected'], other: '' }];
+  const got = E.picks(values, { a: true }, { items: [{ id: 'c', choices: ['sent'], other: '' }] });
+  assert.deepEqual(got, [values[0], { id: 'c', choices: ['sent'], other: '' }]);
+});

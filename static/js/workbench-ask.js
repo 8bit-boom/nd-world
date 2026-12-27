@@ -77,7 +77,9 @@
       const out = q.optional ? optParts : parts;
       const qid = esc(q.id);
       const given = answerOf(opts.answers, q.id);
-      const type = q.multi ? "checkbox" : "radio";
+      // several answers already given (the GM ticked "Allow several") stay ticked when the card is drawn again
+      const several = !!q.multi || !!(given && Array.isArray(given.choices) && given.choices.length > 1);
+      const type = several ? "checkbox" : "radio";
       out.push('<fieldset class="wb-ask-q" data-q="' + qid + '"' + (q.min ? ' data-min="' + (q.min | 0) + '"' : "") + (q.max ? ' data-max="' + (q.max | 0) + '"' : "") + (disabled ? " disabled" : "") + '><legend><span class="wb-ask-head">' + esc(q.header || q.id) + '</span> ' + esc(q.question) + "</legend>" + (q.why ? '<p class="wb-ask-why">' + esc(q.why) + "</p>" : ""));
       if (q.optional && (disabled || (given && ((given.choices && given.choices.length) || given.other || given.decide)))) optOpen = true;
       (q.options || []).forEach((o, i) => {
@@ -88,11 +90,11 @@
           + '<span class="wb-ask-label">' + esc(o.label) + "</span>" + (o.recommended && !disabled ? '<span class="wb-ask-rec" title="The AI would pick this">★ recommended</span>' : "") + (o.entity_id ? '<span class="wb-ask-kind" title="An entity of this world">' + esc(o.kind || "entity") + "</span>" : "") + (o.description ? '<span class="wb-ask-desc">' + esc(o.description) + "</span>" : "") + "</label>" + (o.entity_id ? '<a class="wb-ask-open" href="/entity/' + (o.entity_id | 0) + '" target="_blank" rel="noopener" title="Open this entity in a new tab" aria-label="Open ' + esc(o.label) + '">↗</a>' : ""));
       });
       // (WB-44) the GM can always tick several: a toggle on every question with options (on already for a multi question), and a count
-      if (!disabled && !confirm && q.id !== "take" && (q.options || []).length >= 2) out.push('<div class="wb-ask-several-row"><label class="wb-ask-several"><input type="checkbox" name="m-' + qid + '"' + (q.multi ? " checked" : "") + '><span>Allow several</span></label><span class="wb-ask-count" aria-live="polite"></span></div>');
+      if (!disabled && !confirm && q.id !== "take" && (q.options || []).length >= 2) out.push('<div class="wb-ask-several-row"><label class="wb-ask-several"><input type="checkbox" name="m-' + qid + '"' + (several ? " checked" : "") + '><span>Allow several</span></label><span class="wb-ask-count" aria-live="polite"></span></div>');
       // "You decide": the AI picks and says what it picked
       if (!disabled && !confirm && (q.options || []).length) out.push('<label class="wb-ask-decide"><input type="checkbox" name="d-' + qid + '"' + (given && given.decide ? " checked" : "") + '><span>You decide</span></label>');
       // (WB-18) "Remember": this answer is kept for the project and the AI stops asking it (the Take question is never remembered)
-      if (!disabled && q.id !== "take" && !confirm) out.push('<label class="wb-ask-remember"><input type="checkbox" name="r-' + qid + '"><span>Always (remember for this project)</span></label>');
+      if (!disabled && q.id !== "take" && !confirm && !opts.noRemember) out.push('<label class="wb-ask-remember"><input type="checkbox" name="r-' + qid + '"><span>Always (remember for this project)</span></label>');
       // the page always offers an Other text box (a question without options is answered here)
       out.push('<label class="wb-ask-other"><span class="wb-ask-other-label">' + (confirm ? "What should change?" : (q.options || []).length ? "Other" : "Your answer") + '</span><input type="text" name="o-' + qid + '" maxlength="1000" autocomplete="off" value="' + esc(given ? given.other : "") + '"></label>');
       out.push("</fieldset>");
@@ -106,12 +108,23 @@
       if (text) parts.push('<p class="wb-ask-summary">' + esc(text) + "</p>");
     } else {
       parts.push('<label class="wb-ask-note"><span>Note (optional)</span><input type="text" name="note" maxlength="2000" autocomplete="off"></label>');
-      parts.push(assumed || change ? '<div class="wb-ask-actions"><button type="submit" class="wb-ask-send">' + (change ? "Send the changes" : "Revise the answer") + "</button>" + (change ? '<button type="button" class="wb-ask-cancel-change">Cancel</button>' : "") + "</div>" : '<div class="wb-ask-actions"><button type="submit" class="wb-ask-send">Send answers</button><button type="button" class="wb-ask-skip">Skip these, just continue</button>' + (opts.dismiss ? '<button type="button" class="wb-ask-dismiss" title="Close the questions without answering and keep chatting">Dismiss</button>' : "") + '</div>');
+      parts.push(assumed || change ? '<div class="wb-ask-actions"><button type="submit" class="wb-ask-send">' + (change ? "Send the changes" : "Revise the answer") + "</button>" + (change ? '<button type="button" class="wb-ask-cancel-change">Cancel</button>' : "") + "</div>" : '<div class="wb-ask-actions"><button type="submit" class="wb-ask-send">Send answers</button><button type="button" class="wb-ask-skip">' + esc(opts.skipLabel || "Skip these, just continue") + '</button>' + (opts.dismiss ? '<button type="button" class="wb-ask-dismiss" title="Close the questions without answering and keep chatting">Dismiss</button>' : "") + '</div>');
       parts.push('<p class="wb-ask-error" role="alert" hidden></p>');
       if (!assumed && !change) parts.push('<p class="wb-ask-optional">Leave a question empty and the AI decides it.</p>');
     }
     parts.push("</form>");
     return parts.join("");
+  }
+
+  // what the GM picked and typed on a rendered card, one entry per question (the Chat, the stats dialog and the Entities tab read it the same way)
+  function values(form, ask) {
+    return ((ask && ask.questions) || []).map((q) => ({
+      id: q.id,
+      choices: Array.prototype.slice.call(form.querySelectorAll('fieldset[data-q="' + q.id + '"] input[name^="q-"]:checked')).map((i) => i.value),
+      other: (form.querySelector('input[name="o-' + q.id + '"]') || {}).value || "",
+      decide: !!(form.querySelector('input[name="d-' + q.id + '"]') || {}).checked,
+      remember: !!(form.querySelector('input[name="r-' + q.id + '"]') || {}).checked,
+    }));
   }
 
   // values: [{ id, choices, other }] (what the page read from the form) and an optional note -> the body of the answer request
@@ -375,7 +388,7 @@
     show(0);
   }
 
-  const api = { countText, stepModel, enhance, fromProse, stripMeta, looksLikeQuestions, proseAnswerText, esc, streamState, cardHtml, collect, validate, summary, keyAction, NOTHING };
+  const api = { values, countText, stepModel, enhance, fromProse, stripMeta, looksLikeQuestions, proseAnswerText, esc, streamState, cardHtml, collect, validate, summary, keyAction, NOTHING };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbAsk = api;
 })(typeof window !== "undefined" ? window : globalThis);

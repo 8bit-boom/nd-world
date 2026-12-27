@@ -1,6 +1,6 @@
 # Plan: the "Entities" tab of the World Workbench
 
-Status: **passes 1 and 2 done (2026-12-27); passes 3 and 4 not started.** Written against `166b9d4f`. Items are `ET-nn`; tick them here and in `docs/FORK_STATUS.md` as they land.
+Status: **passes 1, 2 and 3 done (2026-12-27); pass 4 not started.** Written against `166b9d4f`. Items are `ET-nn`; tick them here and in `docs/FORK_STATUS.md` as they land.
 
 The owner asked for an "Entities" tab in the Workbench where new entities are created, specialised in this, with the help of AI (questions, recommendations, other).
 
@@ -393,13 +393,23 @@ Tests:
 
 ### Pass 3: questions
 
-- **ET-20** Questions step, lines reader, built-in sets in English and Russian.
-- **ET-21** `wbAsk.values` shared; card in the tab; skip, ask others, change.
-- **ET-22** Answers go into Write and Ideas as `answer_text`, as facts to keep.
+- [x] **ET-20** Questions step, lines reader, built-in sets in English and Russian.
+- [x] **ET-21** `wbAsk.values` shared; card in the tab; skip, ask others, change.
+- [x] **ET-22** Answers go into Write and Ideas as `answer_text`, as facts to keep.
 
 Accept when: a card with clickable options appears for every kind in both languages, whatever the model answers, and no path ends without a way on.
 
 Tests: Rust: schema, plain and lines answers; prose instead of questions; duplicate options; an option naming a real entity gets its id; unusable answer gives the built-in set; invalid answers refused; skip while running stops the step. Node: `values` for radio, several, own text, "You decide". Browser at both widths: answer, skip, reload with a half-answered card.
+
+**Done 2026-12-27.** Tests: `tests/workbench_entity_steps.rs`, `entity_ask.rs` unit tests, `tests/prompt_sizes.rs`, `tests/workbench_entities.js`, `tests/browser/wb_entities.test.js`. Tested against a scripted Studio only; no real model has asked with these prompts. Where the build differs from this plan:
+
+- The server side is `world_workbench/entity_ask.rs`, the page side `static/js/workbench-entities-ask.js`.
+- The Ideas screen is pass 4, so after **Send answers** the step shows the answers and **Write the draft**; answers reach Write only.
+- "Ask others" after answering is "Ask more questions": answered questions stay, new ones are added. Both count toward the two extra rounds. There is no automatic second round.
+- Built-in questions exist in English and Russian only, with one extra general set for "Ask others" without a usable model.
+- The card's "Remember" box is hidden here. Half-picked answers are kept in the browser's storage until sent.
+- With no AI configured the button is off, as in 2.7; the built-in set is used when a configured model fails.
+- The entity "AI stats" dialog now reads the card with the same `wbAsk.values`, so it honours "You decide".
 
 ### Pass 4: recommendations
 

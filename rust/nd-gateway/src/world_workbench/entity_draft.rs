@@ -35,6 +35,8 @@ pub(super) struct Draft {
     pub undo: Map<String, Value>,
     /// the last AI step (see `entity_run`)
     pub run: Map<String, Value>,
+    /// the questions, their answers and how often others were asked for (see `entity_ask`)
+    pub ask: Map<String, Value>,
     pub change_id: i64,
     pub entity_id: i64,
     pub creates: i64,
@@ -53,7 +55,7 @@ impl Draft {
     }
 }
 
-const COLUMNS: &str = "id, status, step, idea, fields_json, change_id, entity_id, creates, updated_at, offers_json, undo_json, run_json";
+const COLUMNS: &str = "id, status, step, idea, fields_json, change_id, entity_id, creates, updated_at, offers_json, undo_json, run_json, ask_json";
 
 fn object_at(r: &rusqlite::Row, i: usize) -> rusqlite::Result<Map<String, Value>> {
     Ok(serde_json::from_str::<Value>(&r.get::<_, String>(i)?).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default())
@@ -69,6 +71,7 @@ fn row_of(r: &rusqlite::Row) -> rusqlite::Result<Draft> {
         offers: object_at(r, 9)?,
         undo: object_at(r, 10)?,
         run: object_at(r, 11)?,
+        ask: object_at(r, 12)?,
         change_id: r.get(5)?,
         entity_id: r.get(6)?,
         creates: r.get(7)?,
@@ -228,7 +231,7 @@ fn draft_json(cfg: &Config, db: &Connection, wid: i64, pid: i64, d: &Draft) -> V
         name.map(|n| json!({"id": d.entity_id, "name": n, "url": format!("/entity/{}", d.entity_id)}))
     }).flatten();
     json!({"id": d.id, "status": d.status, "step": d.step, "idea": d.idea, "fields": d.fields, "change_id": d.change_id, "entity": entity, "updated_at": d.updated_at,
-           "offers": d.offers, "undo": d.undo.keys().collect::<Vec<_>>(), "run": entity_run::run_view(cfg, db, d, &job),
+           "offers": d.offers, "undo": d.undo.keys().collect::<Vec<_>>(), "run": entity_run::run_view(cfg, db, d, &job), "ask": super::entity_ask::view(d),
            "checks": checks(db, wid, pid, d)})
 }
 

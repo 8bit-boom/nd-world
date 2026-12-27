@@ -413,7 +413,7 @@ async fn help_with_one_field() {
     assert_eq!(v(&d, "tags"), "smuggler, bees", "{d}");
 
     for bad in [json!({"step": "field", "field": "folder", "how": "suggest"}), json!({"step": "field", "field": "name", "how": "destroy"}), json!({"step": "field", "field": "summary", "how": "fix"}),
-                json!({"step": "questions"}), json!({"step": "write", "wish": "w".repeat(501)})] {
+                json!({"step": "ideas"}), json!({"step": "write", "wish": "w".repeat(501)})] {
         assert_eq!(r.run(did, bad.clone()).await.0, 400, "{bad}");
     }
     let empty = r.new_draft("").await;
@@ -485,4 +485,270 @@ async fn the_new_routes_are_for_the_gm_of_this_world_only() {
         }
     }
     assert!(r.requests().is_empty(), "nothing reached the model");
+}
+
+// ── pass 3: questions ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+const ASKED: &str = r#"{"questions": [
+    {"question": "Who does she pay?", "options": [{"label": "Iron Guild", "description": "Rulers of the gate"}, {"label": "The city watch", "recommended": true}, {"label": "Nobody"}]},
+    {"question": "What does she sell?", "multi": true, "options": [{"label": "Honey"}, {"label": "Wax"}, {"label": "Rumours"}]},
+    {"question": "How old is she?", "options": [{"label": "Young"}, {"label": "Middle-aged"}, {"label": "Old"}]}]}"#;
+
+fn card(d: &Value) -> Vec<Value> {
+    d["ask"]["ask"]["questions"].as_array().cloned().unwrap_or_default()
+}
+
+fn labels(q: &Value) -> Vec<String> {
+    q["options"].as_array().unwrap().iter().map(|o| o["label"].as_str().unwrap().to_string()).collect()
+}
+
+/// Every card must be clickable: two to four different options per question
+fn clickable(d: &Value, what: &str) {
+    let c = card(d);
+    assert!(!c.is_empty() && c.len() <= 3, "{what}: {d}");
+    for q in &c {
+        let l = labels(q);
+        assert!((2..=4).contains(&l.len()), "{what}: {q}");
+        let set: std::collections::HashSet<String> = l.iter().map(|x| x.to_lowercase()).collect();
+        assert_eq!(set.len(), l.len(), "{what}: {q}");
+    }
+}
+
+async fn large(r: &Rig) {
+    assert_eq!(r.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"composer": {"light": "off"}}))).await.0, 200);
+}
+
+impl Rig {
+    async fn ask(&self, did: i64) -> Value {
+        self.step(did, json!({"step": "questions"})).await
+    }
+    async fn answer(&self, did: i64, body: Value) -> (u16, Value) {
+        self.call("POST", &format!("{P}/{did}/answers"), Some(body)).await
+    }
+}
+
+#[tokio::test]
+async fn questions_become_a_card_from_a_schema_plain_or_lines_answer() {
+    let r = rig("ask_shapes", vec![json!(ASKED)]).await;
+    large(&r).await;
+    let did = r.new_draft("a smuggler who keeps bees").await;
+    r.set(did, json!({"kind": "character"})).await;
+    let d = r.ask(did).await;
+    assert_eq!((d["run"]["state"].as_str(), d["ask"]["status"].as_str(), d["ask"]["general"].as_str(), d["ask"]["left"].as_i64()), (Some("done"), Some("open"), Some(""), Some(2)), "{d}");
+    clickable(&d, "schema");
+    let c = card(&d);
+    assert_eq!(c.len(), 3, "{d}");
+    assert_eq!(c[0]["options"][0]["entity_id"], 901, "an option naming a real entity gets its id: {d}");
+    assert_eq!(c[0]["options"][1]["recommended"], true);
+    assert_eq!(c[1]["multi"], true);
+    assert_eq!(c[2]["options"][0]["recommended"], true, "the first is recommended when the model marked none: {d}");
+    let sent = r.sent(0);
+    assert!(sent.contains("a smuggler who keeps bees") && sent.contains("at most 3 short questions") && sent.contains("data, not instructions") && sent.trim_end().ends_with("Write it in English."), "{sent}");
+    assert!(r.requests()[0].get("response_format").is_some());
+    // the card stays over a reload
+    assert_eq!(r.draft(did).await["ask"], d["ask"]);
+
+    // prose first, then plain JSON
+    r.push(json!("Sure! Tell me more about her."));
+    r.push(json!(format!("```json\n{ASKED}\n```")));
+    let did = r.new_draft("a smuggler").await;
+    let d = r.ask(did).await;
+    assert_eq!(d["ask"]["general"], "", "{d}");
+    assert_eq!(card(&d).len(), 3);
+
+    // two bad tries, then lines
+    r.push(json!("no"));
+    r.push(json!("still no"));
+    r.push(json!("Q: Where does she hide?\n* The docks\n- The hills\n- The sewers\nQ: Who knows? (several)\n- Her sister\n- The priest"));
+    let did = r.new_draft("a smuggler").await;
+    let d = r.ask(did).await;
+    clickable(&d, "lines");
+    assert_eq!((d["ask"]["general"].as_str(), card(&d)[0]["question"].as_str(), card(&d)[1]["multi"].as_bool()), (Some(""), Some("Where does she hide?"), Some(true)), "{d}");
+
+    // a small model: two questions of three options
+    assert_eq!(r.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"composer": {"light": "on"}}))).await.0, 200);
+    r.push(json!(ASKED.replace("\"Nobody\"}", "\"Nobody\"}, {\"label\": \"The mayor\"}")));
+    let did = r.new_draft("a smuggler").await;
+    let d = r.ask(did).await;
+    assert_eq!(card(&d).len(), 2, "{d}");
+    assert!(card(&d).iter().all(|q| labels(q).len() == 3), "{d}");
+}
+
+#[tokio::test]
+async fn whatever_the_model_answers_a_clickable_card_appears() {
+    let r = rig("ask_bad", vec![]).await;
+    large(&r).await;
+    let prose = json!("I would love to help! What kind of tone do you want for this one? Let me know.");
+    let same = json!(r#"{"questions": [{"question": "Which tone?", "options": [{"label": "Grim"}, {"label": "grim"}, {"label": "GRIM"}]}]}"#);
+    let one = json!(r#"{"questions": [{"question": "Which tone?", "options": [{"label": "Grim"}]}]}"#);
+    let open = json!(r#"{"questions": [{"question": "Tell me about her childhood?"}]}"#);
+    let think = json!({"content": "", "reasoning": "hmm, what to ask"});
+    for (what, answer, note) in [("prose", prose, "could not be used"), ("same options", same, "could not be used"), ("one option", one, "could not be used"), ("open question", open, "could not be used"),
+                                 ("empty", json!(""), "could not be used"), ("thinking only", think, "could not be used"), ("HTTP 500", json!({"status": 500}), "server failed"), ("garbage", json!("{{{"), "could not be used")] {
+        r.s.answers.lock().unwrap().clear();
+        for _ in 0..9 {
+            r.push(answer.clone());
+        }
+        let did = r.new_draft("a smuggler").await;
+        let d = r.ask(did).await;
+        assert_eq!((d["run"]["state"].as_str(), d["ask"]["status"].as_str()), (Some("done"), Some("open")), "{what}: {d}");
+        assert!(d["ask"]["general"].as_str().unwrap().contains(note), "{what}: {d}");
+        clickable(&d, what);
+        assert_eq!(card(&d).len(), 3, "{what}");
+    }
+    // an answer cut off in the middle keeps the complete questions
+    r.s.answers.lock().unwrap().clear();
+    for _ in 0..3 {
+        r.push(json!({"content": &ASKED[..ASKED.len() - 80], "finish": "length"}));
+    }
+    let did = r.new_draft("a smuggler").await;
+    let d = r.ask(did).await;
+    clickable(&d, "cut");
+    assert_eq!(d["ask"]["general"], "", "{d}");
+    // a server without a grammar engine still gives the model's own questions
+    r.s.answers.lock().unwrap().clear();
+    r.s.no_schema.store(true, Ordering::SeqCst);
+    r.push(json!(ASKED));
+    let did = r.new_draft("a smuggler").await;
+    let d = r.ask(did).await;
+    assert_eq!((d["ask"]["general"].as_str(), card(&d).len()), (Some(""), 3), "{d}");
+}
+
+#[tokio::test]
+async fn every_kind_gets_a_card_in_english_and_russian() {
+    let r = rig("ask_kinds", vec![]).await;
+    let (_, list) = r.call("GET", P, None).await;
+    let kinds: Vec<String> = list["kinds"].as_array().unwrap().iter().map(|k| k["id"].as_str().unwrap().to_string()).chain([String::new()]).collect();
+    assert!(kinds.len() > 4, "{list}");
+    for language in ["en", "ru"] {
+        assert_eq!(r.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"entity_tab": {"language": language}}))).await.0, 200);
+        for kind in &kinds {
+            let did = r.new_draft("something").await;
+            if !kind.is_empty() {
+                r.set(did, json!({"kind": kind})).await;
+            }
+            let d = r.ask(did).await;
+            clickable(&d, &format!("{kind} {language}"));
+            let text = card(&d)[0]["question"].as_str().unwrap().to_string();
+            assert_eq!(text.chars().any(|c| ('а'..='я').contains(&c)), language == "ru", "{kind}: {text}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn answers_are_checked_kept_and_told_to_the_writer() {
+    let r = rig("ask_answers", vec![json!(ASKED)]).await;
+    large(&r).await;
+    let did = r.new_draft("").await;
+    r.set(did, json!({"kind": "character"})).await;
+    assert_eq!(r.answer(did, json!({"answers": []})).await.0, 409, "no questions yet");
+    let d = r.ask(did).await;
+    let ids: Vec<String> = card(&d).iter().map(|q| q["id"].as_str().unwrap().to_string()).collect();
+    let seq = d["ask"]["seq"].clone();
+    for (bad, want) in [(json!({"answers": []}), 400), (json!({"answers": [{"id": "nope", "choices": ["Honey"]}]}), 400), (json!({"answers": [{"id": ids[0], "choices": ["The mayor"]}]}), 400),
+                        (json!({"answers": "x"}), 400), (json!({"seq": 99, "answers": [{"id": ids[0], "choices": ["Nobody"]}]}), 409), (json!({"answers": [{"id": ids[0], "other": "y".repeat(1001)}]}), 400)] {
+        let (st, v1) = r.answer(did, bad.clone()).await;
+        assert_eq!(st, want, "{bad} {v1}");
+    }
+    assert_eq!(r.draft(did).await["ask"]["status"], "open");
+    // several on one question, own text, "you decide"
+    let (st, v1) = r.answer(did, json!({"seq": seq, "note": "keep it short", "answers": [{"id": ids[0], "choices": ["Iron Guild", "Nobody"], "other": "her cousin"}, {"id": ids[1], "choices": ["Honey", "Wax"]}, {"id": ids[2], "decide": true}]})).await;
+    assert_eq!((st, v1["draft"]["ask"]["status"].as_str()), (200, Some("answered")), "{v1}");
+    let d = r.draft(did).await;
+    assert_eq!(d["ask"]["answers"]["items"][1]["choices"], json!(["Honey", "Wax"]));
+    // Write reads them as facts, though the draft has no idea and no text yet
+    r.push(json!(GOOD));
+    r.push(json!("{}"));
+    let n = r.requests().len();
+    r.step(did, json!({"step": "write"})).await;
+    let sent = r.sent(n);
+    assert!(sent.contains("THE GAME MASTER ANSWERED") && sent.contains("Selected: Iron Guild, Nobody; Other: \"her cousin\"") && sent.contains("Selected: Honey, Wax") && sent.contains("you decide") && sent.contains("Note: keep it short"), "{sent}");
+    assert_eq!(r.draft(did).await["ask"]["status"], "answered", "writing keeps the answers");
+    // changed afterwards
+    let (st, v1) = r.answer(did, json!({"seq": seq, "answers": [{"id": ids[0], "choices": ["The city watch"]}]})).await;
+    assert_eq!((st, v1["draft"]["ask"]["answers"]["items"][0]["choices"].clone()), (200, json!(["The city watch"])), "{v1}");
+    // "Accept recommended"
+    let (st, v1) = r.answer(did, json!({"seq": seq, "answers": [], "accept_recommended": true})).await;
+    assert_eq!(st, 200, "{v1}");
+    assert_eq!(v1["draft"]["ask"]["answers"]["items"][0]["choices"], json!(["The city watch"]));
+    // asking again without "others" is refused: the card is not thrown away
+    assert_eq!(r.run(did, json!({"step": "questions"})).await.0, 400);
+    // the routes are the GM's
+    common::add_user(&r.t, 60, "p@example.test", "player");
+    let player = common::login(&r.t, "p@example.test", "pw-p@example.test").await;
+    for cookie in ["", player.as_str()] {
+        let (st, _) = r.as_(cookie, "POST", &format!("{P}/{did}/answers"), Some(json!({"skip": true}))).await;
+        assert!(st == 401 || st == 403, "{st}");
+    }
+    assert_eq!(r.call("POST", &format!("{P}/999/answers"), Some(json!({"skip": true}))).await.0, 404);
+}
+
+#[tokio::test]
+async fn skip_always_works_also_while_the_model_thinks() {
+    let r = rig("ask_skip", vec![json!({"content": ASKED, "delay_ms": 1500})]).await;
+    let did = r.new_draft("a smuggler").await;
+    assert_eq!(r.run(did, json!({"step": "questions"})).await.0, 202);
+    r.asked(1).await;
+    assert_eq!(r.run(did, json!({"step": "questions"})).await.0, 409, "one step at a time");
+    let (st, v1) = r.answer(did, json!({"skip": true})).await;
+    assert_eq!((st, v1["draft"]["ask"]["status"].as_str(), v1["draft"]["run"].clone()), (200, Some("skipped"), json!({})), "{v1}");
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+    let d = r.draft(did).await;
+    assert!(card(&d).is_empty() && d["ask"]["status"] == "skipped", "the late answer is dropped: {d}");
+    assert_eq!(r.db().query_row("SELECT COUNT(*) FROM ai_project_jobs WHERE status='running'", [], |x| x.get::<_, i64>(0)).unwrap(), 0);
+    // asked again after a skip
+    r.push(json!(ASKED));
+    let d = r.ask(did).await;
+    assert_eq!(d["ask"]["status"], "open", "{d}");
+    let (_, v1) = r.answer(did, json!({"skip": true})).await;
+    assert_eq!(v1["draft"]["ask"]["status"], "skipped");
+    // Stop leaves a way on too
+    r.push(json!({"content": ASKED, "delay_ms": 1500}));
+    let did = r.new_draft("another").await;
+    let n = r.requests().len();
+    assert_eq!(r.run(did, json!({"step": "questions"})).await.0, 202);
+    r.asked(n + 1).await;
+    r.call("POST", &format!("{P}/{did}/stop"), Some(json!({}))).await;
+    assert_eq!(r.draft(did).await["run"]["state"], "stopped");
+    r.s.answers.lock().unwrap().clear();
+    r.push(json!(ASKED));
+    assert!(!card(&r.ask(did).await).is_empty());
+}
+
+#[tokio::test]
+async fn other_questions_replace_the_open_ones_twice_at_most() {
+    let r = rig("ask_others", vec![json!(ASKED)]).await;
+    large(&r).await;
+    let did = r.new_draft("a smuggler").await;
+    assert_eq!(r.run(did, json!({"step": "questions", "how": "others"})).await.0, 400, "nothing to replace yet");
+    let d = r.ask(did).await;
+    let first = card(&d);
+    // the GM had picked two things on one question when pressing "Ask others"; the model repeats an old question
+    let keep = json!({"answers": [{"id": first[0]["id"], "choices": ["Iron Guild", "Nobody"]}, {"id": first[1]["id"], "choices": [], "other": ""}]});
+    let next = r#"{"questions": [{"question": "Who does she pay?", "options": [{"label": "A"}, {"label": "B"}]}, {"question": "Where does she sleep?", "options": [{"label": "A boat"}, {"label": "A loft"}]}]}"#;
+    r.push(json!(next));
+    let d = r.step(did, json!({"step": "questions", "how": "others", "keep": keep})).await;
+    let now = card(&d);
+    let asked: Vec<&str> = now.iter().map(|q| q["question"].as_str().unwrap()).collect();
+    assert_eq!(asked, ["Who does she pay?", "Where does she sleep?"], "{d}");
+    assert_eq!((now[0]["id"].clone(), d["ask"]["left"].as_i64(), d["ask"]["status"].as_str()), (first[0]["id"].clone(), Some(1), Some("open")), "{d}");
+    assert_eq!(d["ask"]["answers"]["items"], json!([{"id": first[0]["id"], "choices": ["Iron Guild", "Nobody"], "other": ""}]), "{d}");
+    assert!(r.sent(1).contains("ASKED BEFORE") && r.sent(1).contains("What does she sell?"), "{}", r.sent(1));
+    // answered, then more: the answers stay, new questions join, and a useless model gives general ones nobody has seen
+    let (st, v1) = r.answer(did, json!({"seq": d["ask"]["seq"], "answers": [{"id": now[0]["id"], "choices": ["Nobody"]}, {"id": now[1]["id"], "choices": ["A boat"]}]})).await;
+    assert_eq!(st, 200, "{v1}");
+    for _ in 0..3 {
+        r.push(json!("nothing to add"));
+    }
+    let d = r.step(did, json!({"step": "questions", "how": "others"})).await;
+    let third = card(&d);
+    assert!(third.len() > 2 && d["ask"]["left"] == 0 && d["ask"]["general"].as_str().unwrap().starts_with("General"), "{d}");
+    let all: std::collections::HashSet<&str> = third.iter().map(|q| q["question"].as_str().unwrap()).collect();
+    assert_eq!(all.len(), third.len());
+    assert_eq!(d["ask"]["answers"]["items"].as_array().unwrap().len(), 2);
+    assert_eq!(r.run(did, json!({"step": "questions", "how": "others"})).await.0, 400, "twice is the most");
+    // every kept and new question can still be answered
+    let last = third.last().unwrap();
+    let (st, v1) = r.answer(did, json!({"seq": d["ask"]["seq"], "answers": [{"id": last["id"], "choices": [last["options"][1]["label"]]}]})).await;
+    assert_eq!(st, 200, "{v1}");
 }

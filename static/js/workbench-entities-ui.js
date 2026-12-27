@@ -22,6 +22,8 @@
   let previewTimer = null, previewSeq = 0, searchTimer = null, searchSeq = 0, opening = 0, wired = false;
   // the AI's part of the tab (workbench-entities-ai.js)
   let ai = null;
+  // the Questions step (workbench-entities-ask.js)
+  let questions = null;
 
   const api = (path) => "/api/ai/projects/" + pid + path;
   async function call(method, path, body) {
@@ -56,7 +58,7 @@
       const open = btn("", () => openDraft(d.id), "new-chat-btn wb-ent-open-row");
       const title = el("strong", "", name || t("Untitled draft"));
       if (name) own(title);
-      const meta = el("span", "wb-sub", [kindLabel(d.kind), t({ idea: "Idea", form: "Form", preview: "Preview" }[d.step] || "Form"), new Date(d.updated_at * 1000).toLocaleString()].filter(Boolean).join(" · "));
+      const meta = el("span", "wb-sub", [kindLabel(d.kind), t({ idea: "Idea", questions: "Questions", form: "Form", preview: "Preview" }[d.step] || "Form"), new Date(d.updated_at * 1000).toLocaleString()].filter(Boolean).join(" · "));
       open.append(title, meta);
       const del = btn("Delete", async () => {
         if (!root.confirm(t("Delete the draft “{name}”? This cannot be undone.", { name: name || t("Untitled draft") }))) return;
@@ -146,6 +148,7 @@
     $("wb-ent-found").replaceChildren();
     fill();
     showStep(queue.step());
+    questions.open();
     ai.open();
   }
 
@@ -157,6 +160,7 @@
     draft.offers = fresh.offers;
     draft.undo = fresh.undo;
     draft.run = fresh.run;
+    draft.ask = fresh.ask;
     const changed = queue.merge(fresh);
     if (changed.length) { fill(changed); schedulePreview(0); }
     else drawWarnings();
@@ -362,13 +366,15 @@
   // ── steps and preview ──
   const wide = () => root.matchMedia && root.matchMedia("(min-width: 901px)").matches;
   function showStep(step) {
-    const s = step === "preview" ? "preview" : step === "idea" ? "idea" : "form";
+    const s = ["idea", "questions", "preview"].includes(step) ? step : "form";
     $("wb-ent").querySelectorAll("[data-ent-step]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.entStep === s)));
     $("wb-ent-idea").hidden = s !== "idea";
-    $("wb-ent-columns").hidden = s === "idea";
+    $("wb-ent-questions").hidden = s !== "questions";
+    const form = s === "form" || s === "preview";
+    $("wb-ent-columns").hidden = !form;
     $("wb-ent-columns").dataset.show = s;
-    $("wb-ent-bar").hidden = s === "idea";
-    if (s !== "idea") schedulePreview(0);
+    $("wb-ent-bar").hidden = !form;
+    if (form) schedulePreview(0);
   }
   function go(step) { queue.setStep(step); showStep(step); }
   function previewShown() {
@@ -465,7 +471,8 @@
   function wire() {
     if (wired) return;
     wired = true;
-    ai = root.wbEntAi({ $, t, el, btn, own, call, adopt, go, draft: () => draft, queue: () => queue, world: () => world, pid: () => pid, drawTemplate });
+    ai = root.wbEntAi({ $, t, el, btn, own, call, adopt, go, draft: () => draft, queue: () => queue, world: () => world, pid: () => pid, drawTemplate, drawQuestions: () => questions.draw() });
+    questions = root.wbEntAsk({ $, t, el, btn, own, call, adopt, go, draft: () => draft, queue: () => queue, pid: () => pid, ai });
     $("wb-ent-new").onclick = () => newDraft();
     $("wb-ent-another").onclick = () => newDraft();
     $("wb-ent-back").onclick = () => { remember(0); showStart(); };

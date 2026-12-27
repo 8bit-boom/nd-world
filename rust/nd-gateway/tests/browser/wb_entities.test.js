@@ -1,4 +1,4 @@
-// The Entities tab in a real browser (docs/ENTITIES_TAB_PLAN.md, passes 1 and 2), at desktop and phone width, light and dark, with a scripted model.
+// The Entities tab in a real browser (docs/ENTITIES_TAB_PLAN.md, passes 1 to 3), at desktop and phone width, light and dark, with a scripted model.
 // How to run: see wb_harness.js. Screenshots go to ND_SHOTS_DIR.
 'use strict';
 const test = require('node:test');
@@ -7,7 +7,7 @@ const W = require('./wb_harness.js');
 
 const pre = W.prerequisites();
 
-test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 600000 }, async (t) => {
+test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 1500000 }, async (t) => {
   const studio = await W.startChatStudio([]);
   const gw = await W.startWorld(studio);
   const browser = await W.launch(pre.pw);
@@ -316,8 +316,187 @@ test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 6000
     });
   }
 
+  const QUESTIONS = JSON.stringify({ questions: [
+    { header: 'Pays', question: 'Who does the net mender pay?', options: [{ label: 'The Harbour', description: 'They hold the quay' }, { label: 'The city watch', recommended: true }, { label: 'Nobody' }] },
+    { header: 'Sells', question: 'What does the net mender sell on the side?', multi: true, options: [{ label: 'Honey' }, { label: 'Wax' }, { label: 'Rumours' }] },
+    { header: 'Age', question: 'How old is the net mender, roughly, in the eyes of the people on the quay?', options: [{ label: 'Young' }, { label: 'Middle-aged' }, { label: 'Very old' }] }] });
+  const MORE = (n) => JSON.stringify({ questions: [{ header: 'More' + n, question: 'Round ' + n + ': where is the hiding place?', options: [{ label: 'A boat ' + n }, { label: 'A loft ' + n }] }] });
+  const q = (page, n) => page.locator('#wb-ent-q-card fieldset.wb-ask-q').nth(n);
+  // on a phone the card shows one question at a time
+  const show = async (page, n) => {
+    const back = page.locator('#wb-ent-q-card .wb-ask-back');
+    while (!(await q(page, n).isVisible()) && (await back.isVisible()) && (await back.isEnabled())) await back.click();
+    for (let i = 0; i < 8 && !(await q(page, n).isVisible()); i++) await page.click('#wb-ent-q-card .wb-ask-next', { timeout: 5000 });
+    await q(page, n).scrollIntoViewIfNeeded();
+  };
+  const opt = (page, n, label) => q(page, n).locator('.wb-ask-opt:has(.wb-ask-label:text-is("' + label + '")) input');
+  const askTargets = async (page, where) => {
+    const small = await page.evaluate(() => Array.from(document.querySelectorAll('#wb-ent-questions button, #wb-ent-questions .wb-ask-opt, #wb-ent-questions .wb-ask-several, #wb-ent-questions .wb-ask-decide, #wb-ent-questions input[type=text]'))
+      .filter((e) => e.offsetParent !== null).map((e) => ({ what: e.className + ' ' + e.textContent.trim().slice(0, 30), h: e.getBoundingClientRect().height })).filter((x) => x.h < 43.5));
+    assert.deepEqual(small, [], where + ': targets under 44px');
+  };
+
+  for (const look of W.LOOKS) {
+    await t.test('questions: ' + look.name, async () => {
+      const phone = look.width < 600;
+      const page = await W.openLook(browser, gw, look);
+      const pid = await W.makeProject(page, gw.base, 'Asking ' + look.name);
+      studio.reset();
+      await page.goto('/workbench?project=' + pid + '#entities');
+      await page.click('#wb-ent-new');
+      await page.fill('#wb-ent-idea-box', 'a net mender with a secret');
+      await page.selectOption('#wb-ent-idea-kind', 'character');
+      await page.click('#wb-ent-settings-line');
+      await page.selectOption('#wb-ent-set-language', 'en');
+      await saved(page);
+
+      // asked, slowly: Skip is there while the model thinks, and a reload keeps thinking
+      studio.push({ reply: QUESTIONS, delayMs: 4000 });
+      await page.click('#wb-ent-askq');
+      await page.waitForSelector('#wb-ent-q-buttons button:has-text("Skip questions")');
+      await W.shot(page, look.name + '-q1-thinking');
+      await page.reload();
+      await page.waitForSelector('#wb-ent-q-buttons button:has-text("Skip questions")');
+      await page.waitForSelector('#wb-ent-q-card fieldset.wb-ask-q', { state: 'attached', timeout: 20000 });
+      assert.equal(await page.locator('#wb-ent-q-card fieldset.wb-ask-q').count(), 3);
+      assert.equal(await page.isVisible('#wb-ent-bar'), false);
+      assert.equal(await page.locator('#wb-ent-q-card .wb-ask-remember').count(), 0);
+      await show(page, 0);
+      assert.equal(await opt(page, 0, 'The city watch').isChecked(), true, 'the recommended option is preselected');
+      await fits(page, 'card');
+      await askTargets(page, 'card');
+      await W.shot(page, look.name + '-q2-card');
+
+      // several answers, own text, you decide; a reload in the middle keeps them
+      await q(page, 0).locator('.wb-ask-several input').check();
+      await opt(page, 0, 'The Harbour').check();
+      assert.equal(await opt(page, 0, 'The city watch').isChecked(), true);
+      await show(page, 1);
+      await opt(page, 1, 'Honey').check();
+      await opt(page, 1, 'Wax').check();
+      await q(page, 1).locator('.wb-ask-other input[type=text]').fill('old keys');
+      await show(page, 2);
+      await q(page, 2).locator('.wb-ask-decide input').check();
+      await W.shot(page, look.name + '-q3-picked');
+      await page.reload();
+      await page.waitForSelector('#wb-ent-q-card fieldset.wb-ask-q', { state: 'attached' });
+      await show(page, 0);
+      assert.deepEqual([await opt(page, 0, 'The Harbour').isChecked(), await opt(page, 0, 'The city watch').isChecked()], [true, true], 'two picks survive a reload');
+      await show(page, 1);
+      assert.deepEqual([await opt(page, 1, 'Honey').isChecked(), await opt(page, 1, 'Wax').isChecked(), await opt(page, 1, 'Rumours').isChecked()], [true, true, false]);
+      assert.equal(await q(page, 1).locator('.wb-ask-other input[type=text]').inputValue(), 'old keys');
+      await show(page, 2);
+      assert.equal(await q(page, 2).locator('.wb-ask-decide input').isChecked(), true);
+      await page.click('#wb-ent-q-card .wb-ask-send');
+      await page.waitForSelector('#wb-ent-q-card .wb-ent-q-summary');
+      const summary = await page.textContent('#wb-ent-q-card');
+      assert.match(summary, /The Harbour, The city watch|The city watch, The Harbour/);
+      assert.match(summary, /Honey, Wax.*old keys/);
+      assert.match(summary, /you decide/);
+      await fits(page, 'answered');
+      await askTargets(page, 'answered');
+      await W.shot(page, look.name + '-q4-answered');
+      await page.reload();
+      await page.waitForSelector('#wb-ent-q-card .wb-ent-q-summary');
+
+      // Change: both ticks are still there
+      await page.click('#wb-ent-q-buttons button:text-is("Change")');
+      await show(page, 0);
+      assert.deepEqual([await opt(page, 0, 'The Harbour').isChecked(), await opt(page, 0, 'The city watch').isChecked()], [true, true]);
+      await opt(page, 0, 'The Harbour').uncheck();
+      await page.click('#wb-ent-q-card .wb-ask-send');
+      await page.waitForSelector('#wb-ent-q-card .wb-ent-q-summary');
+      assert.doesNotMatch(await page.textContent('#wb-ent-q-card'), /The Harbour/);
+
+      // two more rounds, then no more
+      for (const n of [1, 2]) {
+        studio.push({ reply: MORE(n) });
+        await page.click('#wb-ent-q-buttons button:has-text("Ask more questions")');
+        await page.waitForFunction((k) => document.getElementById('wb-ent-q-card').textContent.includes('Round ' + k + ':'), n);
+        const count = await page.locator('#wb-ent-q-card fieldset.wb-ask-q').count();
+        assert.equal(count, 3 + n, 'the answered ones stay');
+        await show(page, count - 1);
+        await opt(page, count - 1, 'A loft ' + n).check();
+        await W.shot(page, look.name + '-q5-round' + n);
+        await page.click('#wb-ent-q-card .wb-ask-send');
+        await page.waitForSelector('#wb-ent-q-card .wb-ent-q-summary');
+      }
+      assert.equal(await page.locator('#wb-ent-q-buttons button:has-text("Ask more questions")').count(), 0);
+
+      // the answers reach the writer
+      studio.reset();
+      studio.push({ reply: WRITTEN.replace('~', look.name) }, { reply: '{}' });
+      await page.click('#wb-ent-q-buttons button:has-text("Write the draft")');
+      await value(page, 'wb-ent-name', 'Sefa Orm');
+      const sent = studio.requests[0].messages.map((m) => m.content).join('\n');
+      assert.match(sent, /GAME MASTER ANSWERED/);
+      assert.match(sent, /A loft 2/);
+      assert.match(sent, /Selected: Honey, Wax/);
+
+      // prose instead of questions: the general card, in Russian when asked, and it can be answered at once
+      await saved(page);
+      await page.click('#wb-ent-back');
+      await page.click('#wb-ent-new');
+      await page.fill('#wb-ent-idea-box', 'a drowned bell');
+      await page.selectOption('#wb-ent-idea-kind', 'location');
+      await page.click('#wb-ent-settings-line');
+      await page.selectOption('#wb-ent-set-language', 'ru');
+      studio.reset();
+      studio.setFallback('Tell me more about it, what would you like?');
+      await page.click('#wb-ent-askq');
+      await page.waitForSelector('#wb-ent-q-note:not([hidden])');
+      assert.match(await page.textContent('#wb-ent-q-card'), /Кто здесь главный/);
+      await show(page, 0);
+      await fits(page, 'general');
+      await askTargets(page, 'general');
+      await W.shot(page, look.name + '-q6-general-ru');
+      // Ask others while the model is still useless: the open ones are replaced
+      await page.click('#wb-ent-q-buttons button:has-text("Ask others")');
+      await page.waitForFunction(() => document.getElementById('wb-ent-q-card').textContent.includes('Какой нужен тон'));
+      await page.click('#wb-ent-q-card .wb-ask-skip');
+      await page.waitForFunction(() => document.getElementById('wb-ent-q-state').textContent.startsWith('Skipped'));
+      await W.shot(page, look.name + '-q7-skipped');
+      for (const label of ['Write the draft', 'Answer after all', 'Go to the form']) assert.equal(await page.isVisible('#wb-ent-q-buttons button:has-text("' + label + '")'), true, label);
+      studio.setFallback('OK.');
+
+      // skip while thinking, and Stop: there is always a way on
+      await page.click('#wb-ent-back');
+      await page.click('#wb-ent-new');
+      studio.reset();
+      studio.push({ reply: QUESTIONS, delayMs: 3000 });
+      await page.click('#wb-ent-askq');
+      await page.click('#wb-ent-q-buttons button:has-text("Skip questions")');
+      await page.waitForSelector('#wb-ent-q-buttons button:has-text("Ask me questions")');
+      await page.waitForTimeout(3500);
+      assert.equal(await page.locator('#wb-ent-q-card fieldset').count(), 0, 'the late answer is dropped');
+      studio.push({ reply: QUESTIONS, delayMs: 3000 });
+      await page.click('#wb-ent-q-buttons button:has-text("Ask me questions")');
+      await page.click('#wb-ent-run button:has-text("Stop")');
+      await page.waitForSelector('#wb-ent-run[data-kind="stopped"]');
+      await W.shot(page, look.name + '-q8-stopped');
+      studio.reset();
+      studio.push({ reply: QUESTIONS });
+      await page.click('#wb-ent-run button:has-text("Try again")');
+      await page.waitForSelector('#wb-ent-q-card fieldset.wb-ask-q', { state: 'attached' });
+
+      // questions switched off: writing is the main way
+      await page.click('#wb-ent-back');
+      await page.click('#wb-ent-new');
+      await page.waitForSelector('#wb-ent-settings-line');
+      if (!(await page.isVisible('#wb-ent-set-questions'))) await page.click('#wb-ent-settings-line');
+      await page.selectOption('#wb-ent-set-questions', 'false');
+      await page.waitForSelector('#wb-ent-askq', { state: 'hidden' });
+      assert.match(await page.getAttribute('#wb-ent-write', 'class'), /wb-ent-primary/);
+      await page.selectOption('#wb-ent-set-questions', 'true');
+      await page.selectOption('#wb-ent-set-language', 'page');
+
+      assert.deepEqual(page.__problems, []);
+      await page.context().close();
+    });
+  }
+
   await t.test('with no model server the form still works and says why the AI is off', async () => {
-    const set = (url) => { const d = gw.db(); try { d.prepare('UPDATE app_settings SET llm_url = ?').run(url); } finally { d.close(); } };
+    const set = (url) => { const d = gw.db(); try { d.exec('PRAGMA busy_timeout = 10000'); d.prepare('UPDATE app_settings SET llm_url = ?').run(url); } finally { d.close(); } };
     set('http://127.0.0.1:1');
     for (const look of W.LOOKS) {
       const page = await W.openLook(browser, gw, look);

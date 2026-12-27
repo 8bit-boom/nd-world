@@ -219,6 +219,13 @@
       const state = ui.world().ai || {};
       const on = ready();
       $("wb-ent-write").disabled = !on || running();
+      const asks = (ui.world().settings || {}).questions !== false;
+      const have = !!(ui.draft().ask || {}).ask;
+      $("wb-ent-askq").hidden = !asks && !have;
+      // questions already there can be looked at with no AI
+      $("wb-ent-askq").disabled = !have && (!on || running());
+      $("wb-ent-askq").className = on && asks ? "save-chat-btn wb-ent-primary" : "new-chat-btn";
+      $("wb-ent-write").className = on && !asks ? "save-chat-btn wb-ent-primary" : "new-chat-btn";
       $("wb-ent-off").hidden = on;
       $("wb-ent-off-form").hidden = on;
       $("wb-ent-off-why").textContent = on ? "" : t(state.reason || "The AI is not available");
@@ -232,15 +239,17 @@
       drawAvailability();
       drawFields(rebuild);
       marks();
+      ui.drawQuestions();
       poll();
     }
 
     document.querySelectorAll("#wb-ent [data-ent-setting]").forEach((select) => {
       select.onchange = async () => {
         const key = select.dataset.entSetting;
-        const v = key === "words" ? Number(select.value) : select.value;
+        const v = key === "words" ? Number(select.value) : key === "questions" ? select.value === "true" : select.value;
         ui.world().settings[key] = v;
         drawSettings();
+        draw();
         const r = await call("POST", "/wb-settings", { entity_tab: { [key]: v } });
         if (!r.ok) { local = t(r.data.detail || "Could not save the settings"); draw(); }
       };
@@ -248,7 +257,7 @@
     $("wb-ent-write").onclick = () => { ui.go("form"); start({ step: "write" }); };
 
     return {
-      draw,
+      draw, start, ready, running,
       open() { shown = ""; local = null; sheet = null; $("wb-ent-run-buttons").dataset.have = ""; drawSettings(); draw(true); },
       leave() { clearTimeout(timer); timer = null; },
     };

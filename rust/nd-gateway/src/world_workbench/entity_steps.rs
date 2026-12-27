@@ -69,7 +69,7 @@ pub(super) fn brief(db: &Connection, wid: i64, pid: i64, kind: &str, query: &str
 }
 
 /// Text without its `[gmonly]` blocks
-fn public(text: &str) -> String {
+pub(super) fn public(text: &str) -> String {
     hide_parts(text).0.lines().filter(|l| !l.contains("<<HIDDEN-")).collect::<Vec<_>>().join("\n")
 }
 
@@ -142,6 +142,9 @@ pub(super) fn write_request(db: &Connection, wid: i64, d: &Draft, kind: &str, wo
     }
     if !d.idea.trim().is_empty() {
         out.push_str(&format!("\nTHE GAME MASTER'S IDEA:\n=====\n{}\n=====", d.idea.trim()));
+    }
+    if let Some(answers) = super::entity_ask::answered_text(d) {
+        out.push_str(&format!("\nTHE GAME MASTER ANSWERED (keep these as facts):\n=====\n{answers}\n====="));
     }
     let known = facts(db, wid, d, kind, "", true, OTHER_CHARS);
     if !known.is_empty() {

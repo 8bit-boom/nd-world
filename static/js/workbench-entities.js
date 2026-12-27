@@ -17,7 +17,7 @@
   function runView(run, dismissed) {
     if (!run || !run.state || (dismissed && run.job_id === dismissed && run.state !== "running")) return null;
     if (run.state === "running") {
-      const text = run.waiting ? "Waiting for the chat" : run.step === "field" ? "Working on this field…" : run.phase === "facts" ? "Reading tags and fields…" : "Writing the text…";
+      const text = run.waiting ? "Waiting for the chat" : run.step === "questions" ? "Thinking of questions…" : run.step === "field" ? "Working on this field…" : run.phase === "facts" ? "Reading tags and fields…" : "Writing the text…";
       return { kind: "running", text, seconds: run.seconds || 0, buttons: ["stop"] };
     }
     if (run.state === "failed") return { kind: "failed", text: run.error || "The step failed", buttons: ["retry", "without"] };
@@ -25,6 +25,21 @@
     const buttons = run.cut ? ["continue", "close"] : ["close"];
     if (!run.cut && !run.note) return null;
     return { kind: "done", text: run.cut ? "The text stops early." : "", note: run.note || "", buttons };
+  }
+
+  // Where the Questions step stands: "thinking" (no card yet), "none", "open" (a card to answer), "answered" or "skipped"
+  function askState(ask, run) {
+    const has = !!(ask && ask.ask && (ask.ask.questions || []).length);
+    if (!has && run && run.state === "running" && run.step === "questions") return "thinking";
+    const status = (ask && ask.status) || "";
+    if (status === "skipped" || status === "answered") return status;
+    return has ? "open" : "none";
+  }
+  const given = (a) => !!(a && ((a.choices && a.choices.length) || String(a.other || "").trim() || a.decide));
+  // The picks worth keeping of a card: those on questions the GM touched, else what the server already has. `values` is what the card holds now.
+  function picks(values, touched, stored) {
+    const have = (stored && stored.items) || [];
+    return (values || []).map((v) => (touched && touched[v.id] ? v : have.find((a) => a.id === v.id))).filter(given);
   }
 
   // The copy of unsaved text: { set: {field: value}, idea? }. `storage` is localStorage (or nothing, in a private window).
@@ -199,7 +214,7 @@
     return q;
   }
 
-  const api = { SAVE_DELAY, RETRY, missing, runView, readCopy, writeCopy, restorable, createQueue };
+  const api = { SAVE_DELAY, RETRY, missing, runView, askState, picks, readCopy, writeCopy, restorable, createQueue };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbEnt = api;
 })(typeof window !== "undefined" ? window : globalThis);

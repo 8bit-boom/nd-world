@@ -386,15 +386,7 @@
     return wrapEl;
   }
   function askWaiting(m) { return m.state === "waiting" && ((m.ask && m.ask.status) || "waiting") === "waiting"; }
-  function askValues(form, ask) {
-    return ((ask && ask.questions) || []).map((q) => ({
-      id: q.id,
-      choices: Array.prototype.slice.call(form.querySelectorAll('fieldset[data-q="' + q.id + '"] input[name^="q-"]:checked')).map((i) => i.value),
-      other: (form.querySelector('input[name="o-' + q.id + '"]') || {}).value || "",
-      decide: !!(form.querySelector('input[name="d-' + q.id + '"]') || {}).checked,
-      remember: !!(form.querySelector('input[name="r-' + q.id + '"]') || {}).checked,
-    }));
-  }
+  function askValues(form, ask) { return root.wbAsk.values(form, ask); }
   // (WB-29) a problem with the card is said IN the card (a phone does not show the line under the composer), and the card is never left stuck
   function askError(form, text) {
     say(text);
