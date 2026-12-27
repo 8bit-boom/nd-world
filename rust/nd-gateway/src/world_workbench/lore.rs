@@ -346,15 +346,11 @@ pub(crate) fn model_check(cfg: &Config, db: &Connection, wid: i64, pid: i64, cid
         (super::light::caps_for(b, m, Some(&setting), window).tier, super::light::wide(b, m, Some(&setting), window))
     });
     let wide = tier.is_some_and(|t| t.1);
-    let (count, chars) = if wide { (PASSAGES_WIDE, PASSAGE_CHARS_WIDE) } else { (PASSAGES, PASSAGE_CHARS) };
-    let ev = if wide { super::evidence_budget(db, wid, pid, &query, count + 2, Some((usize::MAX, 3))) } else { super::evidence(db, wid, pid, &query, count + 2) };
     let own_ref = change["ref"].as_str().unwrap_or("").to_string();
-    let passages: Vec<(String, String, String)> = ev["citations"].as_array().map(|a| a.iter()
-        .filter(|c| !(change["action"] == json!("update") && c["kind"] == json!("entity") && c["ref"].as_str() == Some(own_ref.as_str())))
-        .filter_map(|c| Some((c["id"].as_str()?.to_string(), c["title"].as_str().unwrap_or("").to_string(), clean(c["excerpt"].as_str().unwrap_or(""), chars))))
-        .filter(|p| !p.2.trim().is_empty()).take(count).collect()).unwrap_or_default();
+    let update = change["action"] == json!("update");
+    let passages = passages_for(db, wid, pid, &query, wide, &|kind, reference| update && kind == "entity" && reference == own_ref);
     if passages.is_empty() {
-        let lore = json!({"conflicts": [], "passages": 0, "note": "The project has no sources to check against: add some in Sources."});
+        let lore = json!({"conflicts": [], "passages": 0, "note": NO_SOURCES});
         save(db, cid, &lore);
         return (200, json!({"ok": true, "conflicts": [], "passages": 0, "note": lore["note"]}));
     }
@@ -362,14 +358,66 @@ pub(crate) fn model_check(cfg: &Config, db: &Connection, wid: i64, pid: i64, cid
         Ok(x) => x,
         Err(e) => return (502, json!({"ok": false, "detail": e})),
     };
-    let most = if tier.is_some_and(|t| t.0 == super::light::Tier::Small) { SMALL_GROUP_CHARS } else { usize::MAX };
+    let small = tier.is_some_and(|t| t.0 == super::light::Tier::Small);
+    let found = match handle.block_on(read_against(&b, &m, &passages, &draft_text, small, lang, &|| true)) {
+        Ok(x) => x,
+        Err(e) => return (502, json!({"ok": false, "detail": e})),
+    };
+    let mut lore = json!({"conflicts": found.conflicts, "passages": passages.len(), "dropped": found.dropped});
+    if found.partial {
+        lore["note"] = json!(PARTLY);
+    }
+    save(db, cid, &lore);
+    (200, json!({"ok": true, "conflicts": lore["conflicts"], "passages": passages.len(), "dropped": found.dropped, "note": lore["note"]}))
+}
+
+pub(super) const NO_SOURCES: &str = "The project has no sources to check against: add some in Sources.";
+pub(super) const PARTLY: &str = "Some of the passages were not checked: the model did not answer for them.";
+
+/// One passage of the project's evidence, and where it comes from
+pub(super) struct Passage {
+    pub label: String,
+    pub title: String,
+    pub text: String,
+    pub kind: String,
+    pub reference: String,
+}
+
+/// The evidence passages a text is checked against; `skip(kind, ref)` leaves a source out (the entity being rewritten)
+pub(super) fn passages_for(db: &Connection, wid: i64, pid: i64, query: &str, wide: bool, skip: &dyn Fn(&str, &str) -> bool) -> Vec<Passage> {
+    let (count, chars) = if wide { (PASSAGES_WIDE, PASSAGE_CHARS_WIDE) } else { (PASSAGES, PASSAGE_CHARS) };
+    let ev = if wide { super::evidence_budget(db, wid, pid, query, count + 2, Some((usize::MAX, 3))) } else { super::evidence(db, wid, pid, query, count + 2) };
+    ev["citations"].as_array().map(|a| a.iter()
+        .filter_map(|c| {
+            let s = |k: &str| c[k].as_str().unwrap_or("").to_string();
+            (!skip(&s("kind"), &s("ref"))).then(|| Some(Passage { label: c["id"].as_str()?.to_string(), title: s("title"), text: clean(&s("excerpt"), chars), kind: s("kind"), reference: s("ref") }))?
+        })
+        .filter(|p| !p.text.trim().is_empty()).take(count).collect()).unwrap_or_default()
+}
+
+pub(super) struct Checked {
+    /// only those whose quote is in the passage (see `verified`)
+    pub conflicts: Vec<Value>,
+    pub dropped: usize,
+    /// some passages were not answered for
+    pub partial: bool,
+}
+
+/// The model reads `draft_text` against the passages, a few at a time for a Small model. `wanted` is false once the check was stopped.
+pub(super) async fn read_against(backend: &crate::ai::Backend, model: &str, passages: &[Passage], draft_text: &str, small: bool, lang: &str, wanted: &dyn Fn() -> bool) -> Result<Checked, String> {
+    let shown: Vec<(String, String, String)> = passages.iter().map(|p| (p.label.clone(), p.title.clone(), p.text.clone())).collect();
+    let draft_text: String = draft_text.chars().take(DRAFT_CHARS).collect();
+    let most = if small { SMALL_GROUP_CHARS } else { usize::MAX };
     let mut raw: Vec<Value> = Vec::new();
     let mut failed = None;
     let mut answered = 0usize;
-    for group in groups_of(&passages, most) {
-        let shown = group.iter().map(|(l, t, x)| format!("[{l}] {t}:\n{x}")).collect::<Vec<_>>().join("\n\n");
-        let user = format!("PASSAGES OF THE WORLD (the facts):\n=====\n{shown}\n=====\n\nTHE DRAFT TO CHECK:\n=====\n{draft_text}\n=====\n\nList the conflicts, each with the passage label and an exact quote from that passage.{lang}");
-        match handle.block_on(ask_conflicts(&b, &m, &user)) {
+    for group in groups_of(&shown, most) {
+        if !wanted() {
+            break;
+        }
+        let listed = group.iter().map(|(l, t, x)| format!("[{l}] {t}:\n{x}")).collect::<Vec<_>>().join("\n\n");
+        let user = format!("PASSAGES OF THE WORLD (the facts):\n=====\n{listed}\n=====\n\nTHE DRAFT TO CHECK:\n=====\n{draft_text}\n=====\n\nList the conflicts, each with the passage label and an exact quote from that passage.{lang}");
+        match ask_conflicts(backend, model, &user).await {
             Ok(found) => {
                 answered += 1;
                 raw.extend(found);
@@ -378,17 +426,11 @@ pub(crate) fn model_check(cfg: &Config, db: &Connection, wid: i64, pid: i64, cid
         }
     }
     if answered == 0 {
-        return (502, json!({"ok": false, "detail": failed.unwrap_or_default()}));
+        return Err(failed.unwrap_or_default());
     }
     let proposed = raw.len();
-    let conflicts = verified(&raw, &passages);
-    let dropped = proposed.saturating_sub(conflicts.len());
-    let mut lore = json!({"conflicts": conflicts, "passages": passages.len(), "dropped": dropped});
-    if failed.is_some() {
-        lore["note"] = json!("Some of the passages were not checked: the model did not answer for them.");
-    }
-    save(db, cid, &lore);
-    (200, json!({"ok": true, "conflicts": lore["conflicts"], "passages": passages.len(), "dropped": dropped, "note": lore["note"]}))
+    let conflicts = verified(&raw, &shown);
+    Ok(Checked { dropped: proposed.saturating_sub(conflicts.len()), conflicts, partial: failed.is_some() })
 }
 
 /// The passages in groups of at most `most` characters, in order; a passage longer than that is alone
