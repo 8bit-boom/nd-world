@@ -261,6 +261,26 @@ async fn the_chosen_fields_are_saved_and_undone_and_no_entity_is_made() {
 }
 
 #[tokio::test]
+async fn a_save_undone_in_drafts_and_changes_is_not_stuck() {
+    let r = rig("edit_undone.db", vec![]).await;
+    let did = r.edit(902).await["id"].as_i64().unwrap();
+    r.set(did, json!({"summary": "New words.", "relations": [{"to_id": 904, "to": "Old Pier", "type": "docks at"}]})).await;
+    let (st, v) = r.save(did, &["summary", "relations"], json!({}), json!([])).await;
+    assert_eq!(st, 200, "{v}");
+    let ids: Vec<i64> = r.db().prepare("SELECT id FROM ai_project_changes ORDER BY id DESC").unwrap().query_map([], |x| x.get(0)).unwrap().flatten().collect();
+    for id in ids {
+        let (st, v) = r.call("POST", &format!("/api/ai/projects/11/changes/{id}/undo"), Some(json!({}))).await;
+        assert_eq!(st, 200, "{v}");
+    }
+    assert_eq!((r.col(902, "summary"), r.count("entity_relations")), ("A smuggler.".to_string(), 1));
+    r.draft(did).await;
+    let (st, v) = r.call("POST", &format!("{P}/{did}/unsave"), None).await;
+    assert_eq!(st, 200, "{v}");
+    let d = r.draft(did).await;
+    assert_eq!((d["fields"]["summary"]["v"].clone(), d["edit"]["saved"].clone()), (json!("New words."), Value::Null), "{d}");
+}
+
+#[tokio::test]
 async fn a_replacement_names_what_it_would_lose() {
     let r = rig("edit_loss.db", vec![]).await;
     let did = r.edit(902).await["id"].as_i64().unwrap();

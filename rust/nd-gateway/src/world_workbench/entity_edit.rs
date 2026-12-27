@@ -842,13 +842,15 @@ pub(super) fn unsave(db: &Connection, wid: i64, pid: i64, did: i64) -> Response<
         let save = last_save(&d).ok_or_else(|| failure(StatusCode::CONFLICT, "There is nothing to undo"))?;
         let keys = save["keys"].as_object().cloned().unwrap_or_default();
         let edited = || failure(StatusCode::CONFLICT, "The entity was edited after this save, so an undo would overwrite those edits. Use the entity's history instead.");
-        if keys.iter().any(|(k, v)| k != "relations" && !same(&now.text(k), v["after"].as_str().unwrap_or(""))) {
+        // the changes of the save that Drafts & Changes has not undone already, newest first
+        let left: Vec<i64> = save["changes"].as_array().into_iter().flatten().rev().filter_map(Value::as_i64)
+            .filter(|cid| db.query_row("SELECT 1 FROM ai_project_changes WHERE id=?1 AND project_id=?2 AND status='applied'", params![cid, pid], |_| Ok(())).is_ok()).collect();
+        // with nothing left to take back there is nothing to protect: the save is only forgotten
+        if !left.is_empty() && keys.iter().any(|(k, v)| k != "relations" && !same(&now.text(k), v["after"].as_str().unwrap_or(""))) {
             return Err(edited());
         }
-        for cid in save["changes"].as_array().into_iter().flatten().rev().filter_map(Value::as_i64) {
-            // one already undone in Drafts & Changes stays undone
-            let status: String = db.query_row("SELECT status FROM ai_project_changes WHERE id=?1 AND project_id=?2", params![cid, pid], |r| r.get(0)).unwrap_or_default();
-            if status == "applied" && !super::undo_change(db, wid, pid, cid, false).status().is_success() {
+        for cid in left {
+            if !super::undo_change(db, wid, pid, cid, false).status().is_success() {
                 return Err(edited());
             }
         }
@@ -867,13 +869,14 @@ pub(super) fn unsave(db: &Connection, wid: i64, pid: i64, did: i64) -> Response<
             match key.strip_prefix("tf:") {
                 Some(id) => {
                     template_base.insert(id.into(), json!(after.text(key)));
-                    if same(&template_mine.get(id).map(text_of).unwrap_or_default(), written) {
+                    let mine = template_mine.get(id).map(text_of).unwrap_or_default();
+                    if same(&mine, written) || same(&mine, &after.text(key)) {
                         template_mine.insert(id.into(), proposed);
                     }
                 }
                 None => {
                     base.insert(key.clone(), json!(after.text(key)));
-                    if same(&d.text(key), written) {
+                    if same(&d.text(key), written) || same(&d.text(key), &after.text(key)) {
                         set_value(&mut d, key, proposed);
                     }
                 }

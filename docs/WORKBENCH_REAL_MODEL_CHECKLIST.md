@@ -108,3 +108,5 @@ On a restored copy, with Qwen 3.5 9B, the low-quant 27B and Inkling 2 Mini, in E
 8. **Check against the sources** on a description that contradicts an entry: the contradiction is found with a real quote; a consistent one reports none.
 9. The time each step takes on your machine.
 10. On a real phone: the whole path from idea to Create with the keyboard up.
+11. **Edit an existing entity**: **Rewrite the description** of a long entry with links and GM-only parts keeps them; the review names anything it dropped.
+12. Questions on an existing entity are about what to change, not about what it already says.
