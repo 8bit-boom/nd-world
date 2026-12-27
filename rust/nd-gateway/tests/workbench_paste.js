@@ -94,3 +94,9 @@ test('a theme file in an answer is the last closed nd-theme block', () => {
   assert.strictEqual(P.themeBlock('```nd-theme\n{"name": "cut off"'), '');
   assert.strictEqual(P.themeBlock(''), '');
 });
+
+test('the tags that hide secrets are not labels', () => {
+  const t = 'Open.\n\n[gmonly]\nHe sells names.\n[/gmonly]';
+  assert.equal(P.clean(t), t);
+  assert.equal(P.clean('**[spoiler]** x [/spoiler]'), '**[spoiler]** x [/spoiler]');
+});

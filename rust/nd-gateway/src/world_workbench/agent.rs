@@ -144,6 +144,9 @@ fn stage_one(db: &Connection, wid: i64, pid: i64, input: &Value, auto_apply: boo
     // a model's update never drops what the entity keeps hidden
     let mut kept = input.clone();
     kept["keep_hidden"] = json!(true);
+    if kept["kind"] == "entity" {
+        if let Some(payload) = kept["payload"].as_object_mut() { super::drafts::drop_self_report(payload); }
+    }
     match stage_change(db, wid, pid, &kept) {
         Ok(list) => {
             let op = input["operation_id"].as_str().unwrap_or("");

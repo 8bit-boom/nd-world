@@ -49,11 +49,9 @@ pub fn creativity_text(level: &str, aside: Aside) -> String {
     match (aside, ask) {
         (Aside::Nowhere, _) => base.to_string(),
         (Aside::NotesBlock, true) => format!("{base} Whatever the world does not say goes into the notes block as a question for the GM, not into the text."),
-        (Aside::Secrets, true) => format!("{base} Whatever the world does not say goes into `secrets` as a question for the GM, not into `body`."),
-        (Aside::SecretsLines, true) => format!("{base} Whatever the world does not say goes under `Secrets:` as a question for the GM, not into the description."),
-        (Aside::SecretsLines, false) => format!("{base} {list}, one short line each, under `Secrets:`."),
+        // an entry's secrets are saved with it (a `[gmonly]` block), so the model is never asked to report on its own work there
+        (Aside::Secrets | Aside::SecretsLines, _) => base.to_string(),
         (Aside::NotesBlock, false) => format!("{base} {list}, one short line each, in the notes block."),
-        (Aside::Secrets, false) => format!("{base} {list}, one short line each, in `secrets`."),
     }
 }
 
@@ -251,7 +249,10 @@ mod tests {
             let draft = creativity_text(level, Aside::Secrets);
             let section = creativity_text(level, Aside::Nowhere);
             assert!(notes.contains("notes block") && !notes.contains("`secrets`"), "{notes}");
-            assert!(draft.contains("`secrets`") && !draft.contains("notes block"), "{draft}");
+            let lines = creativity_text(level, Aside::SecretsLines);
+            for entry in [&draft, &lines] {
+                assert!(!entry.contains("notes") && !entry.contains("`secrets`") && !entry.contains("Secrets:") && !entry.contains("List "), "an entry is not told to report on the work: {entry}");
+            }
             assert!(!section.contains("notes") && !section.contains("`secrets`") && !section.contains("List "), "{section}");
         }
     }

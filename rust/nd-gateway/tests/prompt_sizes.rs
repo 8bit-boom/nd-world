@@ -358,13 +358,14 @@ async fn stable(light: &str) {
 }
 
 // Ceilings in tokens (characters / 4): today's sizes, rounded up (chat is within the plan's 350 and 600); the jobs are the sizes measured when this test was written, rounded up
+// Create, the Russian draft and the batch item also carry the house layout of a description (paste::layout_line), about 50 tokens (70 in Russian headings)
 const CEIL_CHAT: usize = 200;
-const CEIL_CREATE: usize = 460;
+const CEIL_CREATE: usize = 500;
 const CEIL_PASTE: usize = 550;
-const CEIL_RU: usize = 600;
+const CEIL_RU: usize = 640;
 const CEIL_AGENT: usize = 1200;
 const CEIL_AGENT_SMALL: usize = 600;
-const CEIL_BATCH: usize = 560;
+const CEIL_BATCH: usize = 600;
 const CEIL_OUTLINE: usize = 350;
 const CEIL_AUDIT_LARGE: usize = 9_000;
 const CEIL_SECTION: usize = 730;

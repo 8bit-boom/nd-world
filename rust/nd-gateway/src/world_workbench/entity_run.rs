@@ -473,8 +473,10 @@ async fn write(cfg: &Config, q: &Request, m: &Model) {
     let cut_in = if written.secrets.is_empty() { "body" } else { "gm_note" };
     let saved = commit(cfg, q, |_, d| {
         d.offers.clear();
+        let given = d.text("name");
+        let body = super::paste::titled(&written.body, if given.is_empty() { &written.name } else { &given });
         fill_or_offer(d, "kind", json!(if d.text("kind").is_empty() { kind.clone() } else { String::new() }), false, "");
-        for (key, value) in [("name", &written.name), ("summary", &written.summary), ("body", &written.body), ("gm_note", &written.secrets), ("tags", &tags)] {
+        for (key, value) in [("name", &written.name), ("summary", &written.summary), ("body", &body), ("gm_note", &written.secrets), ("tags", &tags)] {
             fill_or_offer(d, key, json!(value), cut && key == cut_in, "");
         }
         d.run.insert("phase".into(), json!("facts"));

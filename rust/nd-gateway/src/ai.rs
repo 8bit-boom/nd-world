@@ -1706,6 +1706,11 @@ fn assist_plan_for(cfg: &Config, db: &rusqlite::Connection, body: &[u8]) -> Opti
     let model = if model.is_empty() { backend.model.clone() } else { model };
     let mut extra = assist_options(&backend, b.think);
     if !b.effort.is_empty() { extra.insert("_effort".into(), json!(b.effort)); }
+    // "Expand" on an entity's page writes its description: the house layout
+    let system = if b.op == "expand" && b.f("surface") == "entity-form" {
+        let russian = crate::world_workbench::is_russian(content);
+        format!("{system}{}", crate::world_workbench::paste::layout_line(b.f("kind"), russian, 0))
+    } else { system };
     Some(AssistPlan::Run(Assist { backend, op: b.op.clone(), model, system, user, think: b.think, extra }))
 }
 

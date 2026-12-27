@@ -172,7 +172,7 @@ pub(super) fn refused(reply: &str) -> bool {
 // ── the manual ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /// The shape of an entity draft, told to the agent (WB-14): the fields the draft normaliser reads, so nothing is silently dropped.
-const DRAFT_SHAPE_TEXT: &str = "An entity draft's payload: {name (required), kind (one of the KINDS below), subtype, summary (one sentence), body (plain prose in the world's voice, no markers or citation chips), tags [..], aliases [..], folder, relations [{to: an existing name, type}], fields {template field label: text}, secrets (GM-only text; the server wraps it in a closed [gmonly] block)}. Drafts are GM-only until the GM turns them on; never put secrets in body. \"stage_many\" {drafts: [up to 10 of {kind: \"entity\", action: \"create\", title, payload}]} stages several in one step and answers one line per draft.";
+const DRAFT_SHAPE_TEXT: &str = "An entity draft's payload: {name (required), kind (one of the KINDS below), subtype, summary (one sentence), body (markdown: *summary*, facts, ---, ## sections; no markers or notes on your work), tags [..], aliases [..], folder, relations [{to: an existing name, type}], fields {template field label: text}, secrets (GM-only text; the server wraps it in a closed [gmonly] block)}. Drafts are GM-only until the GM turns them on; never put secrets in body. \"stage_many\" {drafts: [up to 10 of {kind: \"entity\", action: \"create\", title, payload}]} stages several in one step and answers one line per draft.";
 
 /// The lines of a small model's manual, one per tool
 fn short_line(tool: &str) -> &'static str {

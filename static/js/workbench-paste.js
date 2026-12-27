@@ -16,8 +16,10 @@
 
   // Remove what leaked into a paste-ready block: evidence chips and citation marks, bracket labels, bold marks that no longer pair up.
   function clean(text) {
-    let s = String(text == null ? "" : text).replace(RE.chip, "").replace(RE.boldLabel, "").replace(RE.cite, "");
-    s = s.replace(RE.label, (m, paren) => (paren ? m : ""));
+    // [gmonly] and [spoiler] hide what follows: removing one would show a secret to the players
+    const hides = (m) => /gmonly|spoiler/i.test(m);
+    let s = String(text == null ? "" : text).replace(RE.chip, "").replace(RE.boldLabel, (m) => (hides(m) ? m : "")).replace(RE.cite, "");
+    s = s.replace(RE.label, (m, paren) => (paren || hides(m) ? m : ""));
     const lines = s.split("\n").map((line) => {
       let l = line.split("****").join("");
       if (l.split("**").length % 2 === 0) l = l.split("**").join("");

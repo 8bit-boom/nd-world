@@ -534,7 +534,18 @@ pub(crate) fn items_of(body: &str) -> Vec<Map<String, Value>> {
         }
         _ => vec![],
     };
-    list.into_iter().filter_map(|x| match x { Value::Object(o) => Some(o), _ => None }).collect()
+    list.into_iter().filter_map(|x| match x { Value::Object(mut o) => { drop_self_report(&mut o); Some(o) } _ => None }).collect()
+}
+
+/// A model's report on its own work is not part of the entity it wrote (`paste::strip_self_report`)
+pub(crate) fn drop_self_report(item: &mut Map<String, Value>) {
+    for key in ["body", "secrets"] {
+        let Some(text) = item.get(key).and_then(Value::as_str) else { continue };
+        let clean = super::paste::strip_self_report(text);
+        if clean != text {
+            if clean.is_empty() { item.remove(key); } else { item.insert(key.into(), json!(clean)); }
+        }
+    }
 }
 
 fn chip_text(s: &str) -> String {

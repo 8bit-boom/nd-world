@@ -164,7 +164,7 @@ async fn write_it_now_puts_every_part_into_its_field() {
     let d = r.step(did, json!({"step": "write"})).await;
     assert_eq!(d["run"]["state"], "done", "{d}");
     assert_eq!((v(&d, "name"), v(&d, "kind"), v(&d, "summary")), ("Mara Voss", "character", "A smuggler who keeps bees."));
-    assert_eq!(v(&d, "body"), "## Looks\nA wax-stained coat. She pays the Iron Guild to look away.");
+    assert_eq!(v(&d, "body"), "# Mara Voss\n## Looks\nA wax-stained coat. She pays the Iron Guild to look away.", "a text with sections opens with its name");
     assert_eq!(v(&d, "gm_note"), "She informs for the city watch.");
     assert_eq!(v(&d, "tags"), "smuggler, bees");
     assert_eq!(v(&d, "subtype").to_lowercase(), "npc");
@@ -194,7 +194,7 @@ async fn bad_shapes_still_land_in_the_right_fields() {
     r.set(did, json!({"name": "Ilse", "kind": "character"})).await;
     let d = r.step(did, json!({"step": "write"})).await;
     assert_eq!((v(&d, "name"), v(&d, "summary")), ("Ilse", "She runs honey past customs."), "{d}");
-    assert!(v(&d, "body").starts_with("## Overview") && !public(&d).contains("informs"), "{d}");
+    assert!(v(&d, "body").starts_with("# Ilse\n## Overview") && !public(&d).contains("informs"), "{d}");
     assert!(v(&d, "gm_note").contains("informs"), "{d}");
     assert_eq!(d["offers"], json!({}), "nothing of the GM's is offered over");
 
@@ -213,7 +213,7 @@ async fn bad_shapes_still_land_in_the_right_fields() {
     r.push(json!(r#"{"entities":[{"name":"Мара Восс","kind":"character","tags":["пасека"]}]}"#));
     let did = r.new_draft("контрабандистка с пчёлами").await;
     let d = r.step(did, json!({"step": "write"})).await;
-    assert_eq!((v(&d, "name"), v(&d, "summary"), v(&d, "body")), ("Мара Восс", "Контрабандистка с пасекой.", "## Облик\nПальто в воске."), "{d}");
+    assert_eq!((v(&d, "name"), v(&d, "summary"), v(&d, "body")), ("Мара Восс", "Контрабандистка с пасекой.", "# Мара Восс\n## Облик\nПальто в воске."), "{d}");
     assert_eq!(v(&d, "gm_note"), "Она доносит страже.");
     assert!(!public(&d).contains("доносит"), "{d}");
 }
@@ -224,7 +224,7 @@ async fn a_cut_answer_is_kept_and_can_be_continued_and_a_repeating_one_is_cut() 
     let did = r.new_draft("an old toll bridge").await;
     let d = r.step(did, json!({"step": "write"})).await;
     assert_eq!(d["run"]["cut"], true, "{d}");
-    assert_eq!(v(&d, "body"), "## Overview\nThe bridge is older than the town.", "the complete part is kept");
+    assert_eq!(v(&d, "body"), "# Old Bridge\n## Overview\nThe bridge is older than the town.", "the complete part is kept");
     let before = v(&d, "body").to_string();
 
     r.push(json!("Its keeper charges two coins."));
@@ -295,7 +295,7 @@ async fn text_the_gm_typed_stays_also_when_typed_while_the_step_ran() {
     assert_eq!((v(&d, "name"), v(&d, "summary"), v(&d, "body")), ("My Name", "Typed meanwhile.", "My own description."), "{d}");
     assert_eq!(d["offers"]["name"]["options"], json!(["Mara Voss"]));
     assert_eq!(d["offers"]["summary"]["options"], json!(["A smuggler who keeps bees."]));
-    assert!(d["offers"]["body"]["options"][0].as_str().unwrap().starts_with("## Looks"), "{d}");
+    assert!(d["offers"]["body"]["options"][0].as_str().unwrap().starts_with("# My Name\n## Looks"), "{d}");
     assert_eq!(v(&d, "gm_note"), "She informs for the city watch.", "an empty field is filled");
 
     // a device that had not yet seen the AI's note saves its own: it stays, the AI's is offered

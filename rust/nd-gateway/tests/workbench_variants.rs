@@ -826,10 +826,10 @@ fn body_of(r: &Rig) -> Value {
 #[tokio::test]
 async fn the_prompt_carries_the_layout_for_the_kind_and_the_syntax_the_page_renders() {
     for (text, want, not) in [
-        ("Write the description of the Barracks location", "## How it works", "## Steps"),
-        ("Опиши гильдию воров", "## Structure", "## Lair and signs"),
-        ("Describe a character: the ferryman Orrin", "## Manner and look", "## Hooks\n1. …\n\n> "),
-        ("Write the description of a quest to find the courier", "## Steps", "## Structure"),
+        ("Write the description of the Barracks location", "## What the place holds", "## Steps"),
+        ("Опиши гильдию воров", "## Что держит фракция", "## Lair and signs"),
+        ("Describe a character: the ferryman Orrin", "## Manner and look", "## What the faction holds"),
+        ("Write the description of a quest to find the courier", "## Steps", "## What the faction holds"),
     ] {
         let r = rig("wb41_kind", vec!["Fine."], 0).await;
         let (_, v) = r.ask(json!({"client_key": "k1", "text": text})).await;
@@ -837,6 +837,7 @@ async fn the_prompt_carries_the_layout_for_the_kind_and_the_syntax_the_page_rend
         let s = system_of(&r);
         assert!(s.contains("DESCRIPTION FORMAT (markdown") && s.contains("the page links them by itself") && s.contains("Not allowed: HTML, code fences, [[links]]"), "{text}: {s}");
         assert!(s.contains(want) && !s.contains(not), "{text}: wanted {want:?}");
+        assert!(s.contains("No notes on what you invented or kept."), "{text}");
     }
 }
 
@@ -905,4 +906,15 @@ async fn a_length_target_reaches_the_prompt_and_the_output_budget() {
     let (_, v) = r.ask(json!({"client_key": "l3", "paste_ready": true})).await;
     r.finished(v["turn_id"].as_i64().unwrap()).await;
     assert!(!system_of(&r).contains("LENGTH:"));
+}
+
+/// The text the owner was shown ended in the model's own notes; the description keeps only itself, and the GM's notes block keeps what it says.
+#[tokio::test]
+async fn a_models_report_on_its_own_work_is_not_part_of_the_description() {
+    const ANSWER: &str = "```nd-text field: description\n# Karlund\n*A city.*\n\n## Situation\nIt grows.\n\n[gmonly]\ninvented: the mayor; kept: the harbour; deliberately absent: dates\n[/gmonly]\n```";
+    let r = rig("self_report", vec![ANSWER], 0).await;
+    let (_, v) = r.ask(json!({"client_key": "k1", "text": "Describe the city Karlund"})).await;
+    let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let text = done["text"].as_str().unwrap_or("");
+    assert!(text.contains("It grows.\n```") && !text.contains("invented") && !text.contains("gmonly"), "{done}");
 }

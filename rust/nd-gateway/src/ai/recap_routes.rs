@@ -137,6 +137,8 @@ pub(super) fn sync_ai_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &
                 "location" => format!("Describe the location '{}' in the region '{}'. Notes: {}", req("name")?, req("region")?, opt("notes")?),
                 _ => format!("Create a quest hook for '{}'. World context: {}", req("title")?, opt("context")?),
             };
+            let kind = match path.rsplit('/').next()? { "entity" => req("type")?, other => other.to_string() };
+            let prompt = format!("{prompt}{}", entity_layout(&kind, &prompt));
             SyncAi::Generate { b: backend(&db)?, prompt }
         }
         "/api/ai/rewrite" => {
@@ -296,6 +298,7 @@ pub(super) fn sync_ai_plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &
             prompt.push_str(&format!(" named '{name}'."));
             if !summary.is_empty() { prompt.push_str(&format!(" Summary: {summary}.")); }
             if !related.is_empty() { prompt.push_str(&format!("\n\nRelated world lore for context:\n{related}")); }
+            let prompt = format!("{prompt}{}", entity_layout(&kind, &format!("{name} {summary}")));
             SyncAi::Generate { b: backend(&db)?, prompt }
         }
         "/api/ai/chat" | "/api/ai/chat/compact" => {
@@ -543,7 +546,7 @@ pub(super) async fn answer_sync(plan: SyncAi) -> Response<Body> {
         },
         SyncAi::Generate { b, prompt } => {
             let result = generate_chat(&b, &b.model, &recap_text("_SYSTEM"), &[json!({"role": "user", "content": prompt})], false, &Map::new()).await;
-            ok(json!({"result": result}))
+            ok(json!({"result": crate::world_workbench::paste::strip_self_report(&result)}))
         }
         SyncAi::Rewrite { b, how, text } => {
             let system = "You rewrite short passages of tabletop role-playing game notes. Follow the instruction exactly. Keep the same language, the same point of view and any markdown. Never add [gmonly], [spoiler] or other bracket tags. Reply with ONLY the rewritten passage - no preface, no quotes, no explanation.";
@@ -1408,4 +1411,9 @@ pub async fn kiy_generate(cfg: std::sync::Arc<Config>, uri: Uri, headers: Header
         let _ = tx.send("data: [DONE]\n\n".into()).await;
     });
     Some(stream_response(rx))
+}
+
+/// The house layout of an entity description, for the one-field writers of the entity pages; the headings follow the language of `said`
+fn entity_layout(kind: &str, said: &str) -> String {
+    crate::world_workbench::paste::layout_line(kind, crate::world_workbench::is_russian(said), 0)
 }

@@ -256,7 +256,7 @@ async fn three_failures_in_a_row_stop_it_and_a_short_outline_is_filled_from_the_
     assert!(err.contains("in a row"), "{err}");
     assert_eq!(res["outline"].as_array().unwrap().len(), 5, "3000 words = 5 sections: {res}");
     assert_eq!(res["outline"][0], "Only one");
-    assert_eq!(res["outline"][1], "Overview", "the layout's headings fill the rest");
+    assert_eq!(res["outline"][1], "Situation", "the layout's headings fill the rest");
     assert!(r.drafts().is_empty());
 }
 

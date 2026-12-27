@@ -150,8 +150,8 @@ fn running(db: &Connection, wid: i64, pid: i64) -> bool {
 }
 
 /// The `##` headings of a layout, in order
-pub(crate) fn skeleton_headings(kind_or_request: &str) -> Vec<String> {
-    super::paste::skeleton_for(kind_or_request).lines().filter_map(|l| l.strip_prefix("## ")).map(|h| h.trim().to_string()).collect()
+pub(crate) fn skeleton_headings(kind_or_request: &str, russian: bool) -> Vec<String> {
+    super::paste::skeleton(kind_or_request, russian, 0).lines().filter_map(|l| l.strip_prefix("## ")).map(|h| h.trim().to_string()).collect()
 }
 
 /// (SM-22) Short, with no source mark and no full stop
@@ -228,7 +228,7 @@ fn base_request(db: &Connection, wid: i64, pid: i64, p: &Params, st: &State) -> 
     let prefs = super::settings::prefs_text(&super::settings::project_prefs(db, wid, pid));
     let total = st.outline.len();
     let outline = st.outline.iter().enumerate().map(|(i, h)| format!("{}. {h}", i + 1)).collect::<Vec<_>>().join("\n");
-    let layout = super::paste::skeleton_for(if p.kind.is_empty() { &p.request } else { &p.kind });
+    let layout = super::paste::skeleton(if p.kind.is_empty() { &p.request } else { &p.kind }, super::tune::is_russian(&p.request), 0);
     format!("{world}{prefs}{}\nTHE GM'S REQUEST FOR THE WHOLE TEXT (about {} words in {total} sections):\n=====\n{}\n=====\nLAYOUT STYLE (for the whole text; use the sections of the outline):\n{layout}\n\nOUTLINE:\n{outline}\n",
         tune::creativity_text(&p.creativity, tune::Aside::Nowhere), p.words, p.request)
 }
@@ -490,7 +490,7 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, p: Params, mut st: State
     // 1. the outline (kept on the row, so Continue does not make it again)
     if st.outline.is_empty() {
         let n = (((p.words + p.section_words() - 1) / p.section_words()) as usize).clamp(1, MAX_SECTIONS);
-        let layout = skeleton_headings(if p.kind.is_empty() { &p.request } else { &p.kind });
+        let layout = skeleton_headings(if p.kind.is_empty() { &p.request } else { &p.kind }, super::tune::is_russian(&p.request));
         let user = {
             let Some(db) = writes::open(&cfg) else { return };
             let hint = if p.kind.is_empty() { super::create_ctx::kind_hint_of(&db, wid, &p.request).unwrap_or_default() } else { p.kind.clone() };
@@ -582,22 +582,23 @@ mod tests {
 
     #[test]
     fn the_outline_is_cleaned_filled_from_the_layout_and_capped() {
-        let listed: Vec<String> = ["1. Overview", "## History", "overview", "**Ranks**", ""].iter().map(|s| s.to_string()).collect();
-        let layout = skeleton_headings("faction");
-        assert_eq!(layout, ["Overview", "Structure", "Allies and enemies", "Hooks"]);
+        let listed: Vec<String> = ["1. Situation", "## History", "situation", "**Ranks**", ""].iter().map(|s| s.to_string()).collect();
+        let layout = skeleton_headings("faction", false);
+        assert_eq!(layout, ["Situation", "What the faction holds", "Key figure", "Relations", "Where the plot could enter"]);
+        assert_eq!(skeleton_headings("faction", true)[0], "Положение дел");
         let o = outline_from(&listed, &layout, 6);
-        assert_eq!(o, ["Overview", "History", "Ranks", "Structure", "Allies and enemies", "Hooks"], "{o:?}");
-        assert_eq!(outline_from(&[], &layout, 2), ["Overview", "Structure"]);
+        assert_eq!(o, ["Situation", "History", "Ranks", "What the faction holds", "Key figure", "Relations"], "{o:?}");
+        assert_eq!(outline_from(&[], &layout, 2), ["Situation", "What the faction holds"]);
         let long = outline_from(&[], &layout, 7);
         assert_eq!(long.len(), 7);
-        assert!(long[4..].iter().all(|h| h.starts_with("Further detail")), "{long:?}");
+        assert!(long[5..].iter().all(|h| h.starts_with("Further detail")), "{long:?}");
         assert_eq!(outline_from(&[], &[], 1000).len(), MAX_SECTIONS);
     }
 
     #[test]
     fn a_sentence_is_not_a_heading() {
         let listed: Vec<String> = ["Fine. The Iron Guild rules it [S1].", "The guild holds the gate.", "Where [S2] it sits", &"Long ".repeat(20), "3. Ranks"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(outline_from(&listed, &skeleton_headings("faction"), 3), ["Ranks", "Overview", "Structure"]);
+        assert_eq!(outline_from(&listed, &skeleton_headings("faction", false), 3), ["Ranks", "Situation", "What the faction holds"]);
     }
 
     fn written(n: usize) -> (Params, State) {

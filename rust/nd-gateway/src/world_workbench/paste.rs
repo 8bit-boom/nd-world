@@ -27,33 +27,157 @@ const PASTE_SHORT: &str = "\n\nPASTE-READY ENTITY TEXT. Write text to paste into
 
 /// What entity pages render (the same renderer as `nd_render::md::render_md`): CommonMark with tables and strikethrough; raw HTML is shown as text. Names of other
 /// entities link by themselves when the page is shown, so the text just spells them.
-const SYNTAX: &str = "\n\nDESCRIPTION FORMAT (markdown, written for how entity pages render it). Allowed: # and ## headings, short paragraphs of 3 to 5 sentences (never a wall of text), **bold** for key terms and names, *italics* for the tagline and flavour, - bullet lists and 1. numbered lists (steps, ranks, members, hooks), tables with a header row for stats and comparisons, --- between the header and the body, > for an in-world quote. Not allowed: HTML, code fences, [[links]], footnotes, task lists, images. Write other entities' names plainly: the page links them by itself. Use the layout below for this kind of entity; drop a section that has nothing to say rather than padding it.\n";
+const SYNTAX: &str = "\n\nDESCRIPTION FORMAT (markdown, written for how entity pages render it). Allowed: # and ## headings, short paragraphs of 3 to 5 sentences (never a wall of text), **bold** for key terms and names, *italics* for the tagline and flavour, - bullet lists and 1. numbered lists (steps, ranks, members, hooks), tables with a header row for stats and comparisons, --- between the header and the body, > for an in-world quote. Not allowed: HTML, code fences, [[links]], footnotes, task lists, images. Write other entities' names plainly: the page links them by itself. Use the layout below for this kind of entity (change a label to fit; a section may carry the name, as in \"What Karlund holds\"); drop a section that has nothing to say.\n";
 
-const SYNTAX_SHORT: &str = "\n\nDESCRIPTION FORMAT (markdown: headings, short paragraphs, lists, tables; no HTML or code). Use this layout and drop what has nothing to say:\n";
+const SYNTAX_SHORT: &str = "\n\nDESCRIPTION FORMAT (markdown; no HTML or code). Use this layout and drop what has nothing to say:\n";
 
 const PLAIN_TEXT: &str = "\n\nDESCRIPTION FORMAT: plain prose in short paragraphs (3 to 5 sentences each, a blank line between), no headings, lists, tables or bold.";
 const SHORT_TEXT: &str = "\n\nDESCRIPTION FORMAT: short. One tagline sentence in italics, then one paragraph of 3 to 5 sentences, then at most 3 bullet points of hooks. No headings.";
 
-pub const SKELETON_CHARACTER: &str = "# {Name}\n*One-line tagline.*\n\n**Role:** … · **Affiliation:** … · **Status:** …\n\n---\n\n## Overview\nWho they are and what they want (2 short paragraphs).\n\n## Manner and look\n- **Look:** …\n- **Voice:** …\n\n## Ties\n- **Name** — relation\n\n## Secrets and hooks\n1. …\n\n> \"A line they would say.\"";
-pub const SKELETON_LOCATION: &str = "# {Name}\n*One-line tagline.*\n\n**Type:** … · **Region:** … · **Status:** …\n\n---\n\n## Overview\nWhat it is and how it feels (2 short paragraphs).\n\n## How it works\n- who runs it, what happens here, the rules of the place\n\n## People and places\n- **Name** — role or what it is\n\n## Open questions\n- hooks the GM can pick up";
-pub const SKELETON_FACTION: &str = "# {Name}\n*One-line tagline.*\n\n**Type:** … · **Leader:** … · **Base:** … · **Standing:** …\n\n---\n\n## Overview\nWhat they want and how they act (2 short paragraphs).\n\n## Structure\n| Rank | Role | Known holder |\n|---|---|---|\n| … | … | … |\n\n## Allies and enemies\n- **Name** — why\n\n## Hooks\n1. …";
-pub const SKELETON_ITEM: &str = "# {Name}\n*One-line tagline.*\n\n**Type:** … · **Rarity:** … · **Held by:** …\n\n---\n\n## What it is\nLook and feel (1 short paragraph).\n\n## What it does\n- effect, cost, limits\n\n## History\nWho made it and who had it (1 short paragraph).\n\n## Hooks\n1. …";
-pub const SKELETON_CREATURE: &str = "# {Name}\n*One-line tagline.*\n\n**Kind:** … · **Habitat:** … · **Danger:** …\n\n---\n\n## Overview\nLook, behaviour, what it wants (2 short paragraphs).\n\n## Abilities\n- **Name** — what it does\n\n## Lair and signs\n- where it lives, what it leaves behind\n\n## Encounters\n1. …";
-pub const SKELETON_QUEST: &str = "# {Name}\n*One-line tagline.*\n\n**Giver:** … · **Where:** … · **Reward:** … · **Status:** …\n\n---\n\n## Situation\nWhat is wrong and why now (1 to 2 short paragraphs).\n\n## Steps\n1. …\n2. …\n\n## Complications\n- twists and who gets in the way\n\n## Outcomes\n- success / failure / something else";
-pub const SKELETON_EVENT: &str = "# {Name}\n*One-line tagline.*\n\n**When:** … · **Where:** … · **Who:** …\n\n---\n\n## What happened\nThe event in 2 short paragraphs.\n\n## Timeline\n1. **When** — what\n\n## Consequences\n- who is affected and how\n\n## Open questions\n- what nobody knows yet";
-pub const SKELETON_LORE: &str = "# {Name}\n*One-line tagline.*\n\n**Topic:** … · **Scope:** … · **Status:** …\n\n---\n\n## Overview\nThe idea in 2 short paragraphs.\n\n## How it works\n- the rules, the customs, the limits\n\n## Who is involved\n- **Name** — part they play\n\n## Open questions\n- what the GM still has to decide";
+/// The layout every AI-written description follows: `# Name`, one summary line in italics, a facts line of bold labels joined by " · ", a divider, then `##`
+/// sections. One row per kind group: the labels and section names that fit it, in English and Russian. The last section is always the way into play.
+struct Shape {
+    group: &'static str,
+    facts: [&'static [&'static str]; 2],
+    /// situation, what it holds, key figure, relations, plot
+    sections: [[&'static str; 5]; 2],
+}
 
-/// The layout for one kind of entity (anything that is not a known kind gets the general lore layout)
-pub fn skeleton_for(kind: &str) -> &'static str {
-    match kind_group(kind) {
-        "character" => SKELETON_CHARACTER,
-        "location" => SKELETON_LOCATION,
-        "faction" => SKELETON_FACTION,
-        "item" => SKELETON_ITEM,
-        "creature" => SKELETON_CREATURE,
-        "quest" => SKELETON_QUEST,
-        "event" => SKELETON_EVENT,
-        _ => SKELETON_LORE,
+const SHAPES: [Shape; 8] = [
+    Shape { group: "location", facts: [&["Where", "Ruler", "Status"], &["Где", "Правитель", "Статус"]], sections: [
+        ["Situation", "What the place holds", "Key figure", "Relations", "Where the plot could enter"],
+        ["Положение дел", "Что здесь есть", "Ключевая фигура", "Отношения", "Где может начаться сюжет"]] },
+    Shape { group: "character", facts: [&["Role", "Affiliation", "Status"], &["Роль", "С кем", "Статус"]], sections: [
+        ["Situation", "What they hold", "Manner and look", "Relations", "Where the plot could enter"],
+        ["Положение дел", "Что у него в руках", "Облик и манера", "Отношения", "Где может начаться сюжет"]] },
+    Shape { group: "faction", facts: [&["Type", "Leader", "Base"], &["Тип", "Глава", "База"]], sections: [
+        ["Situation", "What the faction holds", "Key figure", "Relations", "Where the plot could enter"],
+        ["Положение дел", "Что держит фракция", "Ключевая фигура", "Отношения", "Где может начаться сюжет"]] },
+    Shape { group: "item", facts: [&["Type", "Rarity", "Held by"], &["Тип", "Редкость", "У кого"]], sections: [
+        ["Situation", "What it does", "Who made and held it", "Relations", "Where the plot could enter"],
+        ["Положение дел", "Что он делает", "Кто сделал и хранил", "Отношения", "Где может начаться сюжет"]] },
+    Shape { group: "creature", facts: [&["Kind", "Habitat", "Danger"], &["Вид", "Обитает", "Угроза"]], sections: [
+        ["Situation", "What it can do", "Lair and signs", "Relations", "Where the plot could enter"],
+        ["Положение дел", "Что оно умеет", "Логово и следы", "Отношения", "Где может начаться сюжет"]] },
+    Shape { group: "quest", facts: [&["Giver", "Where", "Reward", "Status"], &["Заказчик", "Где", "Награда", "Статус"]], sections: [
+        ["Situation", "Steps", "Key figure", "Complications", "Where the plot could turn"],
+        ["Положение дел", "Шаги", "Ключевая фигура", "Осложнения", "Где сюжет может повернуть"]] },
+    Shape { group: "event", facts: [&["When", "Where", "Who"], &["Когда", "Где", "Кто"]], sections: [
+        ["Situation", "What changed", "Key figure", "Relations", "Where the plot could enter"],
+        ["Что произошло", "Что изменилось", "Ключевая фигура", "Отношения", "Где может начаться сюжет"]] },
+    Shape { group: "lore", facts: [&["Topic", "Scope", "Status"], &["Тема", "Охват", "Статус"]], sections: [
+        ["Situation", "What it holds", "Key figure", "Relations", "Where the plot could enter"],
+        ["Положение дел", "Что в этом кроется", "Ключевая фигура", "Отношения", "Где может начаться сюжет"]] },
+];
+
+/// Said wherever a description is asked for: models like to end with a report on their own work
+pub const NO_NOTES: &str = "No notes on what you invented or kept.";
+
+fn shape(kind_or_request: &str) -> &'static Shape {
+    let group = kind_group(kind_or_request);
+    SHAPES.iter().find(|s| s.group == group).unwrap_or(&SHAPES[SHAPES.len() - 1])
+}
+
+/// Which of the five sections a text of `words` has: a short one gets fewer (0 = no length target: all of them)
+fn chosen(words: i64) -> &'static [usize] {
+    match words {
+        1..=150 => &[0, 4],
+        151..=350 => &[0, 3, 4],
+        _ => &[0, 1, 2, 3, 4],
+    }
+}
+
+fn facts_line(s: &Shape, ru: usize) -> String {
+    s.facts[ru].iter().map(|f| format!("**{f}:** …")).collect::<Vec<_>>().join(" · ")
+}
+
+/// The layout as a filled-in outline, for the kind (or the words of a request) in the language, with fewer sections for a short text
+pub fn skeleton(kind_or_request: &str, russian: bool, words: i64) -> String {
+    let (s, ru) = (shape(kind_or_request), usize::from(russian));
+    let mut out = format!("# {{Name}}\n*{}*\n\n{}\n\n---", ["One-line summary.", "Суть одной строкой."][ru], facts_line(s, ru));
+    for &i in chosen(words) {
+        out.push_str(&format!("\n\n## {}\n{}", s.sections[ru][i], match i { 1 | 4 => "- …", 3 => "- **Name** — …", _ => "…" }));
+    }
+    out
+}
+
+/// The same layout in one line, for prompts that only have room for that (drafts, batch, field help)
+pub fn layout_line(kind_or_request: &str, russian: bool, words: i64) -> String {
+    let (s, ru) = (shape(kind_or_request), usize::from(russian));
+    let sections = chosen(words).iter().map(|&i| s.sections[ru][i]).collect::<Vec<_>>().join("; ");
+    format!("\nBODY LAYOUT: `# {{Name}}`, *summary*, {}, `---`, then `##`: {sections}. {NO_NOTES}", facts_line(s, ru))
+}
+
+/// A description that has sections also opens with its name heading (for the writers that give the name on its own)
+pub fn titled(body: &str, name: &str) -> String {
+    let body = body.trim();
+    if name.trim().is_empty() || body.starts_with("# ") || !format!("\n{body}").contains("\n## ") {
+        return body.to_string();
+    }
+    format!("# {}\n{body}", name.trim())
+}
+
+const REPORT_LABELS: [&str; 22] = [
+    "invented", "kept", "added", "changed", "removed", "omitted", "assumed", "left out", "not included", "deliberately absent", "deliberately omitted", "intentionally omitted",
+    "придумано", "выдумано", "добавлено", "сохранено", "изменено", "опущено", "не включено", "намеренно отсутствует", "намеренно не включено", "намеренно опущено",
+];
+
+/// The report label a line or clause opens with ("invented: …", "Kept (from the lore): …")
+fn report_label(clause: &str) -> Option<&'static str> {
+    let low = clause.trim().trim_start_matches(['-', '*', '•', '(', '_', ' ']).replace("**", "").to_lowercase();
+    let (head, _) = low.split_once(':')?;
+    let head = head.split('(').next().unwrap_or("").trim();
+    REPORT_LABELS.iter().copied().find(|l| *l == head)
+}
+
+/// Is this whole text a model's report on its own work, and nothing else? Every line must be a labelled one (or a list under one), and there must be two
+/// different labels (or one that only a model writes, "deliberately absent"). Anything less clear is left alone.
+pub fn is_self_report(text: &str) -> bool {
+    let mut labels: Vec<&str> = Vec::new();
+    let (mut listing, mut first) = (false, true);
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let low = line.trim_matches(['*', '_', '#', ' ']).to_lowercase();
+        if first && matches!(low.as_str(), "notes:" | "author's notes:" | "заметки:") {
+            continue;
+        }
+        first = false;
+        if report_label(line).is_some() {
+            labels.extend(line.split(';').filter_map(report_label));
+            listing = line.trim_end_matches(['*', ' ']).ends_with(':');
+        } else if !(listing && (line.starts_with(['-', '*', '•']) || line.starts_with(|c: char| c.is_ascii_digit()))) {
+            return false;
+        }
+    }
+    let only_a_model = labels.iter().any(|l| l.starts_with("deliberately") || l.starts_with("намеренно"));
+    labels.sort_unstable();
+    labels.dedup();
+    labels.len() >= 2 || only_a_model
+}
+
+/// A model's answer without the report it put after the text: a last `[gmonly]` block (or last paragraph) that is clearly one, or the whole text when it is
+/// one. A block that says anything else stays, and so does everything before the end: the GM's own secrets are never touched.
+pub fn strip_self_report(text: &str) -> String {
+    let t = text.trim_end();
+    if is_self_report(t) {
+        return String::new();
+    }
+    let low = t.to_ascii_lowercase();
+    if let Some(at) = low.rfind("[gmonly]") {
+        let inner = &t[at + "[gmonly]".len()..];
+        let inner_low = inner.to_ascii_lowercase();
+        let inner = match inner_low.find("[/gmonly]") {
+            Some(end) if inner_low[end + "[/gmonly]".len()..].trim().is_empty() => Some(&inner[..end]),
+            Some(_) => None,
+            None => Some(inner),
+        };
+        if inner.is_some_and(is_self_report) {
+            return strip_self_report(t[..at].trim_end());
+        }
+        return text.to_string();
+    }
+    match t.rfind("\n\n") {
+        Some(at) if is_self_report(&t[at..]) => t[..at].trim_end().to_string(),
+        _ => text.to_string(),
     }
 }
 
@@ -72,8 +196,10 @@ pub fn kind_group(text: &str) -> &'static str {
 }
 
 /// The whole paste-ready prompt: the shared part, then the layout for `format` (and, when structured, the one for this kind). `kind` is the GM's pick or words from
-/// their request; `request` is used when no kind was picked. `asks`: this turn may ask the GM; `takes`: it may offer several takes.
-pub fn prompt(kind: &str, request: &str, format: &str, asks: bool, takes: bool, short: bool) -> String {
+/// their request; `request` is used when no kind was picked. `asks`: this turn may ask the GM; `takes`: it may offer several takes. `words`: the length
+/// target (0 = none); the request's own language picks the headings.
+#[allow(clippy::too_many_arguments)]
+pub fn prompt(kind: &str, request: &str, format: &str, asks: bool, takes: bool, short: bool, words: i64) -> String {
     let mut out = String::from(if short { PASTE_SHORT } else { PASTE_READY_TEXT });
     if asks { out.push_str(ASK_FIRST_SENTENCE); }
     if takes { out.push_str(VARIANTS_SENTENCE); }
@@ -82,9 +208,11 @@ pub fn prompt(kind: &str, request: &str, format: &str, asks: bool, takes: bool, 
         FORMAT_SHORT => out.push_str(SHORT_TEXT),
         _ => {
             out.push_str(if short { SYNTAX_SHORT } else { SYNTAX });
-            out.push_str(skeleton_for(if kind.trim().is_empty() { request } else { kind }));
+            out.push_str(&skeleton(if kind.trim().is_empty() { request } else { kind }, super::tune::is_russian(request), words));
         }
     }
+    out.push('\n');
+    out.push_str(NO_NOTES);
     out
 }
 
@@ -151,14 +279,20 @@ fn patterns() -> &'static Patterns {
     })
 }
 
+/// `[gmonly]` (and `[spoiler]`) hide what follows: they are not labels, and removing one would show a secret to the players
+fn is_hiding_tag(found: &str) -> bool {
+    let low = found.to_lowercase();
+    low.contains("gmonly") || low.contains("spoiler")
+}
+
 /// Remove what leaked into a paste-ready block: evidence chips and citation marks, bracket labels, and bold marks that no longer pair up.
 pub fn clean_paste_text(text: &str) -> String {
     let p = patterns();
     let mut s = p.chip.replace_all(text, "").into_owned();
-    s = p.bold_label.replace_all(&s, "").into_owned();
+    s = p.bold_label.replace_all(&s, |c: &regex::Captures| if is_hiding_tag(&c[0]) { c[0].to_string() } else { String::new() }).into_owned();
     s = p.cite.replace_all(&s, "").into_owned();
     // (a label followed by "(" is the start of a link and stays)
-    s = p.label.replace_all(&s, |c: &regex::Captures| if c.get(1).is_some() { c[0].to_string() } else { String::new() }).into_owned();
+    s = p.label.replace_all(&s, |c: &regex::Captures| if c.get(1).is_some() || is_hiding_tag(&c[0]) { c[0].to_string() } else { String::new() }).into_owned();
     let mut lines: Vec<String> = Vec::new();
     for line in s.split('\n') {
         let mut l = line.replace("****", "");
@@ -216,26 +350,29 @@ pub fn clean_answer(answer: &str) -> String {
     }
     let mut out: Vec<String> = Vec::new();
     let mut inside: Option<Vec<&str>> = None;
+    // the notes block is where the model is meant to talk about its work
+    let mut notes = false;
+    let finished = |body: &[&str], notes: bool| { let c = clean_paste_text(&body.join("\n")); if notes { c } else { strip_self_report(&c) } };
     for line in answer.split('\n') {
         let t = line.trim_start();
         match inside.as_mut() {
             Some(body) if t.trim_end() == "```" => {
-                let cleaned = clean_paste_text(&body.join("\n"));
-                out.push(cleaned);
+                out.push(finished(body, notes));
                 out.push(line.to_string());
                 inside = None;
             }
             Some(body) => body.push(line),
             None => {
                 out.push(line.to_string());
-                if t.strip_prefix("```").is_some_and(|i| field_of(i).is_some()) {
+                if let Some(field) = t.strip_prefix("```").and_then(field_of) {
+                    notes = field == NOTES_FIELD;
                     inside = Some(Vec::new());
                 }
             }
         }
     }
     if let Some(body) = inside {
-        out.push(clean_paste_text(&body.join("\n")));
+        out.push(finished(&body, notes));
     }
     out.join("\n")
 }
@@ -319,16 +456,83 @@ mod tests {
 
     #[test]
     fn every_skeleton_only_uses_what_the_renderer_supports() {
-        for (k, sk) in [("character", SKELETON_CHARACTER), ("location", SKELETON_LOCATION), ("faction", SKELETON_FACTION), ("item", SKELETON_ITEM), ("creature", SKELETON_CREATURE), ("quest", SKELETON_QUEST), ("event", SKELETON_EVENT), ("lore", SKELETON_LORE)] {
-            assert!(sk.chars().count() < 520, "{k} stays short for small models: {}", sk.chars().count());
-            let html = nd_render::md::render_md(sk);
-            assert!(html.contains("<h1>") && html.contains("<h2>") && html.contains("<hr"), "{k}: {html}");
-            assert!(!sk.contains("```") && !sk.contains("[[") && !sk.contains('<'), "{k}");
+        for kind in ["character", "location", "faction", "item", "creature", "quest", "event", "lore"] {
+            for ru in [false, true] {
+                let sk = skeleton(kind, ru, 0);
+                assert!(sk.chars().count() < 520, "{kind} stays short for small models: {}", sk.chars().count());
+                let html = nd_render::md::render_md(&sk);
+                assert!(html.contains("<h1>") && html.contains("<h2>") && html.contains("<hr") && html.contains("<em>") && html.contains("<strong>"), "{kind}: {html}");
+                assert_eq!(sk.matches("\n## ").count(), 5, "{sk}");
+                assert!(sk.contains(" · ") && !sk.contains("```") && !sk.contains("[[") && !sk.contains('<'), "{kind}");
+                let line = layout_line(kind, ru, 0);
+                assert!(line.chars().count() < 420 && line.ends_with(NO_NOTES), "{}: {line}", line.chars().count());
+            }
         }
-        assert_eq!(skeleton_for("faction"), SKELETON_FACTION);
-        assert_eq!(skeleton_for("Гильдия воров"), SKELETON_FACTION);
-        assert_eq!(skeleton_for("казармы, локация"), SKELETON_LOCATION);
-        assert_eq!(skeleton_for("something else"), SKELETON_LORE);
+        let ru = skeleton("локация", true, 0);
+        for part in ["**Где:**", "**Правитель:**", "## Положение дел", "## Что здесь есть", "## Отношения", "## Где может начаться сюжет"] {
+            assert!(ru.contains(part), "{part}: {ru}");
+        }
+        assert!(skeleton("Гильдия воров", false, 0).contains("**Leader:**"));
+        assert!(skeleton("something else", false, 0).contains("**Topic:**"));
+        // a short text has fewer sections, and always the way into play
+        for (words, n) in [(100, 2), (250, 3), (600, 5)] {
+            let sk = skeleton("location", false, words);
+            assert_eq!(sk.matches("\n## ").count(), n, "{words}: {sk}");
+            assert!(sk.contains("## Where the plot could enter"), "{sk}");
+        }
+    }
+
+    #[test]
+    fn every_entity_text_prompt_has_the_layout_and_forbids_a_report() {
+        for short in [false, true] {
+            let p = prompt("", "Опиши город Карлунд", FORMAT_STRUCTURED, false, false, short, 0);
+            assert!(p.contains("## Положение дел") && p.ends_with(NO_NOTES), "{p}");
+            assert!(prompt("location", "Describe Karlund", FORMAT_PLAIN, false, false, short, 0).ends_with(NO_NOTES));
+        }
+    }
+
+    #[test]
+    fn a_report_after_the_text_goes_and_secrets_stay() {
+        let text = "# Karlund\n*A city.*\n\n## Situation\nIt grows.";
+        for tail in [
+            "[gmonly]\ninvented: the mayor; kept: the harbour; deliberately absent: dates\n[/gmonly]",
+            "[gmonly] Invented: the mayor; deliberately absent: dates [/gmonly]",
+            "[GMONLY]\n**Notes:**\n- **Invented:**\n- the mayor\n- Kept: the harbour\n[/GMONLY]",
+            "[gmonly]\nПридумано: мэр; сохранено: гавань\n[/gmonly]",
+            "[gmonly]\ninvented: x; kept: y",
+            "Invented: the mayor; kept: the harbour.",
+        ] {
+            assert_eq!(strip_self_report(&format!("{text}\n\n{tail}")), text, "{tail}");
+        }
+        for keep in [
+            "[gmonly]\nThe mayor sells maps.\n[/gmonly]",
+            "[gmonly]\ninvented: the mayor; kept: the harbour\nThe mayor sells maps.\n[/gmonly]",
+            "[gmonly]\nKept: a key under the altar.\n[/gmonly]",
+            "[gmonly]\ninvented: x; kept: y\n[/gmonly]\n\nAnd more text.",
+        ] {
+            let whole = format!("{text}\n\n{keep}");
+            assert_eq!(strip_self_report(&whole), whole, "{keep}");
+        }
+        // the GM's own block before the report stays
+        let own = format!("{text}\n\n[gmonly]\nHe sells names.\n[/gmonly]");
+        assert_eq!(strip_self_report(&format!("{own}\n\n[gmonly]\ninvented: a; added: b\n[/gmonly]")), own);
+        // in an answer, the description loses it and the notes block keeps what it says
+        let answer = "```nd-text field: description\nText.\n\n[gmonly]\ninvented: a; kept: b\n[/gmonly]\n```\n```nd-text field: notes\nInvented: a; kept: b\n```";
+        let clean = clean_answer(answer);
+        assert!(clean.starts_with("```nd-text field: description\nText.\n```") && clean.contains("Invented: a; kept: b"), "{clean}");
+    }
+
+    #[test]
+    fn the_cleaner_keeps_the_tags_that_hide_secrets() {
+        let text = "Open.\n\n[gmonly]\nHe sells names.\n[/gmonly]";
+        assert_eq!(clean_paste_text(text), text);
+    }
+
+    #[test]
+    fn a_description_with_sections_gets_its_name_heading_once() {
+        assert_eq!(titled("*x*\n\n## Situation\ny", "Karlund"), "# Karlund\n*x*\n\n## Situation\ny");
+        assert_eq!(titled("# Karlund\n## Situation", "Karlund"), "# Karlund\n## Situation");
+        assert_eq!(titled("Just prose.", "Karlund"), "Just prose.");
     }
 
     #[test]

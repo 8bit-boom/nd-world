@@ -264,8 +264,8 @@ fn entry(name: String, lines: &[&str]) -> Entry {
         body.push(split_secret(line, &mut secrets));
     }
     let joined = |l: Vec<String>| without_marks(l.join("\n").trim().trim_start_matches("---").trim_end_matches("---").trim());
-    e.body = joined(body);
-    e.secrets = joined(secrets);
+    e.body = super::paste::strip_self_report(&joined(body));
+    e.secrets = super::paste::strip_self_report(&joined(secrets));
     e.summary = without_marks(e.summary.trim().trim_matches(['*', '_']));
     e
 }

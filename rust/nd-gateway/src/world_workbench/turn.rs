@@ -987,7 +987,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     match output {
         Output::Answer => {}
         Output::EntityText => {
-            contract.push_str(&super::paste::prompt(if req.paste_kind.is_empty() { &req.create_kind } else { &req.paste_kind }, &req.question, &req.paste_format, asking, inline || requested, small));
+            contract.push_str(&super::paste::prompt(if req.paste_kind.is_empty() { &req.create_kind } else { &req.paste_kind }, &req.question, &req.paste_format, asking, inline || requested, small, req.length_words));
             // (WB-42) how much to add beyond the world's text, and how long the text should be
             contract.push_str(&super::tune::creativity_text(&req.creativity, super::tune::Aside::NotesBlock));
             contract.push_str(&super::tune::length_text(req.length_words, russian, !matches!(req.paste_format.as_str(), super::paste::FORMAT_PLAIN | super::paste::FORMAT_SHORT) && !small));
@@ -996,6 +996,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             contract.push_str(&super::tune::creativity_text(&req.creativity, if p.two_step { super::tune::Aside::SecretsLines } else { super::tune::Aside::Secrets }));
             contract.push_str(&super::tune::length_text(req.length_words, russian, false));
             contract.push_str(if p.two_step { super::tools::DRAFT_PROSE } else if small { super::tools::DRAFT_SHORT } else { super::tools::DRAFT_TEXT });
+            contract.push_str(&super::paste::layout_line(if req.create_kind.is_empty() { &req.question } else { &req.create_kind }, russian, req.length_words));
             // (SM-15) a small model is not told what to ask about when it may not ask
             contract.push_str(&creation_text(&db.c(), wid, pid, req, if small { asking } else { asks_ok }, small));
         }
