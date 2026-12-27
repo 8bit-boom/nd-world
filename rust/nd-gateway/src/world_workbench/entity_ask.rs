@@ -166,7 +166,8 @@ pub(super) fn request(d: &Draft, kind: &str, world: &str, tier: light::Tier, sty
         out.push_str(&format!("\nKIND: {kind}"));
     }
     if !d.idea.trim().is_empty() {
-        out.push_str(&format!("\nTHE GAME MASTER'S IDEA:\n=====\n{}\n=====", d.idea.trim()));
+        let heading = if d.target > 0 { "WHAT THE GAME MASTER WANTS CHANGED" } else { "THE GAME MASTER'S IDEA" };
+        out.push_str(&format!("\n{heading}:\n=====\n{}\n=====", d.idea.trim()));
     }
     let known: String = [("name", "name"), ("summary", "summary"), ("body", "description")].iter()
         .filter_map(|(k, label)| { let t = d.text(k); (!t.trim().is_empty()).then(|| format!("{label}: {}\n", super::entity_steps::public(&t).trim().chars().take(600).collect::<String>())) })
@@ -179,9 +180,11 @@ pub(super) fn request(d: &Draft, kind: &str, world: &str, tier: light::Tier, sty
         out.push_str(&format!("\nASKED BEFORE (do not ask these again):\n{}", asked.join("\n")));
     }
     out.push_str(&super::create_ctx::question_hints(kind, ru));
+    let name = if kind.is_empty() { "entry" } else { kind };
+    // on an entity that exists the questions are about what to change
+    let what = if d.target > 0 { format!("is added to or changed in this {name}") } else { format!("this {name} is") };
     out.push_str(&format!(
-        "\nAsk at most {n} short questions whose answers change what this {} is.\nDo not ask for the name, and do not ask what the idea already says.\nGive {o} different options for each. Put the one you recommend first.",
-        if kind.is_empty() { "entry" } else { kind }
+        "\nAsk at most {n} short questions whose answers change what {what}.\nDo not ask for the name, and do not ask what the idea already says.\nGive {o} different options for each. Put the one you recommend first.",
     ));
     out.push_str(&style.language);
     out

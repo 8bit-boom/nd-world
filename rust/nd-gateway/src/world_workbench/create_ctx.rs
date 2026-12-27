@@ -96,19 +96,9 @@ pub(crate) fn budget_for(window: i64) -> i64 {
 }
 
 fn without_gm_only(body: &str) -> String {
-    let (mut out, mut rest) = (String::new(), body);
-    loop {
-        let low = rest.to_lowercase();
-        match low.find("[gmonly]") {
-            Some(i) => {
-                out.push_str(&rest[..i]);
-                match low[i..].find("[/gmonly]") {
-                    Some(j) => rest = &rest[i + j + "[/gmonly]".len()..],
-                    None => break,
-                }
-            }
-            None => { out.push_str(rest); break; }
-        }
+    let (mut out, hidden) = super::entity_steps::hide_parts(body);
+    for i in 0..hidden.len() {
+        out = out.replace(&format!("<<HIDDEN-{}>>", i + 1), "");
     }
     out
 }

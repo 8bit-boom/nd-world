@@ -37,6 +37,7 @@ pub(crate) mod gen;
 pub(crate) mod drafts;
 mod entity_ask;
 mod entity_draft;
+mod entity_edit;
 mod entity_run;
 mod entity_steps;
 mod entity_ideas;
@@ -153,6 +154,11 @@ enum Route {
     EntityDraftOffer(i64, i64),
     EntityDraftAnswers(i64, i64),
     EntityDraftIdea(i64, i64),
+    EntityDraftEdit(i64),
+    EntityDraftReview(i64, i64),
+    EntityDraftApply(i64, i64),
+    EntityDraftUnsave(i64, i64),
+    EntityDraftRebase(i64, i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -171,6 +177,11 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
     match (method.as_str(), parts.as_slice()) {
         ("GET", [pid, "entity-drafts"]) => Some(Route::EntityDrafts(num(pid)?)),
         ("POST", [pid, "entity-drafts"]) => Some(Route::EntityDraftNew(num(pid)?)),
+        ("POST", [pid, "entity-drafts", "edit"]) => Some(Route::EntityDraftEdit(num(pid)?)),
+        ("POST", [pid, "entity-drafts", did, "review"]) => Some(Route::EntityDraftReview(num(pid)?, num(did)?)),
+        ("POST", [pid, "entity-drafts", did, "apply"]) => Some(Route::EntityDraftApply(num(pid)?, num(did)?)),
+        ("POST", [pid, "entity-drafts", did, "unsave"]) => Some(Route::EntityDraftUnsave(num(pid)?, num(did)?)),
+        ("POST", [pid, "entity-drafts", did, "rebase"]) => Some(Route::EntityDraftRebase(num(pid)?, num(did)?)),
         ("GET", [pid, "entity-drafts", did]) => Some(Route::EntityDraft(num(pid)?, num(did)?)),
         ("POST", [pid, "entity-drafts", did]) => Some(Route::EntityDraftSave(num(pid)?, num(did)?)),
         ("POST", [pid, "entity-drafts", did, "preview"]) => Some(Route::EntityDraftPreview(num(pid)?, num(did)?)),
@@ -1427,6 +1438,199 @@ fn apply_change_as(db: &Connection, wid: i64, pid: i64, cid: i64, user_id: i64, 
     }
 }
 
+/// Undo one applied change (`POST …/changes/{cid}/undo`, and the Entities tab's Undo of a save). `force`: also when what it wrote was edited since.
+pub(crate) fn undo_change(db: &Connection, wid: i64, pid: i64, cid: i64, force: bool) -> Response<Body> {
+    if !project_exists(db, wid, pid) {
+        return detail(StatusCode::NOT_FOUND, "No such project in this world");
+    }
+    let Some(change) = change_row(db, wid, pid, cid) else {
+        return detail(StatusCode::NOT_FOUND, "No such change");
+    };
+    if change["status"].as_str() != Some("applied") {
+        return detail(StatusCode::CONFLICT, "Only an applied change can be undone");
+    }
+    let kind = change["kind"].as_str().unwrap_or("");
+    let action = change["action"].as_str().unwrap_or("");
+    let result_ref = change["result_ref"].as_str().unwrap_or("");
+    let id = result_ref.parse::<i64>().unwrap_or(0);
+    // (WB-03) undoing a rules draft puts back exactly what was there, and only while the rules are still what Apply wrote
+    if kind == "rule" && action == "create" {
+        let (old, written) = (change["before"]["rules_md"].as_str(), change["before"]["applied_rules_md"].as_str());
+        let current: String = db.query_row("SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1", params![wid], |r| r.get(0)).unwrap_or_default();
+        let (Some(old), Some(written)) = (old, written) else {
+            return detail(StatusCode::CONFLICT, "This rules draft was applied before undo could keep the old rules, so it cannot be undone safely");
+        };
+        if current != written {
+            return detail(StatusCode::CONFLICT, "The rules were edited after this draft was applied; undoing it would lose those edits");
+        }
+        let _ = db.execute("UPDATE worlds SET rules_md=?1 WHERE id=?2", params![old, wid]);
+        let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
+        return reply(StatusCode::OK, &list_changes(db, wid, pid));
+    }
+    let applied = change["checks"]["applied"].clone();
+    // connections the Entities tab added to an existing entity: removed while they are still the rows it wrote
+    if kind == "relation" {
+        for rid in applied["relations"].as_array().into_iter().flatten().filter_map(Value::as_i64) {
+            let _ = db.execute("DELETE FROM entity_relations WHERE id=?1 AND world_id=?2 AND source_id=?3", params![rid, wid, id]);
+        }
+        let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
+        return reply(StatusCode::OK, &list_changes(db, wid, pid));
+    }
+    // (WB-43) a GM note a Put added: removed while its text is still what the Put wrote
+    if kind == "gm_note" {
+        let nid = applied["note_id"].as_i64().unwrap_or(0);
+        let written = change["payload"]["text"].as_str().unwrap_or("");
+        let now: Option<String> = db.query_row("SELECT content FROM entity_notes WHERE id=?1", params![nid], |r| r.get(0)).optional().ok().flatten();
+        match now {
+            Some(t) if t != written && !force => return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": "The note was edited after it was added; undoing it would lose those edits. Send force to undo anyway."})),
+            _ => {
+                // a replaced note gets its old text back; an added one is removed
+                let _ = match applied["before"].as_str() {
+                    Some(old) => db.execute("UPDATE entity_notes SET content=?1 WHERE id=?2", params![old, nid]),
+                    None => db.execute("DELETE FROM entity_notes WHERE id=?1", params![nid]),
+                };
+            }
+        }
+        let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
+        return reply(StatusCode::OK, &list_changes(db, wid, pid));
+    }
+    // (WB-05) a created entity is deleted only while nothing has happened to it; the answer says why not
+    if kind == "entity" && action == "create" {
+        let blockers = drafts::undo_blockers(db, id, &applied);
+        if !blockers.is_empty() {
+            return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": format!("This entity cannot be removed by an undo: {}.", blockers.join("; ")), "reasons": blockers}));
+        }
+        if !drafts::delete_created(db, wid, id) {
+            return detail(StatusCode::CONFLICT, "Could not undo this change");
+        }
+        let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
+        return reply(StatusCode::OK, &list_changes(db, wid, pid));
+    }
+    if matches!(kind, "quest" | "fact") && action == "create" {
+        let table = if kind == "quest" { "quests" } else { "facts" };
+        let stamp = applied.get("updated_at").and_then(Value::as_str).unwrap_or("");
+        if !stamp.is_empty() && drafts::stamp(db, table, id) != stamp {
+            return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": format!("This {kind} was edited after it was applied, so an undo would overwrite those edits."), "reasons": ["it was edited after it was applied"]}));
+        }
+    }
+    // (WB-05) an update is undone only while the entity still reads what Apply wrote, unless the GM forces it
+    if kind == "entity" && action == "update" && !force {
+        if let Some(written) = applied.as_object().filter(|w| !w.is_empty()) {
+            let now = drafts::entity_now(db, wid, id);
+            let drifted: Vec<&String> = written.keys().filter(|k| now.get(k.as_str()) != written.get(k.as_str())).collect();
+            if !drifted.is_empty() {
+                return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": "The entity was edited after this change was applied; undoing it would overwrite those edits. Send force to undo anyway.", "current": now, "fields": drifted}));
+            }
+        }
+    }
+    let undone = if action == "create" {
+        match kind {
+            "entity" => { crate::entity_history::record_change(db, id, &[("name", "[Deleted draft]".to_string().into()), ("body", "Undo: staged draft removed.".to_string().into()), ("visible_to_players", 0i64.into())], Some("Workbench undo")); db.execute("UPDATE entities SET name='[Deleted draft]', body='Undo: staged draft removed.', visible_to_players=0, updated_at=?1 WHERE id=?2 AND world_id=?3", params![crate::orm::now_stamp(), id, wid]).is_ok() },
+            "quest" => db.execute("UPDATE quests SET title='[Deleted draft]', body='Undo: staged draft removed.', status='cancelled', visible_to_players=0, updated_at=?1 WHERE id=?2 AND world_id=?3", params![crate::orm::now_stamp(), id, wid]).is_ok(),
+            "fact" => db.execute("UPDATE facts SET content='[Deleted draft]', visible_to_players=0, updated_at=?1 WHERE id=?2 AND world_id=?3", params![crate::orm::now_stamp(), id, wid]).is_ok(),
+            "session" => db.execute("UPDATE game_sessions SET title='[Deleted draft]', summary='Undo: staged draft removed.', updated_at=?1 WHERE id=?2 AND world_id=?3", params![crate::orm::now_stamp(),id,wid]).is_ok(),
+            "random_table" => db.execute("UPDATE random_tables SET name='[Deleted draft]', description='Undo: staged draft removed.', entries_json='[]' WHERE id=?1 AND world_id=?2", params![id,wid]).is_ok(),
+            "rule" => db.execute("UPDATE worlds SET rules_md='' WHERE id=?1",params![wid]).is_ok(),
+            _ => false,
+        }
+    } else if action == "update" && kind == "entity" {
+        let before = change["before"].as_object();
+        if let Some(before) = before {
+            let g = |k: &str| before.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            crate::entity_history::record_change(db, id, &[("name", g("name").into()), ("summary", g("summary").into()), ("body", g("body").into()), ("subtype", g("subtype").into()),
+                ("tags", g("tags").into()), ("folder", g("folder").into()), ("visible_to_players", (before.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true) as i64).into())], Some("Workbench undo"));
+            if let Some(al) = before.get("aliases").and_then(Value::as_str) {
+                let _ = db.execute("UPDATE entities SET aliases=?1 WHERE id=?2 AND world_id=?3", params![al, id, wid]);
+            }
+            db.execute(
+                "UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8 WHERE id=?9 AND world_id=?10",
+                params![
+                    before.get("name").and_then(Value::as_str).unwrap_or(""),
+                    before.get("summary").and_then(Value::as_str).unwrap_or(""),
+                    before.get("body").and_then(Value::as_str).unwrap_or(""),
+                    before.get("subtype").and_then(Value::as_str).unwrap_or(""),
+                    before.get("tags").and_then(Value::as_str).unwrap_or(""),
+                    before.get("folder").and_then(Value::as_str).unwrap_or(""),
+                    before.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true) as i64,
+                    crate::orm::now_stamp(), id, wid
+                ],
+            ).is_ok()
+        } else {
+            false
+        }
+    } else if action == "update" && kind == "entity_stats" {
+        let before = change["before"].as_object();
+        if let Some(b) = before {
+            // a change that left the text alone (only fields) must not put an old text back over one written since
+            let text_before = b.get("body").and_then(Value::as_str).unwrap_or("");
+            let body: String = if change["payload"]["body"].as_str() == Some(text_before) {
+                db.query_row("SELECT COALESCE(body,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| r.get(0)).unwrap_or_else(|_| text_before.to_string())
+            } else {
+                text_before.to_string()
+            };
+            crate::entity_history::record_change(db, id, &[("body", body.clone().into()), ("custom_fields_json", b.get("custom_fields_json").and_then(Value::as_str).unwrap_or("{}").to_string().into()), ("template_id", b.get("template_id").and_then(Value::as_i64).unwrap_or(0).into())], Some("Workbench undo"));
+            db.execute("UPDATE entities SET body=?1, custom_fields_json=?2, template_id=?3, updated_at=?4 WHERE id=?5 AND world_id=?6",
+                params![body, b.get("custom_fields_json").and_then(Value::as_str).unwrap_or("{}"), b.get("template_id").and_then(Value::as_i64).unwrap_or(0), crate::orm::now_stamp(), id, wid]).is_ok()
+        } else {
+            false
+        }
+    } else if action == "update" && kind == "quest" {
+        let before = change["before"].as_object();
+        if let Some(before) = before {
+            db.execute("UPDATE quests SET title=?1,summary=?2,body=?3,status=?4,category=?5,visible_to_players=?6,updated_at=?7 WHERE id=?8 AND world_id=?9",
+                params![before.get("title").and_then(Value::as_str).unwrap_or(""),before.get("summary").and_then(Value::as_str).unwrap_or(""),before.get("body").and_then(Value::as_str).unwrap_or(""),before.get("status").and_then(Value::as_str).unwrap_or(""),before.get("category").and_then(Value::as_str).unwrap_or(""),before.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true) as i64,crate::orm::now_stamp(),id,wid]).is_ok()
+        } else {
+            false
+        }
+    } else if action == "update" && kind == "fact" {
+        let before = change["before"].as_object();
+        if let Some(before) = before {
+            db.execute("UPDATE facts SET content=?1,visible_to_players=?2,updated_at=?3 WHERE id=?4 AND world_id=?5",
+                params![before.get("content").and_then(Value::as_str).unwrap_or(""),before.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true) as i64,crate::orm::now_stamp(),id,wid]).is_ok()
+        } else {
+            false
+        }
+    } else if action == "update" && kind == "rule" {
+        let before = change["before"].as_object();
+        if let Some(before) = before {
+            db.execute(
+                "UPDATE worlds SET rules_md=?1 WHERE id=?2",
+                params![
+                    before.get("rules_md").and_then(Value::as_str).unwrap_or(""),
+                    wid
+                ],
+            )
+            .is_ok()
+        } else {
+            false
+        }
+    } else if action == "update" && kind == "session" {
+        let before = change["before"].as_object();
+        if let Some(before) = before {
+            db.execute("UPDATE game_sessions SET title=?1,summary=?2,updated_at=?3 WHERE id=?4 AND world_id=?5",params![before.get("title").and_then(Value::as_str).unwrap_or(""),before.get("summary").and_then(Value::as_str).unwrap_or(""),crate::orm::now_stamp(),id,wid]).is_ok()
+        } else {
+            false
+        }
+    } else if action == "update" && kind == "random_table" {
+        let before = change["before"].as_object();
+        if let Some(before) = before {
+            db.execute("UPDATE random_tables SET name=?1,description=?2,entries_json=?3 WHERE id=?4 AND (world_id=?5 OR world_id IS NULL)",params![before.get("name").and_then(Value::as_str).unwrap_or(""),before.get("description").and_then(Value::as_str).unwrap_or(""),before.get("entries").and_then(Value::as_str).unwrap_or("[]"),id,wid]).is_ok()
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if !undone {
+        return detail(StatusCode::CONFLICT, "Could not undo this change");
+    }
+    let _ = db.execute(
+        "UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2",
+        params![now_secs(), cid],
+    );
+    reply(StatusCode::OK, &list_changes(db, wid, pid))
+}
+
 pub fn schedule_loop(cfg: &Config) {
     static STARTED: std::sync::Once = std::sync::Once::new();
     let cfg = cfg.clone();
@@ -2531,7 +2735,7 @@ fn blocking(
 
     match route {
         Route::PendingAsks => reply(StatusCode::OK, &pending_asks(&db, wid)),
-        Route::EntityDrafts(pid) | Route::EntityDraftNew(pid) | Route::EntityDraft(pid, _) | Route::EntityDraftSave(pid, _) | Route::EntityDraftPreview(pid, _) | Route::EntityDraftCreate(pid, _) | Route::EntityDraftDelete(pid, _) | Route::EntityDraftRun(pid, _) | Route::EntityDraftStop(pid, _) | Route::EntityDraftOffer(pid, _) | Route::EntityDraftAnswers(pid, _) | Route::EntityDraftIdea(pid, _) if !project_exists(&db, wid, pid) => {
+        Route::EntityDrafts(pid) | Route::EntityDraftNew(pid) | Route::EntityDraft(pid, _) | Route::EntityDraftSave(pid, _) | Route::EntityDraftPreview(pid, _) | Route::EntityDraftCreate(pid, _) | Route::EntityDraftDelete(pid, _) | Route::EntityDraftRun(pid, _) | Route::EntityDraftStop(pid, _) | Route::EntityDraftOffer(pid, _) | Route::EntityDraftAnswers(pid, _) | Route::EntityDraftIdea(pid, _) | Route::EntityDraftEdit(pid) | Route::EntityDraftReview(pid, _) | Route::EntityDraftApply(pid, _) | Route::EntityDraftUnsave(pid, _) | Route::EntityDraftRebase(pid, _) if !project_exists(&db, wid, pid) => {
             detail(StatusCode::NOT_FOUND, "No such project in this world")
         }
         Route::EntityDrafts(pid) => entity_draft::list(&db, wid, pid),
@@ -2546,6 +2750,11 @@ fn blocking(
         Route::EntityDraftPreview(pid, did) => entity_draft::preview(&db, wid, pid, did, &input),
         Route::EntityDraftCreate(pid, did) => entity_draft::create(cfg, &db, wid, pid, did, actor.user_id, &input),
         Route::EntityDraftDelete(pid, did) => entity_draft::delete(&db, wid, pid, did),
+        Route::EntityDraftEdit(pid) => entity_edit::open(cfg, &db, wid, pid, actor.user_id, &input),
+        Route::EntityDraftReview(pid, did) => entity_edit::review(&db, wid, pid, did, &input),
+        Route::EntityDraftApply(pid, did) => entity_edit::apply(&db, wid, pid, did, actor.user_id, &input),
+        Route::EntityDraftUnsave(pid, did) => entity_edit::unsave(&db, wid, pid, did),
+        Route::EntityDraftRebase(pid, did) => entity_edit::rebase(cfg, &db, wid, pid, did, &input),
         Route::PlayerEvidencePreview(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
@@ -3357,182 +3566,7 @@ fn blocking(
             let _ = db.execute("UPDATE ai_project_changes SET status='discarded',updated_at=?1 WHERE id=?2 AND project_id=?3 AND world_id=?4", params![now_secs(), cid, pid, wid]);
             reply(StatusCode::OK, &list_changes(&db, wid, pid))
         }
-        Route::UndoChange(pid, cid) => {
-            if !project_exists(&db, wid, pid) {
-                return detail(StatusCode::NOT_FOUND, "No such project in this world");
-            }
-            let Some(change) = change_row(&db, wid, pid, cid) else {
-                return detail(StatusCode::NOT_FOUND, "No such change");
-            };
-            if change["status"].as_str() != Some("applied") {
-                return detail(StatusCode::CONFLICT, "Only an applied change can be undone");
-            }
-            let kind = change["kind"].as_str().unwrap_or("");
-            let action = change["action"].as_str().unwrap_or("");
-            let result_ref = change["result_ref"].as_str().unwrap_or("");
-            let id = result_ref.parse::<i64>().unwrap_or(0);
-            // (WB-03) undoing a rules draft puts back exactly what was there, and only while the rules are still what Apply wrote
-            if kind == "rule" && action == "create" {
-                let (old, written) = (change["before"]["rules_md"].as_str(), change["before"]["applied_rules_md"].as_str());
-                let current: String = db.query_row("SELECT COALESCE(rules_md,'') FROM worlds WHERE id=?1", params![wid], |r| r.get(0)).unwrap_or_default();
-                let (Some(old), Some(written)) = (old, written) else {
-                    return detail(StatusCode::CONFLICT, "This rules draft was applied before undo could keep the old rules, so it cannot be undone safely");
-                };
-                if current != written {
-                    return detail(StatusCode::CONFLICT, "The rules were edited after this draft was applied; undoing it would lose those edits");
-                }
-                let _ = db.execute("UPDATE worlds SET rules_md=?1 WHERE id=?2", params![old, wid]);
-                let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
-                return reply(StatusCode::OK, &list_changes(&db, wid, pid));
-            }
-            let applied = change["checks"]["applied"].clone();
-            // (WB-43) a GM note a Put added: removed while its text is still what the Put wrote
-            if kind == "gm_note" {
-                let nid = applied["note_id"].as_i64().unwrap_or(0);
-                let written = change["payload"]["text"].as_str().unwrap_or("");
-                let now: Option<String> = db.query_row("SELECT content FROM entity_notes WHERE id=?1", params![nid], |r| r.get(0)).optional().ok().flatten();
-                match now {
-                    Some(t) if t != written && input.get("force").and_then(Value::as_bool) != Some(true) => return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": "The note was edited after it was added; undoing it would lose those edits. Send force to undo anyway."})),
-                    _ => {
-                        // a replaced note gets its old text back; an added one is removed
-                        let _ = match applied["before"].as_str() {
-                            Some(old) => db.execute("UPDATE entity_notes SET content=?1 WHERE id=?2", params![old, nid]),
-                            None => db.execute("DELETE FROM entity_notes WHERE id=?1", params![nid]),
-                        };
-                    }
-                }
-                let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
-                return reply(StatusCode::OK, &list_changes(&db, wid, pid));
-            }
-            // (WB-05) a created entity is deleted only while nothing has happened to it; the answer says why not
-            if kind == "entity" && action == "create" {
-                let blockers = drafts::undo_blockers(&db, id, &applied);
-                if !blockers.is_empty() {
-                    return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": format!("This entity cannot be removed by an undo: {}.", blockers.join("; ")), "reasons": blockers}));
-                }
-                if !drafts::delete_created(&db, wid, id) {
-                    return detail(StatusCode::CONFLICT, "Could not undo this change");
-                }
-                let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
-                return reply(StatusCode::OK, &list_changes(&db, wid, pid));
-            }
-            if matches!(kind, "quest" | "fact") && action == "create" {
-                let table = if kind == "quest" { "quests" } else { "facts" };
-                let stamp = applied.get("updated_at").and_then(Value::as_str).unwrap_or("");
-                if !stamp.is_empty() && drafts::stamp(&db, table, id) != stamp {
-                    return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": format!("This {kind} was edited after it was applied, so an undo would overwrite those edits."), "reasons": ["it was edited after it was applied"]}));
-                }
-            }
-            // (WB-05) an update is undone only while the entity still reads what Apply wrote, unless the GM forces it
-            if kind == "entity" && action == "update" && input.get("force").and_then(Value::as_bool) != Some(true) {
-                if let Some(written) = applied.as_object().filter(|w| !w.is_empty()) {
-                    let now = drafts::entity_now(&db, wid, id);
-                    let drifted: Vec<&String> = written.keys().filter(|k| now.get(k.as_str()) != written.get(k.as_str())).collect();
-                    if !drifted.is_empty() {
-                        return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": "The entity was edited after this change was applied; undoing it would overwrite those edits. Send force to undo anyway.", "current": now, "fields": drifted}));
-                    }
-                }
-            }
-            let undone = if action == "create" {
-                match kind {
-                    "entity" => { crate::entity_history::record_change(&db, id, &[("name", "[Deleted draft]".to_string().into()), ("body", "Undo: staged draft removed.".to_string().into()), ("visible_to_players", 0i64.into())], Some("Workbench undo")); db.execute("UPDATE entities SET name='[Deleted draft]', body='Undo: staged draft removed.', visible_to_players=0, updated_at=?1 WHERE id=?2 AND world_id=?3", params![crate::orm::now_stamp(), id, wid]).is_ok() },
-                    "quest" => db.execute("UPDATE quests SET title='[Deleted draft]', body='Undo: staged draft removed.', status='cancelled', visible_to_players=0, updated_at=?1 WHERE id=?2 AND world_id=?3", params![crate::orm::now_stamp(), id, wid]).is_ok(),
-                    "fact" => db.execute("UPDATE facts SET content='[Deleted draft]', visible_to_players=0, updated_at=?1 WHERE id=?2 AND world_id=?3", params![crate::orm::now_stamp(), id, wid]).is_ok(),
-                    "session" => db.execute("UPDATE game_sessions SET title='[Deleted draft]', summary='Undo: staged draft removed.', updated_at=?1 WHERE id=?2 AND world_id=?3", params![crate::orm::now_stamp(),id,wid]).is_ok(),
-                    "random_table" => db.execute("UPDATE random_tables SET name='[Deleted draft]', description='Undo: staged draft removed.', entries_json='[]' WHERE id=?1 AND world_id=?2", params![id,wid]).is_ok(),
-                    "rule" => db.execute("UPDATE worlds SET rules_md='' WHERE id=?1",params![wid]).is_ok(),
-                    _ => false,
-                }
-            } else if action == "update" && kind == "entity" {
-                let before = change["before"].as_object();
-                if let Some(before) = before {
-                    let g = |k: &str| before.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-                    crate::entity_history::record_change(&db, id, &[("name", g("name").into()), ("summary", g("summary").into()), ("body", g("body").into()), ("subtype", g("subtype").into()),
-                        ("tags", g("tags").into()), ("folder", g("folder").into()), ("visible_to_players", (before.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true) as i64).into())], Some("Workbench undo"));
-                    if let Some(al) = before.get("aliases").and_then(Value::as_str) {
-                        let _ = db.execute("UPDATE entities SET aliases=?1 WHERE id=?2 AND world_id=?3", params![al, id, wid]);
-                    }
-                    db.execute(
-                        "UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8 WHERE id=?9 AND world_id=?10",
-                        params![
-                            before.get("name").and_then(Value::as_str).unwrap_or(""),
-                            before.get("summary").and_then(Value::as_str).unwrap_or(""),
-                            before.get("body").and_then(Value::as_str).unwrap_or(""),
-                            before.get("subtype").and_then(Value::as_str).unwrap_or(""),
-                            before.get("tags").and_then(Value::as_str).unwrap_or(""),
-                            before.get("folder").and_then(Value::as_str).unwrap_or(""),
-                            before.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true) as i64,
-                            crate::orm::now_stamp(), id, wid
-                        ],
-                    ).is_ok()
-                } else {
-                    false
-                }
-            } else if action == "update" && kind == "entity_stats" {
-                let before = change["before"].as_object();
-                if let Some(b) = before {
-                    crate::entity_history::record_change(&db, id, &[("body", b.get("body").and_then(Value::as_str).unwrap_or("").to_string().into()), ("custom_fields_json", b.get("custom_fields_json").and_then(Value::as_str).unwrap_or("{}").to_string().into()), ("template_id", b.get("template_id").and_then(Value::as_i64).unwrap_or(0).into())], Some("Workbench undo"));
-                    db.execute("UPDATE entities SET body=?1, custom_fields_json=?2, template_id=?3, updated_at=?4 WHERE id=?5 AND world_id=?6",
-                        params![b.get("body").and_then(Value::as_str).unwrap_or(""), b.get("custom_fields_json").and_then(Value::as_str).unwrap_or("{}"), b.get("template_id").and_then(Value::as_i64).unwrap_or(0), crate::orm::now_stamp(), id, wid]).is_ok()
-                } else {
-                    false
-                }
-            } else if action == "update" && kind == "quest" {
-                let before = change["before"].as_object();
-                if let Some(before) = before {
-                    db.execute("UPDATE quests SET title=?1,summary=?2,body=?3,status=?4,category=?5,visible_to_players=?6,updated_at=?7 WHERE id=?8 AND world_id=?9",
-                        params![before.get("title").and_then(Value::as_str).unwrap_or(""),before.get("summary").and_then(Value::as_str).unwrap_or(""),before.get("body").and_then(Value::as_str).unwrap_or(""),before.get("status").and_then(Value::as_str).unwrap_or(""),before.get("category").and_then(Value::as_str).unwrap_or(""),before.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true) as i64,crate::orm::now_stamp(),id,wid]).is_ok()
-                } else {
-                    false
-                }
-            } else if action == "update" && kind == "fact" {
-                let before = change["before"].as_object();
-                if let Some(before) = before {
-                    db.execute("UPDATE facts SET content=?1,visible_to_players=?2,updated_at=?3 WHERE id=?4 AND world_id=?5",
-                        params![before.get("content").and_then(Value::as_str).unwrap_or(""),before.get("visible_to_players").and_then(Value::as_bool).unwrap_or(true) as i64,crate::orm::now_stamp(),id,wid]).is_ok()
-                } else {
-                    false
-                }
-            } else if action == "update" && kind == "rule" {
-                let before = change["before"].as_object();
-                if let Some(before) = before {
-                    db.execute(
-                        "UPDATE worlds SET rules_md=?1 WHERE id=?2",
-                        params![
-                            before.get("rules_md").and_then(Value::as_str).unwrap_or(""),
-                            wid
-                        ],
-                    )
-                    .is_ok()
-                } else {
-                    false
-                }
-            } else if action == "update" && kind == "session" {
-                let before = change["before"].as_object();
-                if let Some(before) = before {
-                    db.execute("UPDATE game_sessions SET title=?1,summary=?2,updated_at=?3 WHERE id=?4 AND world_id=?5",params![before.get("title").and_then(Value::as_str).unwrap_or(""),before.get("summary").and_then(Value::as_str).unwrap_or(""),crate::orm::now_stamp(),id,wid]).is_ok()
-                } else {
-                    false
-                }
-            } else if action == "update" && kind == "random_table" {
-                let before = change["before"].as_object();
-                if let Some(before) = before {
-                    db.execute("UPDATE random_tables SET name=?1,description=?2,entries_json=?3 WHERE id=?4 AND (world_id=?5 OR world_id IS NULL)",params![before.get("name").and_then(Value::as_str).unwrap_or(""),before.get("description").and_then(Value::as_str).unwrap_or(""),before.get("entries").and_then(Value::as_str).unwrap_or("[]"),id,wid]).is_ok()
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-            if !undone {
-                return detail(StatusCode::CONFLICT, "Could not undo this change");
-            }
-            let _ = db.execute(
-                "UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2",
-                params![now_secs(), cid],
-            );
-            reply(StatusCode::OK, &list_changes(&db, wid, pid))
-        }
+        Route::UndoChange(pid, cid) => undo_change(&db, wid, pid, cid, input.get("force").and_then(Value::as_bool) == Some(true)),
         Route::ListPlaybooks(pid) => {
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");

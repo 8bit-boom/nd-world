@@ -68,15 +68,15 @@ pub(super) fn brief(db: &Connection, wid: i64, pid: i64, kind: &str, query: &str
     }
 }
 
-/// Text without its `[gmonly]` blocks
+/// Text without its hidden blocks (`[gmonly]`, `[for=…]`, `[reveal=…]`)
 pub(super) fn public(text: &str) -> String {
     hide_parts(text).0.lines().filter(|l| !l.contains("<<HIDDEN-")).collect::<Vec<_>>().join("\n")
 }
 
-/// Each `[gmonly]` block replaced by a marker line, and the blocks themselves
+/// Each hidden block replaced by a marker line, and the blocks themselves
 pub(super) fn hide_parts(text: &str) -> (String, Vec<String>) {
     static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let re = R.get_or_init(|| regex::Regex::new(r"(?is)\[gmonly\].*?(\[/gmonly\]|\z)").expect("a fixed pattern"));
+    let re = R.get_or_init(|| regex::Regex::new(r"(?is)\[gmonly\].*?(\[/gmonly\]|\z)|\[for=[^\]\n]*\].*?(\[/for\]|\z)|\[reveal=[^\]\n]*\].*?(\[/reveal\]|\z)").expect("a fixed pattern"));
     let mut kept = Vec::new();
     let out = re.replace_all(text, |c: &regex::Captures| {
         kept.push(c[0].to_string());
@@ -111,7 +111,7 @@ pub(super) fn facts(db: &Connection, wid: i64, d: &Draft, kind: &str, skip: &str
         if key == skip || (key == "gm_note" && !with_note) {
             continue;
         }
-        let text = if key == "body" { public(&d.text(key)) } else { d.text(key) };
+        let text = if key == "gm_note" { d.text(key) } else { public(&d.text(key)) };
         if !text.trim().is_empty() {
             out.push_str(&format!("{label}: {}\n", clip(&text, per_body)));
         }
@@ -122,10 +122,18 @@ pub(super) fn facts(db: &Connection, wid: i64, d: &Draft, kind: &str, skip: &str
             out.push_str(&format!("connection: {how} {}\n", r["to"].as_str().unwrap_or("")));
         }
     }
+    // an entity being edited has connections already; those to entities players cannot see are left out
+    if skip != "relations" && d.target > 0 {
+        for r in super::entity_edit::connections(db, wid, d.target).iter().filter(|r| r["hidden"] != json!(true)).take(8) {
+            let how = r["type"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or("related to");
+            let other = r["to"].as_str().unwrap_or("");
+            if r["out"] == json!(true) { out.push_str(&format!("connection: {how} {other}\n")) } else { out.push_str(&format!("connection: {other} {how} this\n")) }
+        }
+    }
     let template = entity_draft::template_of(db, wid, d, kind);
     let values = d.value("fields");
     for f in template.map(|t| crate::entity_fields::template_fields(db, t)).unwrap_or_default() {
-        let v = values.get(&f.id).map(|v| f.value_text(v)).unwrap_or_default();
+        let v = public(&values.get(&f.id).map(|v| f.value_text(v)).unwrap_or_default());
         if !v.trim().is_empty() && skip != format!("tf:{}", f.id) {
             out.push_str(&format!("{}: {}\n", f.label, clip(&v, 200)));
         }
@@ -364,15 +372,24 @@ pub(super) fn current(d: &Draft, key: &str) -> String {
     }
 }
 
-/// The request for one field. The hidden parts of a description are never sent: markers stand for them.
+/// The request for one field. Hidden parts are never sent (the GM note is the GM's own): markers stand for them, and short answers leave them out.
 pub(super) fn field_request(db: &Connection, wid: i64, d: &Draft, t: &Target, how: &str, wish: &str, world: &str, style: &Style) -> String {
     let kind = d.text("kind");
     // a public field must not be written from the secrets
     let others = facts(db, wid, d, &kind, &t.key, t.key == "gm_note", OTHER_CHARS);
-    let now = if t.key == "body" { hide_parts(&current(d, &t.key)).0 } else { current(d, &t.key) };
+    let now = match t.key.as_str() {
+        "gm_note" => current(d, &t.key),
+        "name" | "summary" | "tags" | "aliases" | "subtype" => public(&current(d, &t.key)),
+        _ => hide_parts(&current(d, &t.key)).0,
+    };
     let mut out = world.to_string();
     if !d.idea.trim().is_empty() {
-        out.push_str(&format!("\nTHE GAME MASTER'S IDEA:\n=====\n{}\n=====", clip(&d.idea, OTHER_CHARS)));
+        let what = if d.target > 0 { "WHAT THE GAME MASTER WANTS CHANGED" } else { "THE GAME MASTER'S IDEA" };
+        out.push_str(&format!("\n{what}:\n=====\n{}\n=====", clip(&d.idea, OTHER_CHARS)));
+    }
+    // while editing, the answers to the questions are part of the request
+    if let Some(answers) = super::entity_ask::answered_text(d).filter(|_| d.target > 0) {
+        out.push_str(&format!("\nTHE GAME MASTER ANSWERED (keep these as facts):\n=====\n{}\n=====", clip(&answers, OTHER_CHARS)));
     }
     if !others.is_empty() {
         out.push_str(&format!("\nTHE OTHER FIELDS:\n=====\n{}\n=====", clip(&others, OTHER_CHARS)));
@@ -501,7 +518,11 @@ pub(super) fn read_field(t: &Target, how: &str, before: &str, answer: &str) -> R
             }
             "gm_note" => clip(&super::paste::strip_self_report(&cleaned(&text)), drafts::MAX_BODY),
             _ => match &t.field {
-                Some(f) => field_value(f, &cleaned(&text)).and_then(|v| v.as_str().map(str::to_string)).ok_or("The answer does not fit this field")?,
+                Some(f) => {
+                    let kept = hide_parts(before).1;
+                    let v = field_value(f, &cleaned(&text)).and_then(|v| v.as_str().map(str::to_string)).ok_or("The answer does not fit this field")?;
+                    if kept.is_empty() { v } else { restore_parts(&v, &kept).0 }
+                }
                 None => proposal_line(&cleaned(&text), 64),
             },
         }
@@ -547,6 +568,8 @@ mod tests {
 
     #[test]
     fn hidden_parts_leave_and_come_back() {
+        let (shown, kept) = hide_parts("x [for=3]only them[/for] y [reveal=2030-01-01]later[/reveal]");
+        assert_eq!((shown.as_str(), kept.len()), ("x <<HIDDEN-1>> y <<HIDDEN-2>>", 2));
         let (shown, kept) = hide_parts("A.\n\n[gmonly]\nThe mayor.\n[/gmonly]\n\nB.");
         assert!(!shown.contains("mayor") && shown.contains("<<HIDDEN-1>>"));
         assert_eq!(restore_parts(&shown, &kept), ("A.\n\n[gmonly]\nThe mayor.\n[/gmonly]\n\nB.".to_string(), false));

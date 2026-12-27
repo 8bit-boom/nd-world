@@ -48,7 +48,7 @@ fn same_word(a: &str, b: &str) -> bool {
 }
 
 /// Does `text` (as `words`) name this: all the words of the name, in order
-fn names_it(text: &[String], name: &str) -> bool {
+pub(super) fn names_it(text: &[String], name: &str) -> bool {
     let n = words(name);
     !n.is_empty() && n.iter().map(|w| w.chars().count()).sum::<usize>() >= 3 && text.windows(n.len()).any(|w| w.iter().zip(&n).all(|(a, b)| same_word(a, b)))
 }
@@ -130,14 +130,23 @@ fn candidates(db: &Connection, wid: i64, pid: i64, d: &Draft) -> Vec<Target> {
     let query: String = format!("{} {} {}", d.idea, d.text("name"), d.text("summary")).chars().take(400).collect();
     let found = super::evidence(db, wid, pid, &query, 30);
     ids.extend(found["citations"].as_array().into_iter().flatten().filter(|c| c["kind"] == "entity").filter_map(|c| c["ref"].as_str()?.parse::<i64>().ok()));
-    let (have, own) = (connected(d), own_name(d));
+    let (mut have, own) = (connected(d), own_name(d));
+    have.extend(already(db, wid, d));
     let mut seen = Vec::new();
     ids.into_iter().filter(|id| !have.contains(id) && !seen.contains(id) && { seen.push(*id); true })
         .filter_map(|id| entity(db, wid, id)).filter(|t| dupes::norm_name(&t.name) != own).take(MAX_CANDIDATES).collect()
 }
 
+/// While editing: the entity itself and what it is connected to already
+fn already(db: &Connection, wid: i64, d: &Draft) -> Vec<i64> {
+    if d.target == 0 {
+        return vec![];
+    }
+    super::entity_edit::connections(db, wid, d.target).iter().filter_map(|r| r["to_id"].as_i64()).chain([d.target]).collect()
+}
+
 /// The names players must not learn: those of hidden entities
-fn hidden_names(db: &Connection, wid: i64) -> Vec<String> {
+pub(super) fn hidden_names(db: &Connection, wid: i64) -> Vec<String> {
     let mut st = match db.prepare("SELECT name, COALESCE(aliases,'') FROM entities WHERE world_id=?1 AND visible_to_players=0") {
         Ok(s) => s,
         Err(_) => return vec![],
@@ -160,6 +169,10 @@ pub(super) fn dismissed(d: &Draft, key: &str) -> bool {
 
 /// The kind the Ideas screen suggests: the one the idea's words point to, else the model's answer
 fn kind_suggestion(db: &Connection, wid: i64, d: &Draft) -> Option<Value> {
+    // the kind of an entity that exists is not the tab's to change
+    if d.target > 0 {
+        return None;
+    }
     if let Some(k) = word_kind(db, wid, &d.idea) {
         return Some(json!({"kind": k, "subtype": "", "why": "The words of your idea suggest this.", "by": "words"}));
     }
@@ -168,7 +181,8 @@ fn kind_suggestion(db: &Connection, wid: i64, d: &Draft) -> Option<Value> {
 
 /// The connections on offer: the model's, else the entities the draft names. Only entities that exist now and are not connected yet.
 fn links(db: &Connection, wid: i64, d: &Draft) -> Vec<Value> {
-    let have = connected(d);
+    let mut have = connected(d);
+    have.extend(already(db, wid, d));
     let stored = d.ideas.get("links").and_then(Value::as_array).cloned().unwrap_or_default();
     let list: Vec<(i64, String, String)> = if stored.is_empty() {
         let word = if d.idea.chars().any(|c| ('а'..='я').contains(&c)) { "связано с" } else { "related to" };
@@ -548,7 +562,9 @@ pub(super) async fn check(cfg: &Config, q: &Request, m: &Model) {
         let query: String = format!("{} {} {}", d.text("name"), d.text("summary"), d.text("body")).chars().take(400).collect();
         let checked = checked_text(&d);
         let of = super::put::hash_of(&checked);
-        (lore::passages_for(&db, q.wid, q.pid, &query, m.wide, &|_, _| false), checked, of, style.language)
+        // an entity being edited is not a source against itself
+        let own = d.target.to_string();
+        (lore::passages_for(&db, q.wid, q.pid, &query, m.wide, &|kind, reference| d.target > 0 && kind == "entity" && reference == own), checked, of, style.language)
     };
     let (conflicts, note) = if passages.is_empty() {
         (vec![], lore::NO_SOURCES)

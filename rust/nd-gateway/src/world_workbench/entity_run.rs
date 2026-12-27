@@ -141,6 +141,8 @@ fn refuse(db: &Connection, wid: i64, d: &Draft, step: &str, field: &str, how: &s
             let at = d.run.get("cut_in").and_then(Value::as_str).unwrap_or("body");
             d.text(at).trim().is_empty().then_some("There is no text to continue")
         }
+        // an entity that exists is never written over as a whole
+        "write" if d.target > 0 => Some("On an existing entity, ask for one field at a time"),
         "write" if how.is_empty() => ["name", "summary", "body"].iter().all(|k| d.text(k).trim().is_empty()).then_some("Write a few words about what you want to make first").filter(|_| d.idea.trim().is_empty() && entity_ask::answered_text(d).is_none()),
         "questions" => entity_ask::refuse(d, how),
         "ideas" => entity_ideas::refuse(d, how),
@@ -754,7 +756,7 @@ mod tests {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE ai_entity_drafts (id INTEGER PRIMARY KEY, world_id INTEGER, project_id INTEGER, status TEXT DEFAULT 'open', step TEXT DEFAULT 'form', idea TEXT DEFAULT '',
                 fields_json TEXT DEFAULT '{}', change_id INTEGER DEFAULT 0, entity_id INTEGER DEFAULT 0, creates INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0,
-                offers_json TEXT DEFAULT '{}', undo_json TEXT DEFAULT '{}', run_json TEXT DEFAULT '{}', ask_json TEXT DEFAULT '{}', ideas_json TEXT DEFAULT '{}');
+                offers_json TEXT DEFAULT '{}', undo_json TEXT DEFAULT '{}', run_json TEXT DEFAULT '{}', ask_json TEXT DEFAULT '{}', ideas_json TEXT DEFAULT '{}', target_id INTEGER DEFAULT 0, edit_json TEXT DEFAULT '{}');
             CREATE TABLE ai_project_jobs (id INTEGER PRIMARY KEY, status TEXT, error TEXT DEFAULT '');
             INSERT INTO ai_project_jobs (id, status) VALUES (6, 'running');
             INSERT INTO ai_entity_drafts (id, world_id, project_id, run_json) VALUES (1, 1, 11, '{\"job_id\":6,\"state\":\"running\"}');").unwrap();

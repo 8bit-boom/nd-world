@@ -106,7 +106,7 @@ pub(crate) fn compose_tags(current: &str, mode: &str, text: &str) -> Result<Stri
 }
 
 /// The same for any list kept as one comma-separated string (tags, other names)
-fn compose_list(current: &str, mode: &str, text: &str, max: usize, each: usize) -> Result<String, String> {
+pub(super) fn compose_list(current: &str, mode: &str, text: &str, max: usize, each: usize) -> Result<String, String> {
     let given = drafts::list_of(Some(&Value::String(text.to_string())), max, each);
     if given.is_empty() { return Err("There is nothing to list in the text".into()); }
     match mode {
@@ -127,7 +127,7 @@ pub(crate) fn hash_of(s: &str) -> String {
 
 // ── reading the target ──────────────────────────────────────────────────────────────────────────────────────────────
 
-struct Entity {
+pub(super) struct Entity {
     id: i64,
     kind: String,
     name: String,
@@ -139,7 +139,7 @@ struct Entity {
     fields: Map<String, Value>,
 }
 
-fn load_entity(db: &Connection, wid: i64, id: i64) -> Option<Entity> {
+pub(super) fn load_entity(db: &Connection, wid: i64, id: i64) -> Option<Entity> {
     db.query_row("SELECT id, kind, name, COALESCE(summary,''), COALESCE(body,''), COALESCE(tags,''), COALESCE(template_id,0), COALESCE(custom_fields_json,'{}'), COALESCE(aliases,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| {
         let cf: String = r.get(7)?;
         Ok(Entity { id: r.get(0)?, kind: r.get(1)?, name: r.get(2)?, summary: r.get(3)?, body: r.get(4)?, tags: r.get(5)?, template_id: r.get(6)?, aliases: r.get(8)?, fields: serde_json::from_str::<Value>(&cf).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default() })
@@ -346,7 +346,7 @@ fn stage_and_apply(db: &Connection, wid: i64, pid: i64, user_id: i64, apply_now:
     }
 }
 
-fn write_note(db: &Connection, wid: i64, pid: i64, user_id: i64, operation: &str, title: &str, e: &Entity, text: &str, replaced: Option<(i64, &str)>, meta: Value) -> Result<(i64, String), Failure> {
+pub(super) fn write_note(db: &Connection, wid: i64, pid: i64, user_id: i64, operation: &str, title: &str, e: &Entity, text: &str, replaced: Option<(i64, &str)>, meta: Value) -> Result<(i64, String), Failure> {
     // a note has no draft form: the change row is the record (applied at once), and Undo deletes the note while nobody has touched it
     let now = super::now_secs();
     let failed = || (StatusCode::INTERNAL_SERVER_ERROR, "Could not write the note".to_string());

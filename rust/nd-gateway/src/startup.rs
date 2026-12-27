@@ -615,7 +615,9 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
             entity_id INTEGER NOT NULL DEFAULT 0,
             creates INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL DEFAULT 0,
-            updated_at INTEGER NOT NULL DEFAULT 0
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            target_id INTEGER NOT NULL DEFAULT 0,
+            edit_json TEXT NOT NULL DEFAULT '{}'
         );
         CREATE INDEX IF NOT EXISTS ix_ai_entity_drafts_project ON ai_entity_drafts(project_id, status, updated_at);
         CREATE TABLE IF NOT EXISTS ai_project_jobs (
@@ -758,6 +760,13 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
         .unwrap_or(1);
     if wb_exists == 0 {
         db.execute_batch("ALTER TABLE ai_projects ADD COLUMN wb_settings_json TEXT NOT NULL DEFAULT '{}'").map_err(|e| e.to_string())?;
+    }
+    // the Entities tab edits existing entities too: drafts made before that say "a new one"
+    for (column, definition) in [("target_id", "INTEGER NOT NULL DEFAULT 0"), ("edit_json", "TEXT NOT NULL DEFAULT '{}'")] {
+        let exists: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_entity_drafts') WHERE name=?1", [column], |r| r.get(0)).unwrap_or(1);
+        if exists == 0 {
+            db.execute_batch(&format!("ALTER TABLE ai_entity_drafts ADD COLUMN {column} {definition}")).map_err(|e| e.to_string())?;
+        }
     }
     Ok(before == 0)
 }
@@ -2207,6 +2216,19 @@ fn prune_snapshots(dir: &std::path::Path, prefix: &str, keep: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A drafts table from before the Entities tab could edit gets its two columns, and its drafts still say "a new entity"
+    #[test]
+    fn older_entity_drafts_gain_the_edit_columns() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE ai_projects (id INTEGER PRIMARY KEY, world_id INTEGER);
+            CREATE TABLE ai_entity_drafts (id INTEGER PRIMARY KEY, world_id INTEGER NOT NULL, project_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open', updated_at INTEGER NOT NULL DEFAULT 0);
+            INSERT INTO ai_entity_drafts (world_id, project_id) VALUES (1, 1);").unwrap();
+        ensure_world_workbench(&db).unwrap();
+        ensure_world_workbench(&db).unwrap();
+        let row: (i64, String) = db.query_row("SELECT target_id, edit_json FROM ai_entity_drafts", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(row, (0, "{}".to_string()));
+    }
 
     #[test]
     fn map_semantic_tables_are_created_idempotently() {

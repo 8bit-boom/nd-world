@@ -23,6 +23,7 @@ const STEPS: [&str; 5] = ["idea", "questions", "ideas", "form", "preview"];
 /// Most recently made entities listed under "Made here"
 const MADE_SHOWN: usize = 10;
 
+#[derive(Clone)]
 pub(super) struct Draft {
     pub id: i64,
     pub status: String,
@@ -43,6 +44,10 @@ pub(super) struct Draft {
     pub entity_id: i64,
     pub creates: i64,
     pub updated_at: i64,
+    /// the entity this draft edits; 0: the draft makes a new one
+    pub target: i64,
+    /// an edit's memory: the entity's text it started from, and its saves (see `entity_edit`)
+    pub edit: Map<String, Value>,
 }
 
 impl Draft {
@@ -57,7 +62,7 @@ impl Draft {
     }
 }
 
-const COLUMNS: &str = "id, status, step, idea, fields_json, change_id, entity_id, creates, updated_at, offers_json, undo_json, run_json, ask_json, ideas_json";
+const COLUMNS: &str = "id, status, step, idea, fields_json, change_id, entity_id, creates, updated_at, offers_json, undo_json, run_json, ask_json, ideas_json, target_id, edit_json";
 
 fn object_at(r: &rusqlite::Row, i: usize) -> rusqlite::Result<Map<String, Value>> {
     Ok(serde_json::from_str::<Value>(&r.get::<_, String>(i)?).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default())
@@ -79,6 +84,8 @@ fn row_of(r: &rusqlite::Row) -> rusqlite::Result<Draft> {
         entity_id: r.get(6)?,
         creates: r.get(7)?,
         updated_at: r.get(8)?,
+        target: r.get(14)?,
+        edit: object_at(r, 15)?,
     })
 }
 
@@ -90,7 +97,8 @@ pub(super) fn fetch(db: &Connection, wid: i64, pid: i64, did: i64) -> Option<Dra
 pub(super) fn load(db: &Connection, wid: i64, pid: i64, did: i64) -> Option<Draft> {
     let d = fetch(db, wid, pid, did)?;
     if d.status != "created" {
-        return Some(d);
+        // an edit follows its entity: see `entity_edit::sync`
+        return Some(super::entity_edit::sync(db, wid, pid, d));
     }
     let change: Option<String> = db.query_row("SELECT status FROM ai_project_changes WHERE id=?1 AND project_id=?2", params![d.change_id, pid], |r| r.get(0)).optional().ok().flatten();
     if change.as_deref() != Some("undone") {
@@ -144,6 +152,8 @@ fn folders(db: &Connection, wid: i64) -> Vec<String> {
 pub(super) fn template_of(db: &Connection, wid: i64, d: &Draft, kind: &str) -> Option<i64> {
     let fits = |t: i64| db.query_row("SELECT 1 FROM entity_templates WHERE id=?1 AND (world_id IS NULL OR world_id=?2) AND (COALESCE(kind,'')='' OR kind=?3)", params![t, wid, kind], |_| Ok(())).is_ok();
     match d.value("template_id").as_i64() {
+        // an entity that exists keeps its own template, whatever it is
+        t if d.target > 0 => t.filter(|t| *t > 0),
         Some(0) => None,
         Some(t) if fits(t) => Some(t),
         _ => di_apply::default_template(db, wid, kind),
@@ -208,7 +218,7 @@ fn checks(db: &Connection, wid: i64, pid: i64, d: &Draft) -> Value {
     if d.text("summary").trim().is_empty() { gaps.push("summary"); }
     if d.text("body").split_whitespace().count() < 40 { gaps.push("body"); }
     if d.text("tags").trim().is_empty() { gaps.push("tags"); }
-    if !payload.contains_key("relations") { gaps.push("relations"); }
+    if !payload.contains_key("relations") && (d.target == 0 || super::entity_edit::connections(db, wid, d.target).is_empty()) { gaps.push("relations"); }
     if let Some(t) = template_of(db, wid, d, &d.text("kind")) {
         let filled = payload.get("fields").and_then(Value::as_object).map_or(0, Map::len);
         if crate::entity_fields::template_fields(db, t).iter().filter(|f| f.ftype != "list").count() > filled { gaps.push("fields"); }
@@ -221,12 +231,14 @@ fn checks(db: &Connection, wid: i64, pid: i64, d: &Draft) -> Value {
     if left > 0 {
         warnings.push(json!(format!("{left} filled field(s) belong to another template and will not be saved.")));
     }
-    let duplicates = if d.status == "open" { drafts::dupes(db, wid, pid, &payload, 0) } else { vec![] };
+    let mut duplicates = if d.status == "open" { drafts::dupes(db, wid, pid, &payload, 0) } else { vec![] };
+    // the entity being edited is not a duplicate of itself
+    duplicates.retain(|x| d.target == 0 || x["id"] != json!(d.target));
     let sure = drafts::sure_duplicate(&duplicates).cloned();
     json!({"missing": missing, "gaps": gaps, "warnings": warnings, "duplicates": duplicates, "sure_duplicate": sure, "gone_relations": gone_relations(db, wid, d)})
 }
 
-fn draft_json(cfg: &Config, db: &Connection, wid: i64, pid: i64, d: &Draft) -> Value {
+pub(super) fn draft_json(cfg: &Config, db: &Connection, wid: i64, pid: i64, d: &Draft) -> Value {
     let (newer, job) = entity_run::settle(db, wid, pid, d);
     let d = newer.as_ref().unwrap_or(d);
     let entity = (d.entity_id > 0).then(|| {
@@ -235,6 +247,7 @@ fn draft_json(cfg: &Config, db: &Connection, wid: i64, pid: i64, d: &Draft) -> V
     }).flatten();
     json!({"id": d.id, "status": d.status, "step": d.step, "idea": d.idea, "fields": d.fields, "change_id": d.change_id, "entity": entity, "updated_at": d.updated_at,
            "offers": d.offers, "undo": d.undo.keys().collect::<Vec<_>>(), "run": entity_run::run_view(cfg, db, d, &job), "ask": super::entity_ask::view(d), "ideas": super::entity_ideas::view(db, wid, pid, d),
+           "target_id": d.target, "edit": (d.target > 0).then(|| super::entity_edit::view(db, wid, d)),
            "checks": checks(db, wid, pid, d)})
 }
 
@@ -263,7 +276,15 @@ pub(super) fn list(db: &Connection, wid: i64, pid: i64) -> Response<Body> {
         }
     }
     let open: Vec<Value> = ids("open").into_iter().filter_map(|id| load(db, wid, pid, id)).map(|d| {
-        json!({"id": d.id, "name": d.text("name"), "idea": d.idea.chars().take(80).collect::<String>(), "kind": d.text("kind"), "step": d.step, "updated_at": d.updated_at})
+        let mut row = json!({"id": d.id, "name": d.text("name"), "idea": d.idea.chars().take(80).collect::<String>(), "kind": d.text("kind"), "step": d.step, "updated_at": d.updated_at});
+        if d.target > 0 {
+            let (entity, pending, saved) = super::entity_edit::summary(db, wid, &d);
+            row["target_id"] = json!(d.target);
+            row["target_name"] = json!(entity);
+            row["pending"] = json!(pending);
+            row["saved"] = json!(saved);
+        }
+        row
     }).collect();
     let kinds = kinds(db, wid);
     let defaults: Map<String, Value> = kinds.iter().filter_map(|k| k["id"].as_str()).filter_map(|k| di_apply::default_template(db, wid, k).map(|t| (k.to_string(), json!(t)))).collect();
@@ -387,6 +408,11 @@ pub(super) fn save(db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<St
         let (mut offers, mut undo) = (d.offers.clone(), d.undo.clone());
         let (mut saved, mut conflicts, mut errors) = (Map::new(), Map::new(), Map::new());
         for (key, change) in input.get("set").and_then(Value::as_object).cloned().unwrap_or_default() {
+            // on an entity that exists, the tab never changes its kind, its template or who can see it
+            if d.target > 0 && super::entity_edit::FIXED.contains(&key.as_str()) {
+                errors.insert(key, json!("This is changed on the entity page, not here"));
+                continue;
+            }
             let value = match accept(db, wid, &key, change.get("v").unwrap_or(&Value::Null)) {
                 Ok(v) => v,
                 Err(e) => { errors.insert(key, json!(e)); continue; }
@@ -560,6 +586,10 @@ pub(super) fn create(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64
     let Some(mut d) = load(db, wid, pid, did) else { return missing_draft() };
     if d.status == "created" {
         return made(&d, &d.text("name"), true);
+    }
+    // saving an edit must never make a second entity
+    if d.target > 0 {
+        return super::detail(StatusCode::CONFLICT, "This draft edits an entity that already exists: use Review changes and save.");
     }
     let revs = input.get("revs").and_then(Value::as_object).cloned().unwrap_or_default();
     if d.fields.keys().any(|k| revs.get(k).and_then(Value::as_i64).unwrap_or(0) != d.rev(k)) {
