@@ -234,7 +234,9 @@
       return f;
     }
     const lang = /^[\w+#.-]{1,20}$/.test(kind) ? ' class="language-' + kind + '"' : "";
-    return "<pre><code" + lang + ">" + esc(text) + "</code></pre>";
+    // long lines wrap (md-viz.css) and the whole block can be copied: an image prompt is one long line
+    const copy = closed === false ? "" : '<button type="button" class="wb-code-copy" data-code="copy">Copy</button>';
+    return '<div class="wb-code">' + copy + "<pre><code" + lang + ">" + esc(text) + "</code></pre></div>";
   }
 
   function list(lines, start, ctx, depth) {
@@ -296,6 +298,28 @@
   }
   function render(text, cites, opts) { const a = setup(text, cites, opts); return blocks(a[0], a[1], 0); }
   function renderBlocks(text, cites, opts) { const a = setup(text, cites, opts); return blocksArr(a[0], a[1], 0); }
+
+  // one listener for every code block on the page, whenever it was drawn
+  function copyText(doc, text) {
+    const fallback = () => {
+      const a = doc.createElement("textarea"); a.value = text; a.setAttribute("readonly", ""); a.style.position = "fixed"; a.style.opacity = "0";
+      doc.body.appendChild(a); a.select();
+      let ok = false; try { ok = doc.execCommand("copy"); } catch (e) { /* not allowed */ }
+      a.remove(); return ok;
+    };
+    const nav = root.navigator;
+    // (a page opened over plain http on the home network has no clipboard API)
+    if (nav && nav.clipboard && nav.clipboard.writeText) return nav.clipboard.writeText(text).then(() => true, fallback);
+    return Promise.resolve(fallback());
+  }
+  if (root.document && root.document.addEventListener) {
+    root.document.addEventListener("click", (e) => {
+      const btn = e.target && e.target.closest && e.target.closest(".wb-code-copy");
+      const code = btn && btn.parentNode.querySelector("pre code");
+      if (!code) return;
+      copyText(root.document, code.textContent).then((ok) => { btn.textContent = ok ? "Copied" : "Press Ctrl+C"; setTimeout(() => { btn.textContent = "Copy"; }, 1500); });
+    });
+  }
 
   const api = { render, renderBlocks, inline, esc, splitRow, tableCsv, tableTsv, tableMd, plain, safeUrl };
   root.wbMarkdown = api;

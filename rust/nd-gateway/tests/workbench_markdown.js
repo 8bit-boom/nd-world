@@ -176,3 +176,11 @@ test('a staged-draft chip has Review, Create and Discard; the flag shows a badge
   // a draft that was not staged is plain text with its reason
   assert.match(M.render('[draft not staged: an entity needs a name]', [], {}), /an entity needs a name/);
 });
+
+test('a code or text block can be copied; a block still being written has no button yet', () => {
+  const h = md('```text\na very long image prompt <x>\n```');
+  assert.ok(h.startsWith('<div class="wb-code"><button type="button" class="wb-code-copy" data-code="copy">Copy</button><pre><code class="language-text">a very long image prompt &lt;x&gt;</code></pre></div>'), h);
+  assert.ok(!md('```\nopen').includes('wb-code-copy'));
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../static/css/md-viz.css'), 'utf8');
+  assert.match(css, /\.wb-code pre \{[^}]*white-space: pre-wrap/);
+});

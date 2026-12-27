@@ -54,6 +54,36 @@ pub(crate) fn is_creation_request(text: &str) -> bool {
     new || thing.iter().any(|t| low.contains(t))
 }
 
+/// Is what the message asks for something other than an entry: a prompt for an image (or music, video) model, or a picture, a PDF, a script, a chart? Such a
+/// request never becomes an entity draft, though it may say "make" and "city" ("give me an image prompt of Karlund, but make it a city in the sky").
+pub(crate) fn wants_other_product(text: &str) -> bool {
+    wants_a_prompt(text) || wants_media(text)
+}
+
+/// A prompt is asked for: then the answer is that prompt, neither a draft nor entity text
+pub(crate) fn wants_a_prompt(text: &str) -> bool {
+    let words = super::paste::words(text);
+    // "from this prompt …" is what to work from, not what to make
+    words.iter().enumerate().any(|(i, w)| {
+        (matches!(w.as_str(), "prompt" | "prompts") || w.starts_with("промпт") || w.starts_with("промт"))
+            && !(i > 0 && matches!(words[i - 1].as_str(), "this" | "that" | "following" | "my" | "этому" | "этим" | "моему" | "этот"))
+    })
+}
+
+/// A picture, a song, a file or a chart is asked for. Entity text may be asked for in the same message; a new entry is not.
+fn wants_media(text: &str) -> bool {
+    let words = super::paste::words(text);
+    const VERBS: [&str; 16] = ["make", "give", "generate", "create", "write", "need", "want", "draw", "paint", "сделай", "дай", "создай", "сгенерируй", "напиши", "нарисуй", "нужна"];
+    const EN: [&str; 14] = ["picture", "image", "illustration", "portrait", "drawing", "artwork", "video", "music", "song", "soundtrack", "pdf", "handout", "chart", "diagram"];
+    const RU: [&str; 10] = ["картинк", "изображени", "иллюстраци", "портрет", "рисунок", "видео", "музык", "песн", "пдф", "диаграмм"];
+    words.iter().enumerate().any(|(i, w)| {
+        let asked = words[i.saturating_sub(3)..i].iter().any(|v| VERBS.contains(&v.as_str()));
+        // in English "a portrait painter" is a person: the noun must end the phrase or go on with "of", "for", …
+        let english = EN.contains(&w.strip_suffix('s').unwrap_or(w)) && words.get(i + 1).is_none_or(|n| matches!(n.as_str(), "of" | "for" | "showing" | "depicting" | "from" | "with" | "about" | "please"));
+        asked && (english || RU.iter().any(|r| w.starts_with(r)))
+    })
+}
+
 /// (SM-12) The tie-break when a message asks both for something to be made and for entity text: "new / create / make" means a draft.
 pub(crate) fn asks_for_something_new(text: &str) -> bool {
     super::paste::words(text).iter().any(|w| matches!(w.as_str(), "new" | "create" | "make" | "новый" | "новая" | "новое" | "новые" | "новую" | "нового" | "новой" | "новому" | "новых" | "новым" | "новыми") || w.starts_with("созда") || w.starts_with("сдела"))
@@ -339,5 +369,23 @@ mod tests {
         }
         assert!(question_hints("weather", false).is_empty());
         assert!(question_hints("character", true).contains("роль"));
+    }
+}
+
+#[cfg(test)]
+mod other_product_tests {
+    use super::wants_other_product;
+
+    #[test]
+    fn a_prompt_or_a_picture_is_not_an_entry() {
+        for t in ["give me krea 2 prompt of Karlund, but make it a city that grows by levels into sky", "Write an image prompt for the tavern", "дай промпт для картинки города Карлунд",
+            "нужен промт: город растёт вверх", "Make a picture of the new city", "create an illustration for the guild", "нарисуй мне — сделай картинку таверны", "generate a PDF of the village",
+            "make me a song about the smith"] {
+            assert!(wants_other_product(t), "{t}");
+        }
+        for t in ["Create a new NPC who works at the north gate.", "Make a new location with a picture gallery in it", "create a portrait painter NPC", "Придумай новый город, растущий в небо",
+            "make a new city that grows by levels into the sky", "from this prompt, create a new faction", "Write the description of the Arena", "Make her motto promptly known"] {
+            assert!(!wants_other_product(t), "{t}");
+        }
     }
 }

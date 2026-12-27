@@ -1331,6 +1331,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     while error.is_empty() && raw.contains("```nd-") {
         p.note = "Making files and running scripts…".into();
         sync(p, true)?;
+        // a model that drafts an entity nobody asked for (the GM wanted a prompt or a picture): shown as text, nothing staged
+        if !req.create && super::create_ctx::wants_other_product(&req.question) { raw = raw.replace("```nd-draft", "```json"); }
         let applied = super::tools::apply_directives(cfg, &db.c(), wid, pid, &raw, "chat", p.tid, req.add_files);
         p.text.truncate(seg);
         p.text.push_str(&applied.text);
@@ -1978,13 +1980,18 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         let create_flag = input.get("create").and_then(Value::as_bool);
         let paste_flag = input.get("paste_ready").and_then(Value::as_bool);
         let asks_to_create = super::create_ctx::is_creation_request(&text);
-        let output = choose_output(paste_flag, create_flag, super::paste::wants_entity_text(&text), ask_cfg.mode == "creation" || asks_to_create, &text);
+        // a prompt for a picture model, a picture, a file: not an entry, whatever the switches say
+        let prompt = super::create_ctx::wants_a_prompt(&text);
+        let other = super::create_ctx::wants_other_product(&text);
+        let (create_flag, paste_flag) = if prompt { (Some(false), Some(false)) } else { (create_flag, paste_flag) };
+        let asks_to_create = asks_to_create && !other;
+        let output = choose_output(paste_flag, create_flag, super::paste::wants_entity_text(&text) && !prompt, !other && (ask_cfg.mode == "creation" || asks_to_create), &text);
         let mode_only = output == Output::Draft && create_flag.is_none() && !asks_to_create;
         let req = if let Some(b) = &base {
             Req { messages: history, question: text.clone(), asks_left, ask_first: false, ask_mode: ask_cfg.mode.clone(), inline_variants: ask_cfg.inline, ..b.clone() }
         } else {
             // (OD-3) ✨ Create answers at once and lists what it assumed, unless "Ask me first" (or the project asks before creating) was chosen
-            let creating = create_flag.unwrap_or_else(|| ask_cfg.mode == "creation" || asks_to_create);
+            let creating = create_flag.unwrap_or_else(|| !other && (ask_cfg.mode == "creation" || asks_to_create));
             let mode = if creating && !flag("ask_first") && ask_cfg.mode == "when_needed" && variants <= 1 { "assume".to_string() } else { ask_cfg.mode.clone() };
             Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || crate::ai::backend(db).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), length_cap: false, preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
             ask_mode: mode, asks_left, ask_first: flag("ask_first"), paste_ready: output == Output::EntityText,

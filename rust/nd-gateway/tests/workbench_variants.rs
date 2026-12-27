@@ -908,6 +908,28 @@ async fn a_length_target_reaches_the_prompt_and_the_output_budget() {
     assert!(!system_of(&r).contains("LENGTH:"));
 }
 
+/// The owner asked for an image prompt and was offered a "Karlund · possible duplicate · Create" card: a prompt is not an entry, whatever the model writes and
+/// whatever the ✨ Create switch says.
+#[tokio::test]
+async fn a_request_for_an_image_prompt_never_stages_a_draft() {
+    const ANSWER: &str = "```text\nA city climbing into the sky, level upon level.\n```\n```nd-draft\n{\"kind\":\"location\",\"name\":\"Karlund\",\"body\":\"A city.\"}\n```";
+    const ASK: &str = "give me krea 2 prompt of Karlund, but make it a city that grows by levels into sky";
+    for (name, extra) in [("prompt_plain", json!({"text": ASK})), ("prompt_toggled", json!({"text": ASK, "create": true, "paste_ready": true}))] {
+        let r = rig(name, vec![ANSWER], 0).await;
+        let mut body = json!({"client_key": "k1"});
+        for (k, v) in extra.as_object().unwrap() { body[k] = v.clone(); }
+        let (st, v) = r.ask(body).await;
+        assert!(st == 200 || st == 202, "{st} {v}");
+        let done = r.finished(v["turn_id"].as_i64().unwrap()).await;
+        let text = done["text"].as_str().unwrap_or("");
+        assert!(!text.contains("[[draft:") && text.contains("level upon level"), "{name}: {done}");
+        let asked = system_of(&r);
+        assert!(!asked.contains("MAKING ENTITIES") && !asked.contains("PASTE-READY"), "{name}: {asked}");
+        let drafts: i64 = rusqlite::Connection::open(&r.t.cfg.db_path).unwrap().query_row("SELECT COUNT(*) FROM ai_project_changes", [], |x| x.get(0)).unwrap();
+        assert_eq!(drafts, 0, "{name}");
+    }
+}
+
 /// The text the owner was shown ended in the model's own notes; the description keeps only itself, and the GM's notes block keeps what it says.
 #[tokio::test]
 async fn a_models_report_on_its_own_work_is_not_part_of_the_description() {
