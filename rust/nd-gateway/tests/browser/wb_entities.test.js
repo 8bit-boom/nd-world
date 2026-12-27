@@ -1,4 +1,4 @@
-// The Entities tab in a real browser (docs/ENTITIES_TAB_PLAN.md, passes 1 to 3), at desktop and phone width, light and dark, with a scripted model.
+// The Entities tab in a real browser (docs/ENTITIES_TAB_PLAN.md, passes 1 to 4), at desktop and phone width, light and dark, with a scripted model.
 // How to run: see wb_harness.js. Screenshots go to ND_SHOTS_DIR.
 'use strict';
 const test = require('node:test');
@@ -34,7 +34,7 @@ test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 1500
       .filter((x) => x.h < 43.5));
     assert.deepEqual(small, [], where + ': targets under 44px');
   };
-  const saved = (page) => page.waitForFunction(() => document.getElementById('wb-ent-saved').textContent === 'Saved', null, { timeout: 15000 });
+  const saved = (page) => page.waitForFunction(() => ['Saved', 'Сохранено'].includes(document.getElementById('wb-ent-saved').textContent), null, { timeout: 15000 });
 
   for (const look of W.LOOKS) {
     await t.test(look.name, async () => {
@@ -336,6 +336,15 @@ test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 1500
     assert.deepEqual(small, [], where + ': targets under 44px');
   };
 
+  // after Send or Skip the tab goes on to the ideas; once their step has ended, back to the questions
+  const idle = (page) => page.waitForFunction(() => document.getElementById('wb-ent-run').dataset.kind !== 'running');
+  const toQuestions = async (page) => {
+    await page.waitForSelector('#wb-ent-ideas', { state: 'visible' });
+    await idle(page);
+    await page.click('[data-ent-step="questions"]');
+    await saved(page);
+  };
+
   for (const look of W.LOOKS) {
     await t.test('questions: ' + look.name, async () => {
       const phone = look.width < 600;
@@ -388,6 +397,7 @@ test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 1500
       await show(page, 2);
       assert.equal(await q(page, 2).locator('.wb-ask-decide input').isChecked(), true);
       await page.click('#wb-ent-q-card .wb-ask-send');
+      await toQuestions(page);
       await page.waitForSelector('#wb-ent-q-card .wb-ent-q-summary');
       const summary = await page.textContent('#wb-ent-q-card');
       assert.match(summary, /The Harbour, The city watch|The city watch, The Harbour/);
@@ -405,6 +415,7 @@ test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 1500
       assert.deepEqual([await opt(page, 0, 'The Harbour').isChecked(), await opt(page, 0, 'The city watch').isChecked()], [true, true]);
       await opt(page, 0, 'The Harbour').uncheck();
       await page.click('#wb-ent-q-card .wb-ask-send');
+      await toQuestions(page);
       await page.waitForSelector('#wb-ent-q-card .wb-ent-q-summary');
       assert.doesNotMatch(await page.textContent('#wb-ent-q-card'), /The Harbour/);
 
@@ -419,6 +430,7 @@ test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 1500
         await opt(page, count - 1, 'A loft ' + n).check();
         await W.shot(page, look.name + '-q5-round' + n);
         await page.click('#wb-ent-q-card .wb-ask-send');
+        await toQuestions(page);
         await page.waitForSelector('#wb-ent-q-card .wb-ent-q-summary');
       }
       assert.equal(await page.locator('#wb-ent-q-buttons button:has-text("Ask more questions")').count(), 0);
@@ -454,6 +466,7 @@ test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 1500
       await page.click('#wb-ent-q-buttons button:has-text("Ask others")');
       await page.waitForFunction(() => document.getElementById('wb-ent-q-card').textContent.includes('Какой нужен тон'));
       await page.click('#wb-ent-q-card .wb-ask-skip');
+      await toQuestions(page);
       await page.waitForFunction(() => document.getElementById('wb-ent-q-state').textContent.startsWith('Skipped'));
       await W.shot(page, look.name + '-q7-skipped');
       for (const label of ['Write the draft', 'Answer after all', 'Go to the form']) assert.equal(await page.isVisible('#wb-ent-q-buttons button:has-text("' + label + '")'), true, label);
@@ -466,6 +479,7 @@ test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 1500
       studio.push({ reply: QUESTIONS, delayMs: 3000 });
       await page.click('#wb-ent-askq');
       await page.click('#wb-ent-q-buttons button:has-text("Skip questions")');
+      await toQuestions(page);
       await page.waitForSelector('#wb-ent-q-buttons button:has-text("Ask me questions")');
       await page.waitForTimeout(3500);
       assert.equal(await page.locator('#wb-ent-q-card fieldset').count(), 0, 'the late answer is dropped');
@@ -493,6 +507,120 @@ test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 1500
       assert.deepEqual(page.__problems, []);
       await page.context().close();
     });
+  }
+
+  // ── pass 4: Ideas for it ──
+  // a new name for each run, or the world would already have it
+  const PEOPLE = ['Rook Tamsin', 'Odile Farrow', 'Petra Vask', 'Juno Sall', 'Hedda Crane', 'Milo Brack', 'Sunniva Orr', 'Teodor Quill'];
+  const IDEA_LINKS = '1 | works at | unloads her crates there\n99 | knows | made up\n\nHOOKS\n- A crate of honey goes missing on the quay.\n- Somebody is following her home.';
+  const IDEA_HOOKS = '1. A crate of honey goes missing on the quay.\n2. Somebody is following her home.';
+  const WHOLE = [
+    { lang: 'en', idea: 'a smuggler who hides honey at The Harbour' },
+    { lang: 'ru', idea: 'контрабандистка, что прячет мёд в порту, The Harbour' },
+  ];
+  const cardTargets = async (page, where) => {
+    const small = await page.evaluate(() => Array.from(document.querySelectorAll('#wb-ent-ideas button, #wb-ent-ideas a, #wb-ent-ideas select'))
+      .filter((e) => e.offsetParent !== null).map((e) => ({ what: e.className + ' ' + e.textContent.trim().slice(0, 30), h: e.getBoundingClientRect().height })).filter((x) => x.h < 43.5));
+    assert.deepEqual(small, [], where + ': targets under 44px');
+  };
+
+  for (const look of W.LOOKS) {
+    for (const say of WHOLE) {
+      await t.test('ideas, from idea to entity: ' + look.name + ' ' + say.lang, async () => {
+        const phone = look.width < 600;
+        const tag = look.name + '-' + say.lang;
+        const person = PEOPLE.shift();
+        const page = await W.openLook(browser, gw, look);
+        await page.context().addCookies([{ name: 'nd_lang', value: say.lang, url: gw.base }]);
+        const pid = await W.makeProject(page, gw.base, 'Ideas ' + tag);
+        const before = sql('SELECT COUNT(*) AS n FROM entities')[0].n;
+        studio.reset();
+        await page.goto('/workbench?project=' + pid + '#entities');
+        await page.click('#wb-ent-new');
+        await page.fill('#wb-ent-idea-box', say.idea);
+        await page.selectOption('#wb-ent-idea-kind', 'character');
+        await saved(page);
+        studio.push({ reply: QUESTIONS });
+        await page.click('#wb-ent-askq');
+        await page.waitForSelector('#wb-ent-q-card fieldset.wb-ask-q', { state: 'attached' });
+
+        // Send goes on to the ideas, which are asked for by themselves
+        studio.push({ reply: JSON.stringify({ items: ['Ilse Marr', person, 'Bram Okes'] }) }, { reply: IDEA_LINKS }, { reply: IDEA_HOOKS });
+        await show(page, 0);
+        await page.click('#wb-ent-q-card .wb-ask-send');
+        await page.waitForSelector('#wb-ent-card-hooks .wb-ent-option >> nth=1', { timeout: 20000 });
+        await idle(page);
+        assert.equal(await page.locator('#wb-ent-card-links .wb-ent-option').count(), 1, 'only the real entity');
+        await fits(page, 'ideas');
+        if (phone) await cardTargets(page, 'ideas');
+        await W.shot(page, tag + '-i1-ideas');
+        await W.shotOf(page, '#wb-ent-ideas', tag + '-i1b-ideas-whole');
+        assert.equal(sql('SELECT COUNT(*) AS n FROM entities')[0].n, before, 'nothing is made by looking');
+
+        await page.click('#wb-ent-card-names button:text-is("' + person + '")');
+        await page.waitForFunction((n) => document.getElementById('wb-ent-name').value === n, person);
+        await page.click('#wb-ent-card-links .wb-ent-option button');
+        await page.waitForSelector('#wb-ent-card-links .wb-ent-option', { state: 'detached' });
+        await page.locator('#wb-ent-card-hooks .wb-ent-option').first().locator('button').first().click();
+        await page.waitForFunction(() => document.getElementById('wb-ent-body').value.includes('crate of honey'));
+        await page.locator('#wb-ent-card-hooks .wb-ent-option').first().locator('button').last().click();
+        await page.waitForFunction(() => document.getElementById('wb-ent-gm-note').value.includes('following her home'));
+
+        // a gap's button opens the field in the form
+        await page.locator('#wb-ent-card-gaps .wb-ent-gapfill').first().click();
+        await page.waitForSelector('#wb-ent-summary', { state: 'visible' });
+        assert.equal(await page.isVisible('.wb-ent-field[data-field="summary"] .wb-ent-sheet'), true);
+        await page.fill('#wb-ent-summary', 'Hides honey on the quay.');
+        await saved(page);
+        await page.click('[data-ent-step="ideas"]');
+        await page.waitForSelector('#wb-ent-ideas', { state: 'visible' });
+        await page.click('#wb-ent-ideas-buttons button.wb-ent-ideas-write ~ button:last-child');
+        await page.waitForSelector('#wb-ent-form', { state: 'visible' });
+
+        // a reload keeps the ideas and what was taken from them
+        await saved(page);
+        await page.reload();
+        await page.waitForFunction((n) => document.getElementById('wb-ent-name').value === n, person);
+        assert.equal(await page.locator('#wb-ent-relations input').inputValue(), 'works at');
+        await page.click('#wb-ent-create');
+        await page.waitForSelector('#wb-ent-done:not([hidden])');
+        assert.equal(sql('SELECT COUNT(*) AS n FROM entities')[0].n, before + 1, 'one new entity');
+        const [made] = sql('SELECT * FROM entities ORDER BY id DESC LIMIT 1');
+        assert.equal(made.name, person);
+        assert.ok(made.body.includes('crate of honey') && !made.body.includes('following her home'));
+
+        // the same name again: Put this into it instead
+        await page.click('#wb-ent-another');
+        await page.click('#wb-ent-by-hand');
+        await page.fill('#wb-ent-name', person);
+        await page.selectOption('#wb-ent-kind', 'character');
+        await page.fill('#wb-ent-body', 'She also keeps a ledger.');
+        await page.fill('#wb-ent-gm-note', 'The ledger is forged.');
+        await saved(page);
+        await page.click('#wb-ent-create');
+        await page.waitForSelector('#wb-ent-ask:not([hidden])');
+        await page.locator('#wb-ent-ask button').first().click();
+        await page.waitForSelector('#wb-ent-put .wb-put-preview *');
+        assert.equal(await page.locator('#wb-ent-card-dup .wb-ent-dup').count(), 1);
+        await fits(page, 'put');
+        if (phone) await cardTargets(page, 'put');
+        await W.shot(page, tag + '-i2-put');
+        await page.click('#wb-ent-put .wb-put-write');
+        await page.waitForSelector('#wb-ent-put .wb-put-undo');
+        const [after] = sql('SELECT * FROM entities WHERE id = ?', made.id);
+        assert.ok(after.body.includes('She also keeps a ledger.') && after.body.includes('crate of honey'), after.body);
+        assert.ok(!after.body.includes('forged'));
+        // a GM note can go nowhere but a GM note
+        const note = await page.locator('#wb-ent-put-what option').count();
+        await page.selectOption('#wb-ent-put-what', String(note - 1));
+        await page.waitForSelector('#wb-ent-put .wb-put-target');
+        assert.deepEqual(await page.locator('#wb-ent-put .wb-put-target option').evaluateAll((o) => o.map((x) => x.value)), ['gm_note']);
+        assert.equal(sql('SELECT COUNT(*) AS n FROM entities')[0].n, before + 1, 'still one new entity');
+
+        assert.deepEqual(page.__problems.filter((p) => !/409/.test(p)), []);
+        await page.context().close();
+      });
+    }
   }
 
   await t.test('with no model server the form still works and says why the AI is off', async () => {

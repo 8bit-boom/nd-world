@@ -79,7 +79,7 @@
         changing = false;
         cardSig = "";
         ui.adopt(r.data.draft);
-        $("wb-ent-questions").scrollIntoView({ block: "nearest" });
+        ui.answered();
       } finally {
         sending = false;
         buttons.forEach((b) => { b.disabled = false; });

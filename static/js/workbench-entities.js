@@ -17,7 +17,8 @@
   function runView(run, dismissed) {
     if (!run || !run.state || (dismissed && run.job_id === dismissed && run.state !== "running")) return null;
     if (run.state === "running") {
-      const text = run.waiting ? "Waiting for the chat" : run.step === "questions" ? "Thinking of questions…" : run.step === "field" ? "Working on this field…" : run.phase === "facts" ? "Reading tags and fields…" : "Writing the text…";
+      const phases = { kind: "Guessing the kind…", names: "Thinking of names…", links: "Looking for connections…", hooks: "Thinking of hooks…" };
+      const text = run.waiting ? "Waiting for the chat" : run.step === "ideas" ? phases[run.phase] || "Looking for ideas…" : run.step === "check" ? "Checking against the sources…" : run.step === "questions" ? "Thinking of questions…" : run.step === "field" ? "Working on this field…" : run.phase === "facts" ? "Reading tags and fields…" : "Writing the text…";
       return { kind: "running", text, seconds: run.seconds || 0, buttons: ["stop"] };
     }
     if (run.state === "failed") return { kind: "failed", text: run.error || "The step failed", buttons: ["retry", "without"] };

@@ -536,6 +536,16 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-ent-pv-links{margin:.3rem 0;padding-left:1.1rem}
 .wb-ent-pv-gm{margin-top:.8rem;border:1px dashed var(--neon);border-radius:6px;padding:.5rem .7rem}
 .wb-ent-note{font-size:.8rem;color:var(--warn,#e8a33d)}
+.wb-ent-card{border:1px solid var(--border);border-radius:8px;padding:.1rem .7rem .4rem;margin-bottom:.7rem;min-width:0;overflow-wrap:anywhere}
+.wb-ent-card>h3{margin:.55rem 0 .35rem}
+.wb-ent-card p{margin:.2rem 0}
+.wb-ent-option,.wb-ent-dup{margin-bottom:.5rem;min-width:0}
+.wb-ent-card blockquote{margin:.2rem 0;padding-left:.5rem;border-left:2px solid var(--border);white-space:pre-wrap;overflow-wrap:anywhere}
+.wb-ent-card .wb-ent-relname{color:var(--neon-text,var(--neon));display:inline-flex;align-items:center;min-height:var(--wb-ent-tap)}
+.wb-ent-gap{display:flex;flex-wrap:wrap;gap:.4rem .8rem;align-items:center;justify-content:space-between;margin-bottom:.4rem}
+.wb-ent-namepick{max-width:100%;overflow-wrap:anywhere}
+.wb-ent .wb-ent-card .wb-paste-btn{min-height:var(--wb-ent-tap)}
+.wb-ent .wb-put-flow .wb-put-controls .wb-input{flex:1 1 11rem}
 .wb-ent-q-summary{margin:.2rem 0 .6rem;padding-left:1.1rem;font-size:.85rem;overflow-wrap:anywhere}
 #wb-ent-q-state{font-size:.85rem;color:var(--text-dim);margin:.3rem 0}
 #wb-ent-questions{min-width:0;overflow-wrap:anywhere}

@@ -24,6 +24,8 @@
   let ai = null;
   // the Questions step (workbench-entities-ask.js)
   let questions = null;
+  // the Ideas step (workbench-entities-ideas.js)
+  let ideas = null;
 
   const api = (path) => "/api/ai/projects/" + pid + path;
   async function call(method, path, body) {
@@ -58,7 +60,7 @@
       const open = btn("", () => openDraft(d.id), "new-chat-btn wb-ent-open-row");
       const title = el("strong", "", name || t("Untitled draft"));
       if (name) own(title);
-      const meta = el("span", "wb-sub", [kindLabel(d.kind), t({ idea: "Idea", questions: "Questions", form: "Form", preview: "Preview" }[d.step] || "Form"), new Date(d.updated_at * 1000).toLocaleString()].filter(Boolean).join(" · "));
+      const meta = el("span", "wb-sub", [kindLabel(d.kind), t({ idea: "Idea", questions: "Questions", ideas: "Ideas for it", form: "Form", preview: "Preview" }[d.step] || "Form"), new Date(d.updated_at * 1000).toLocaleString()].filter(Boolean).join(" · "));
       open.append(title, meta);
       const del = btn("Delete", async () => {
         if (!root.confirm(t("Delete the draft “{name}”? This cannot be undone.", { name: name || t("Untitled draft") }))) return;
@@ -147,9 +149,10 @@
     $("wb-ent-search").value = "";
     $("wb-ent-found").replaceChildren();
     fill();
-    showStep(queue.step());
     questions.open();
+    ideas.open();
     ai.open();
+    showStep(queue.step());
   }
 
   // the draft as the server has it now (a step wrote into it, a suggestion was used, another device saved): unsaved typing stays
@@ -161,6 +164,7 @@
     draft.undo = fresh.undo;
     draft.run = fresh.run;
     draft.ask = fresh.ask;
+    draft.ideas = fresh.ideas;
     const changed = queue.merge(fresh);
     if (changed.length) { fill(changed); schedulePreview(0); }
     else drawWarnings();
@@ -366,15 +370,17 @@
   // ── steps and preview ──
   const wide = () => root.matchMedia && root.matchMedia("(min-width: 901px)").matches;
   function showStep(step) {
-    const s = ["idea", "questions", "preview"].includes(step) ? step : "form";
+    const s = ["idea", "questions", "ideas", "preview"].includes(step) ? step : "form";
     $("wb-ent").querySelectorAll("[data-ent-step]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.entStep === s)));
     $("wb-ent-idea").hidden = s !== "idea";
     $("wb-ent-questions").hidden = s !== "questions";
+    $("wb-ent-ideas").hidden = s !== "ideas";
     const form = s === "form" || s === "preview";
     $("wb-ent-columns").hidden = !form;
     $("wb-ent-columns").dataset.show = s;
     $("wb-ent-bar").hidden = !form;
     if (form) schedulePreview(0);
+    if (s === "ideas" && ideas) { ideas.draw(); ideas.refresh(); }
   }
   function go(step) { queue.setStep(step); showStep(step); }
   function previewShown() {
@@ -431,7 +437,8 @@
       if (r.data.duplicate && r.data.duplicate.id) {
         const a = el("a", "new-chat-btn", t("Open it"));
         a.href = "/entity/" + r.data.duplicate.id; a.target = "_blank"; a.rel = "noopener";
-        ask(t("There is already a {name}.", { name: r.data.duplicate.name }), [a, btn("Create anyway", () => create(true))]);
+        const dup = r.data.duplicate;
+        ask(t("There is already a {name}.", { name: dup.name }), [a, btn("Put this into it instead", () => { $("wb-ent-ask").hidden = true; ideas.putInto({ id: dup.id, name: dup.name, kind: dup.kind }); }), btn("Create anyway", () => create(true))]);
       } else if (r.data.changed) {
         await openDraft(did);
         ask(t("The draft was changed on another device. Check it and press Create again."), []);
@@ -459,6 +466,17 @@
     if (typeof root.loadProjectChanges === "function") root.loadProjectChanges(pid);
   }
 
+  // a gap's button: the field in the form, with its ✨ sheet when the AI can help
+  function openField(field, help) {
+    go("form");
+    if (help) ai.openSheet(field);
+    const box = Array.from($("wb-ent-form").querySelectorAll(".wb-ent-field, .wb-ent-tfield")).find((n) => n.dataset.field === field);
+    if (!box) return;
+    const input = box.querySelector(field === "relations" ? "#wb-ent-search" : "input, textarea, select");
+    if (input) input.focus();
+    box.scrollIntoView({ block: "center" });
+  }
+
   async function newDraft(opts) {
     await ready;
     const r = await call("POST", "/entity-drafts", opts && opts.idea ? { idea: String(opts.idea).slice(0, 4000) } : {});
@@ -471,8 +489,9 @@
   function wire() {
     if (wired) return;
     wired = true;
-    ai = root.wbEntAi({ $, t, el, btn, own, call, adopt, go, draft: () => draft, queue: () => queue, world: () => world, pid: () => pid, drawTemplate, drawQuestions: () => questions.draw() });
-    questions = root.wbEntAsk({ $, t, el, btn, own, call, adopt, go, draft: () => draft, queue: () => queue, pid: () => pid, ai });
+    ai = root.wbEntAi({ $, t, el, btn, own, call, adopt, go, draft: () => draft, queue: () => queue, world: () => world, pid: () => pid, drawTemplate, drawQuestions: () => questions.draw(), drawIdeas: () => ideas.draw() });
+    ideas = root.wbEntIdeas({ $, t, el, btn, own, call, adopt, go, openField, draft: () => draft, queue: () => queue, world: () => world, pid: () => pid, template: templateNow, ai });
+    questions = root.wbEntAsk({ $, t, el, btn, own, call, adopt, go, draft: () => draft, queue: () => queue, pid: () => pid, ai, answered: () => { ideas.suggestOnce(); go("ideas"); } });
     $("wb-ent-new").onclick = () => newDraft();
     $("wb-ent-another").onclick = () => newDraft();
     $("wb-ent-back").onclick = () => { remember(0); showStart(); };

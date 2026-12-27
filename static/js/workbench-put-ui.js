@@ -40,6 +40,10 @@
   // ── one put: target, mode, preview, buttons (the policy decides which is the main one) ──
   // opts: {entity: {id, name, kind} | null, create: {name, kind, ...} | null, text, target, mode, heading, onBack, autoWrite}
   function flow(host, opts) {
+    // another tab of the Workbench may bring its own page helpers, so that the chat's are left alone
+    const use = opts.ctx || ctx;
+    const api = (path) => use.api("/put/" + path);
+    const policy = () => P().policyOf(use.writePolicy());
     const wrap = el("div", "wb-put-flow");
     const who = opts.entity ? opts.entity.name + " (" + (opts.entity.kind || "") + ")" : "a new entity";
     wrap.appendChild(el("div", "wb-put-title", opts.create ? "Create “" + opts.create.name + "” (" + opts.create.kind + ")" : "Put into " + who));
@@ -50,9 +54,9 @@
     const mSel = el("select", "wb-input wb-put-mode"); mSel.setAttribute("aria-label", "How to put it");
     const fillTargets = (extra) => {
       tSel.replaceChildren();
-      P().BASE_TARGETS.forEach((t) => { const o = el("option", "", t.label); o.value = t.id; tSel.appendChild(o); });
-      (extra || []).forEach((f) => { const o = el("option", "", "Field: " + f.label); o.value = "field:" + f.id; tSel.appendChild(o); });
-      tSel.value = Array.from(tSel.options).some((o) => o.value === target) ? target : "description"; target = tSel.value;
+      P().BASE_TARGETS.filter((t) => !opts.only || opts.only.includes(t.id)).forEach((t) => { const o = el("option", "", t.label); o.value = t.id; tSel.appendChild(o); });
+      (opts.only ? [] : extra || []).forEach((f) => { const o = el("option", "", "Field: " + f.label); o.value = "field:" + f.id; tSel.appendChild(o); });
+      tSel.value = Array.from(tSel.options).some((o) => o.value === target) ? target : opts.only ? opts.only[0] : "description"; target = tSel.value;
     };
     const fillModes = () => {
       mSel.replaceChildren();
@@ -62,7 +66,7 @@
     fillTargets(); fillModes();
     if (!opts.create) {
       row.append(tSel, mSel);
-      ctx.json("GET", api("fields/" + opts.entity.id)).then((r) => { if (r.ok && r.data.fields && r.data.fields.length) { fillTargets(r.data.fields); fillModes(); } });
+      use.json("GET", api("fields/" + opts.entity.id)).then((r) => { if (r.ok && r.data.fields && r.data.fields.length) { fillTargets(r.data.fields); fillModes(); } });
     }
     const box = el("div", "wb-put-preview"); box.setAttribute("aria-live", "polite");
     const actions = el("div", "wb-put-actions");
@@ -79,7 +83,7 @@
     const setBusy = (on) => { busy = on; [stageB, writeB].forEach((b) => { b.disabled = on || written || !(preview && preview.changed !== false); }); };
     async function refresh() {
       box.textContent = "Reading the entity…"; preview = null; setBusy(true);
-      const r = await ctx.json("POST", api("preview"), body());
+      const r = await use.json("POST", api("preview"), body());
       if (!r.ok) { box.textContent = (r.data && r.data.detail) || "Could not preview."; preview = null; setBusy(false); stageB.disabled = writeB.disabled = true; return; }
       preview = r.data; renderPreview(box, preview); setBusy(false);
       if (opts.autoWrite && !written && preview.changed) { opts.autoWrite = false; go(false); }
@@ -88,7 +92,7 @@
       if (busy || written) return;
       setBusy(true); status.textContent = stageOnly ? "Staging…" : "Writing…";
       const b = Object.assign(body(), { op_id: op, base_hash: preview ? preview.base_hash : "", stage_only: stageOnly });
-      const r = await ctx.json("POST", api("apply"), b);
+      const r = await use.json("POST", api("apply"), b);
       if (r.status === 409 && r.data && r.data.changed) {
         // the entity changed after the preview: nothing was written; the new preview is shown
         preview = r.data.preview; renderPreview(box, preview); status.textContent = r.data.detail; op = uid(); setBusy(false); return;
@@ -103,16 +107,16 @@
       if (d.applied && d.change_id) {
         const u = btn("Undo", "wb-paste-btn wb-put-undo", async () => {
           u.disabled = true;
-          const x = await ctx.json("POST", ctx.api("/changes/" + d.change_id + "/undo"), {});
+          const x = await use.json("POST", use.api("/changes/" + d.change_id + "/undo"), {});
           status.textContent = x.ok ? "Undone: the old text is back." : "Could not undo: " + ((x.data && x.data.detail) || x.status);
           if (x.ok) { written = false; op = uid(); refresh(); }
-          ctx.refreshChanges();
+          use.refreshChanges();
         });
         status.appendChild(u);
       }
-      const rv = btn("Review in Drafts & Changes", "wb-paste-btn", () => ctx.openChanges());
+      const rv = btn("Review in Drafts & Changes", "wb-paste-btn", () => use.openChanges());
       status.appendChild(rv);
-      ctx.refreshChanges();
+      use.refreshChanges();
       if (typeof opts.onDone === "function") opts.onDone(d);
     }
     stageB.onclick = () => go(true);

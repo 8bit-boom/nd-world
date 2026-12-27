@@ -15,6 +15,8 @@
 
     const ready = () => !!(ui.world().ai && ui.world().ai.ready);
     const running = () => !!(ui.draft() && ui.draft().run && ui.draft().run.state === "running");
+    // ideas and checks are optional: writing does not wait for them
+    const busy = () => running() && !["ideas", "check"].includes(ui.draft().run.step);
     const keyOf = (field) => (field.startsWith("tf:") ? "fields" : field);
     const boxOf = (field) => Array.from($("wb-ent-form").querySelectorAll(".wb-ent-field, .wb-ent-tfield")).find((n) => n.dataset.field === field);
     const value = (field) => {
@@ -184,7 +186,7 @@
     function drawFields(rebuild) {
       const d = ui.draft(), on = ready();
       const boxes = HELPED.map(boxOf).concat(Array.from($("wb-ent-form").querySelectorAll(".wb-ent-tfield"))).filter((b) => b && head(b));
-      const state = JSON.stringify([d.offers, d.undo, sheet, on, running(), boxes.map((b) => [b.dataset.field, !!value(b.dataset.field).trim()])]);
+      const state = JSON.stringify([d.offers, d.undo, sheet, on, busy(), boxes.map((b) => [b.dataset.field, !!value(b.dataset.field).trim()])]);
       const there = boxes.every((b) => !((d.offers || {})[b.dataset.field] || sheet === b.dataset.field) || b.querySelector(":scope > .wb-ent-offer, :scope > .wb-ent-sheet"));
       if (state === shown && there && !rebuild) return;
       shown = state;
@@ -196,7 +198,7 @@
         let panel = box.querySelector(":scope > .wb-ent-sheet");
         if (sheet !== field || !on) { if (panel) panel.remove(); panel = null; }
         else if (!panel) { panel = sheetFor(field); box.appendChild(panel); }
-        if (panel) panel.querySelectorAll("button[data-how]").forEach((b) => { b.disabled = running() || (b.dataset.how !== "suggest" && !value(field).trim()); });
+        if (panel) panel.querySelectorAll("button[data-how]").forEach((b) => { b.disabled = busy() || (b.dataset.how !== "suggest" && !value(field).trim()); });
         const old = box.querySelector(":scope > .wb-ent-offer");
         if (old) old.remove();
         const offers = offersFor(field);
@@ -218,7 +220,7 @@
     function drawAvailability() {
       const state = ui.world().ai || {};
       const on = ready();
-      $("wb-ent-write").disabled = !on || running();
+      $("wb-ent-write").disabled = !on || busy();
       const asks = (ui.world().settings || {}).questions !== false;
       const have = !!(ui.draft().ask || {}).ask;
       $("wb-ent-askq").hidden = !asks && !have;
@@ -240,6 +242,7 @@
       drawFields(rebuild);
       marks();
       ui.drawQuestions();
+      ui.drawIdeas();
       poll();
     }
 
@@ -257,7 +260,9 @@
     $("wb-ent-write").onclick = () => { ui.go("form"); start({ step: "write" }); };
 
     return {
-      draw, start, ready, running,
+      draw, start, ready, running, busy,
+      // the ✨ sheet of one field, opened from elsewhere
+      openSheet(field) { sheet = field; wish = ""; draw(true); },
       open() { shown = ""; local = null; sheet = null; $("wb-ent-run-buttons").dataset.have = ""; drawSettings(); draw(true); },
       leave() { clearTimeout(timer); timer = null; },
     };
