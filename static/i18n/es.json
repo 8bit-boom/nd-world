@@ -377,6 +377,7 @@
  "The connection works. No backups there yet: the first run makes the repository": "La conexión funciona. Aún no hay copias: la primera ejecución crea el repositorio",
  "The connection works, but the backups that were here are gone. Is the disk or share mounted?": "La conexión funciona, pero las copias que había han desaparecido. ¿Está montado el disco o recurso?",
  "Automatic backup failed or is incomplete": "La copia automática falló o está incompleta",
+ "Hidden until a backup fails again": "Oculto hasta que vuelva a fallar una copia",
  "Importing a prepared file into a world updates the entries there that have the same name and kind. To leave existing entries alone, restore as a new world.": "Importar el archivo en un mundo actualiza las entradas con el mismo nombre y tipo. Para no tocar las existentes, restaura como mundo nuevo.",
  "Another server writes backups under this server's name, so no old backups are removed. This happens after a copy of the data folder was run elsewhere.": "Otro servidor escribe copias con el nombre de este, así que no se borran las antiguas. Ocurre si una copia de la carpeta de datos se ejecutó en otro sitio.",
  "Use a new identity": "Usar una identidad nueva",

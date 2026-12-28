@@ -1323,3 +1323,27 @@ async fn each_destination_can_have_its_own_schedule_and_retention() {
     assert_eq!(snapshots(&t, &a).await.len(), 2);
     assert_eq!(snapshots(&t, &b).await.len(), 1);
 }
+
+/// Dismiss hides the failure banner until something fails again. Needs no restic: the state of a failed run is written directly.
+#[tokio::test]
+async fn the_failure_banner_can_be_dismissed_until_the_next_failure() {
+    let t = start("ab_dismiss.db").await;
+    let base = nd_gateway::auto_backup::settings::base(&t.cfg);
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(base.join("config.json"), json!({"destinations": [{"id": "ab12", "name": "DESKTOP-TEST", "kind": "local", "enabled": true}]}).to_string()).unwrap();
+    let failed = |at: i64| std::fs::write(base.join("state.json"), json!({"destinations": {"ab12": {"at": at, "failures": 1}}, "dismissed": dismissed(&base)}).to_string()).unwrap();
+    failed(100);
+    let page = send(&t.app, "GET", "/export", &t.gm, None, &[]).await.2;
+    assert!(page.contains("nd-backup-warning") && page.contains("nd-backup-dismiss"), "{page}");
+    let token = page.split("data-token=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    let (s, _) = post(&t, &format!("{API}/dismiss"), json!({})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    ok(&t, &format!("{API}/dismiss"), json!({"token": token})).await;
+    assert!(!send(&t.app, "GET", "/export", &t.gm, None, &[]).await.2.contains("nd-backup-warning"));
+    failed(200);
+    assert!(send(&t.app, "GET", "/export", &t.gm, None, &[]).await.2.contains("nd-backup-warning"), "a later failure is shown again");
+}
+
+fn dismissed(base: &Path) -> Value {
+    std::fs::read(base.join("state.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map_or(json!(""), |v| v["dismissed"].clone())
+}

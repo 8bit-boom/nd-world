@@ -377,6 +377,7 @@
  "The connection works. No backups there yet: the first run makes the repository": "连接正常。那里还没有备份：首次运行时会创建存储库",
  "The connection works, but the backups that were here are gone. Is the disk or share mounted?": "连接正常，但原来的备份不见了。磁盘或共享是否已挂载？",
  "Automatic backup failed or is incomplete": "自动备份失败或不完整",
+ "Hidden until a backup fails again": "隐藏，直到备份再次失败",
  "Importing a prepared file into a world updates the entries there that have the same name and kind. To leave existing entries alone, restore as a new world.": "将准备好的文件导入某个世界时，会更新其中名称和类型相同的条目。若要保持现有条目不变，请恢复为新世界。",
  "Another server writes backups under this server's name, so no old backups are removed. This happens after a copy of the data folder was run elsewhere.": "另一台服务器正在以本服务器的名称写入备份，因此不会删除旧备份。在别处运行过数据文件夹的副本后会出现这种情况。",
  "Use a new identity": "使用新的身份",

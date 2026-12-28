@@ -786,6 +786,7 @@
  "The connection works. No backups there yet: the first run makes the repository": "Соединение работает. Копий там ещё нет: хранилище создаст первый запуск",
  "The connection works, but the backups that were here are gone. Is the disk or share mounted?": "Соединение работает, но копии, которые здесь были, пропали. Подключён ли диск или сетевая папка?",
  "Automatic backup failed or is incomplete": "Автоматическое копирование не удалось или неполно",
+ "Hidden until a backup fails again": "Скрыто, пока копирование снова не завершится ошибкой",
  "Importing a prepared file into a world updates the entries there that have the same name and kind. To leave existing entries alone, restore as a new world.": "Импорт подготовленного файла в мир обновит записи с тем же названием и типом. Чтобы не менять существующие записи, восстановите как новый мир.",
  "Another server writes backups under this server's name, so no old backups are removed. This happens after a copy of the data folder was run elsewhere.": "Другой сервер пишет копии под именем этого сервера, поэтому старые копии не удаляются. Так бывает, если копию папки данных запускали в другом месте.",
  "Use a new identity": "Взять новое имя",

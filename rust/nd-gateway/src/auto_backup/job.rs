@@ -454,15 +454,21 @@ pub fn scheduler(cfg: &Arc<Config>) {
     });
 }
 
-/// What the GM's banner says, if anything: a destination whose latest run failed.
-pub fn warning(cfg: &Config) -> Option<String> {
+/// What the GM's banner says, if anything: a destination whose latest run failed. The second value names this failure: a banner dismissed for it stays
+/// away until a later run or check fails too.
+pub fn warning(cfg: &Config) -> Option<(String, String)> {
     let s = settings::load(cfg).ok()?;
     if s.destinations.is_empty() {
         return None;
     }
     let state = settings::load_state(cfg);
-    let failed: Vec<&str> = s.destinations.iter().filter(|d| d.enabled && state.destinations.get(&d.id).is_some_and(|r| r.failures > 0 || r.degraded || r.shared_identity || !r.check_error.is_empty())).map(|d| d.name.as_str()).collect();
-    (!failed.is_empty()).then(|| failed.join(", "))
+    let (mut names, mut token) = (Vec::new(), String::new());
+    for d in s.destinations.iter().filter(|d| d.enabled) {
+        let Some(r) = state.destinations.get(&d.id).filter(|r| r.failures > 0 || r.degraded || r.shared_identity || !r.check_error.is_empty()) else { continue };
+        names.push(d.name.as_str());
+        token.push_str(&format!("{}:{}:{};", d.id, r.at, r.check_at));
+    }
+    (!names.is_empty() && token != state.dismissed).then(|| (names.join(", "), token))
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ Each run stores only data that is not already at the destination, yet every snap
 3. Press **Back up now**, then **Show backups** to see that it is there.
 4. Set **Schedule** (every day or week at an hour, server time) and how many daily / weekly / monthly backups to keep.
 
-A failed or incomplete run is shown on the page and as a banner on every page for the GM.
+A failed or incomplete run is shown on the page and as a banner on every page for the GM. **Dismiss** on the banner hides it until a backup or check fails again (remembered on the server, so it is hidden on every device).
 
 * **Incomplete:** some files could not be read. The snapshot is kept, and no old snapshot is removed until a run is complete again.
 * **Integrity check failed:** the banner stays, and the check is repeated at every run, until one passes.

@@ -11,6 +11,7 @@
 //! * `POST /api/backups/auto/destinations/{id}/test`          can it be reached, is there a repository, does the passphrase open it
 //! * `POST /api/backups/auto/identity`                        a new name for this server's snapshots (after its data folder was cloned)
 //! * `POST /api/backups/auto/run`                             back up now
+//! * `POST /api/backups/auto/dismiss`                         `{token}`: hide the failure banner until something fails again
 //! * `GET  /api/backups/auto/destinations/{id}/snapshots`     what is there
 //! * `POST /api/backups/auto/destinations/{id}/restore`       `{snapshot, action: full | add_files | world_download | world_import, confirm}`
 //! * `GET  /api/backups/auto/download/{name}`                 a world import file made by `world_download`
@@ -51,6 +52,7 @@ enum Route {
     Delete(String),
     Test(String),
     Run,
+    Dismiss,
     Identity,
     Snapshots(String),
     Restore(String),
@@ -74,6 +76,7 @@ fn parse(method: &Method, path: &str) -> Option<Route> {
         ("POST", ["destinations", d, "delete"]) => Route::Delete(id(d)?),
         ("POST", ["destinations", d, "test"]) => Route::Test(id(d)?),
         ("POST", ["run"]) => Route::Run,
+        ("POST", ["dismiss"]) => Route::Dismiss,
         ("GET", ["estimate"]) => Route::Estimate,
         ("GET", ["discover"]) => Route::Networks,
         ("POST", ["discover"]) => Route::Discover,
@@ -395,6 +398,13 @@ fn answer(cfg: &Arc<Config>, route: Route, input: Value, confirm_name: String, s
                 refuse(StatusCode::CONFLICT, "A backup or restore is already running")
             }
         }
+        Route::Dismiss => match input.get("token").and_then(Value::as_str).filter(|t| !t.is_empty() && t.len() <= 4000) {
+            Some(token) => {
+                settings::update_state(cfg, |s| s.dismissed = token.to_string());
+                reply(StatusCode::OK, &json!({"ok": true}))
+            }
+            None => bad("Nothing to dismiss"),
+        },
         Route::Identity => match job::Slot::take(cfg, "settings") {
             Some(_slot) => done(settings::new_instance(cfg).map(|id| json!({"ok": true, "server_id": id}))),
             None => refuse(StatusCode::CONFLICT, "A backup or restore is already running"),

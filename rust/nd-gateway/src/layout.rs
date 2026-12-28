@@ -243,8 +243,9 @@ pub fn build(db: &Connection, cfg: &Config, method: &str, uri: &Uri, headers: &H
     ctx.insert("world_theme".into(), theme);
     // TH-22: the list of moods is for those who run the session: the site GM, the world's owner and its assistants
     if is_gm {
-        if let Some(failed) = crate::auto_backup::job::warning(cfg) {
+        if let Some((failed, token)) = crate::auto_backup::job::warning(cfg) {
             ctx.insert("backup_warning".into(), json!(failed));
+            ctx.insert("backup_warning_token".into(), json!(token));
         }
     }
     if (is_gm || is_assistant) && !previewing {

@@ -197,6 +197,8 @@ pub struct RunState {
 pub struct State {
     pub last_scheduled: i64,
     pub destinations: BTreeMap<String, RunState>,
+    /// the failure the GM dismissed the banner for (`job::warning`)
+    pub dismissed: String,
     /// ids of the snapshots this server made
     pub written: BTreeSet<String>,
 }

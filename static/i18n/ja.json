@@ -377,6 +377,7 @@
  "The connection works. No backups there yet: the first run makes the repository": "接続できました。まだバックアップはありません。初回実行でリポジトリが作られます",
  "The connection works, but the backups that were here are gone. Is the disk or share mounted?": "接続できましたが、以前のバックアップがありません。ディスクや共有はマウントされていますか？",
  "Automatic backup failed or is incomplete": "自動バックアップが失敗または不完全です",
+ "Hidden until a backup fails again": "次にバックアップが失敗するまで非表示",
  "Importing a prepared file into a world updates the entries there that have the same name and kind. To leave existing entries alone, restore as a new world.": "作成したファイルをワールドに取り込むと、同じ名前と種類のエントリは上書きされます。既存のエントリを変えたくない場合は、新しいワールドとして復元してください。",
  "Another server writes backups under this server's name, so no old backups are removed. This happens after a copy of the data folder was run elsewhere.": "別のサーバーがこのサーバーの名前でバックアップを書き込んでいるため、古いバックアップは削除されません。データフォルダーのコピーを別の場所で動かすと起こります。",
  "Use a new identity": "新しい識別名を使う",
