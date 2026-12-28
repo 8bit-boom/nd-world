@@ -70,6 +70,11 @@ impl Rig {
         let text = String::from_utf8_lossy(&to_bytes(body, 8 << 20).await.unwrap()).to_string();
         (parts.status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
     }
+    /// A model name no other test uses: what Studio "has loaded" is remembered per asked name for the whole test process (model_profile::detected)
+    fn own_model(&self, name: &str) {
+        self.db().execute("UPDATE app_settings SET llm_model = ?1", [name]).unwrap();
+        *self.loaded.lock().unwrap() = name.into();
+    }
     fn db(&self) -> rusqlite::Connection {
         rusqlite::Connection::open(&self.cfg.db_path).unwrap()
     }
@@ -563,7 +568,7 @@ async fn project_chats_are_kept_listed_updated_and_deleted() {
 async fn the_think_levels_really_change_the_work_done() {
     let finish = || (0, json!({"action": "finish", "args": {"answer": "done"}}).to_string());
     let r = rig("think", (0..12).map(|_| finish()).collect()).await;
-    *r.loaded.lock().unwrap() = "test-model".into();
+    r.own_model("think-model");
     let run = |goal: &'static str, extra: Value| {
         let r = &r;
         async move {
@@ -624,7 +629,7 @@ async fn a_model_with_its_own_thinking_levels_gets_exactly_those() {
     let finish = || (0, json!({"action": "finish", "args": {"answer": "done"}}).to_string());
     let r = rig("levels", (0..12).map(|_| finish()).collect()).await;
     // the usual four until the model says otherwise
-    *r.loaded.lock().unwrap() = "test-model".into();
+    r.own_model("levels-model");
     let (s, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
     assert_eq!((s, b["levels"].clone()), (StatusCode::OK, json!(["off", "low", "medium", "high"])), "{b}");
 
@@ -633,11 +638,11 @@ async fn a_model_with_its_own_thinking_levels_gets_exactly_those() {
     *r.loaded.lock().unwrap() = "qwen3.8-27b-turbo".into();
     let (_, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
     assert_eq!(b["levels"], json!(["off", "low", "medium", "high", "xhigh"]), "{b}");
-    r.db().execute("UPDATE app_settings SET llm_model = 'test-model'", []).unwrap();
-    r.db().execute("UPDATE app_settings SET ollama_model_overrides_json = ?1", [json!({"test-model": {"options": {}, "keep_alive": "", "thinking_levels": ["minimal", "low", "medium", "high", "max"]}}).to_string()]).unwrap();
+    r.db().execute("UPDATE app_settings SET llm_model = 'levels-model'", []).unwrap();
+    r.db().execute("UPDATE app_settings SET ollama_model_overrides_json = ?1", [json!({"levels-model": {"options": {}, "keep_alive": "", "thinking_levels": ["minimal", "low", "medium", "high", "max"]}}).to_string()]).unwrap();
     let (_, b) = r.call("GET", "/api/ai/projects/11/think-levels", Value::Null).await;
     assert_eq!(b["levels"], json!(["off", "minimal", "low", "medium", "high", "max"]), "{b}");
-    assert_eq!(b["model"], "test-model");
+    assert_eq!(b["model"], "levels-model");
 
     // each level goes to the model as spelled; the extra work follows its place in the list (first = lightest, last = deepest)
     // (LM-05) a model with levels of its own thinks by itself: one request per step, unless the extra passes are ticked
