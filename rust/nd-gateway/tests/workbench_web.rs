@@ -304,6 +304,9 @@ async fn a_chat_turn_searches_reads_cites_and_runs_nothing_a_page_says() {
     let (url, seen) = studio("1. \"guild charter seals\"", vec!["Fine.".to_string(), answer]).await;
     let t = world("web_turn.db", "turn-wiki.test", addr, &url).await;
 
+    // the switch is saved with the project's other composer options
+    ok(&t, "POST", "/api/ai/projects/11/wb-settings", Some(json!({"composer": {"web": true}}))).await;
+    assert_eq!(ok(&t, "GET", "/api/ai/projects/11/wb-settings", None).await["settings"]["composer"]["web"], true);
     // without the switch nothing is asked of the web, a pasted link included
     turn(&t, json!({"text": "Read http://turn-wiki.test/index.php?title=Guild_charter please"})).await;
     assert!(hits.lock().unwrap().is_empty());
