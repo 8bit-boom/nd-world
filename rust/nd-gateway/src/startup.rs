@@ -720,6 +720,7 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
         );",
     ).map_err(|e| e.to_string())?;
     crate::world_workbench::ensure_turn_table(db);
+    crate::world_workbench::ensure_web_tables(db);
     for (table, column, definition) in [
         (
             "ai_project_sources",

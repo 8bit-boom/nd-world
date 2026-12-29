@@ -59,8 +59,21 @@ pub(crate) mod think;
 mod web;
 mod image_guides;
 mod primary;
+pub mod internet;
+
+/// The Web feature's tables and default sites (also made at start-up)
+pub(crate) fn ensure_web_tables(db: &Connection) -> bool {
+    internet::ensure_tables(db)
+}
 
 enum Route {
+    Web,
+    WebSave,
+    WebSiteAdd,
+    WebRestore,
+    WebSite(i64),
+    WebSiteDelete(i64),
+    WebTry,
     DraftsFromText(i64),
     Suggest(i64),
     BatchStart(i64),
@@ -177,6 +190,19 @@ fn num(s: &str) -> Option<i64> {
 fn parse_route(method: &Method, path: &str) -> Option<Route> {
     if path == "/api/ai/asks" && method == Method::GET {
         return Some(Route::PendingAsks);
+    }
+    if let Some(rest) = path.strip_prefix("/api/ai/web") {
+        let parts: Vec<&str> = rest.split('/').skip(1).collect();
+        return match (method.as_str(), parts.as_slice()) {
+            ("GET", []) if rest.is_empty() => Some(Route::Web),
+            ("POST", []) if rest.is_empty() => Some(Route::WebSave),
+            ("POST", ["sites"]) => Some(Route::WebSiteAdd),
+            ("POST", ["sites", "restore"]) => Some(Route::WebRestore),
+            ("POST", ["sites", id]) => Some(Route::WebSite(num(id)?)),
+            ("POST", ["sites", id, "delete"]) => Some(Route::WebSiteDelete(num(id)?)),
+            ("POST", ["try"]) => Some(Route::WebTry),
+            _ => None,
+        };
     }
     let rest = path.strip_prefix("/api/ai/projects/")?;
     let parts: Vec<&str> = rest.split('/').collect();
@@ -2758,6 +2784,13 @@ fn blocking(
 
     match route {
         Route::PendingAsks => reply(StatusCode::OK, &pending_asks(&db, wid)),
+        Route::Web => reply(StatusCode::OK, &internet::view(&db)),
+        Route::WebSave => internet::save_settings(&db, &input),
+        Route::WebSiteAdd => internet::add_site(&db, &input),
+        Route::WebRestore => internet::restore_defaults(&db),
+        Route::WebSite(id) => internet::update_site(&db, id, &input),
+        Route::WebSiteDelete(id) => internet::delete_site(&db, id),
+        Route::WebTry => internet::try_it(&db, &input),
         Route::ImageGuides(pid) | Route::ImageGuideReset(pid, _) if !project_exists(&db, wid, pid) => detail(StatusCode::NOT_FOUND, "No such project in this world"),
         Route::TagEntities(pid) | Route::ChatPrimary(pid, _) if !project_exists(&db, wid, pid) => detail(StatusCode::NOT_FOUND, "No such project in this world"),
         Route::TagEntities(_) => primary::search(&db, wid, &crate::pages::query_param(uri, "q").unwrap_or_default()),
@@ -3235,7 +3268,7 @@ fn blocking(
             let think = Think::for_project(&db, wid, pid, &input);
             // none asked: the Think level decides (and the model's tier: LM-18)
             let steps = input.get("max_steps").and_then(Value::as_i64);
-            match agent::start_agent(cfg, &db, wid, pid, &goal, steps, crate::i18n::reply_language_line(headers), think) {
+            match agent::start_agent(cfg, &db, wid, pid, &goal, steps, crate::i18n::reply_language_line(headers), think, (input.get("web").and_then(Value::as_bool) == Some(true)).then(|| clean(input.get("web_lang").and_then(Value::as_str).unwrap_or(""), 5).to_lowercase())) {
                 Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
                 None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the agent"),
             }

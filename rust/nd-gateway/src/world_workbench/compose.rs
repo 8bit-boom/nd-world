@@ -61,6 +61,8 @@ pub(super) struct Layout {
     pub history: Vec<Value>,
     /// the passages and the Deep read's findings
     pub material: String,
+    /// pages read from the web for this message, already fenced as untrusted (internet/gather.rs)
+    pub web: String,
     /// the thinking passes' notes
     pub notes: String,
     /// the rules of this answer: what the page's text asks of this format, tool notes of a small model, asking, the output contract
@@ -79,7 +81,7 @@ impl Layout {
         }
         let Some(last) = out.last_mut() else { return out };
         let question = last["content"].as_str().unwrap_or("").to_string();
-        last["content"] = json!(format!("{SOURCE_START}\n{EVIDENCE_HEADING}\n{}\n{SOURCE_END}{}\n\n{QUESTION_LABEL}\n{question}", neutral(&self.material), neutral(&self.contract)));
+        last["content"] = json!(format!("{SOURCE_START}\n{EVIDENCE_HEADING}\n{}\n{SOURCE_END}{}{}\n\n{QUESTION_LABEL}\n{question}", neutral(&self.material), self.web, neutral(&self.contract)));
         // (LM-10) what differs between the requests of one turn comes last, after attached texts (ai::build_messages): the model server reuses everything
         // before it. The notes of the thinking passes come first, so that takes (which share them) differ only in their own line
         let notes = if self.notes.is_empty() { String::new() } else { format!("YOUR WORKING NOTES (your own analysis of this question; use what is sound and drop anything the evidence does not support):\n{}\n\n", self.notes) };
