@@ -34,7 +34,7 @@ async function loadProjectSources(pid) {
     list.replaceChildren();
     return;
   }
-  editor.style.display = '';
+  wbShowSection(editor);
   list.textContent = 'Loading…';
   try {
     const r = await fetch('/api/ai/projects/' + pid + '/sources', { credentials: 'same-origin' });
@@ -214,7 +214,7 @@ async function addProjectSource() {
 async function loadProjectSchedule(pid) {
   const editor=document.getElementById('project-schedule-editor');
   if(!pid){editor.style.display='none';return;}
-  editor.style.display='';
+  wbShowSection(editor);
   try{
     const r=await fetch('/api/ai/projects/'+pid+'/schedule',{credentials:'same-origin'});
     const d=await r.json();
@@ -595,7 +595,7 @@ async function loadProjectJobs(pid) {
     box.replaceChildren();
     return;
   }
-  editor.style.display = '';
+  wbShowSection(editor);
   try {
     const r = await fetch('/api/ai/projects/' + pid + '/jobs', { credentials: 'same-origin' });
     const d = await r.json();
@@ -724,7 +724,7 @@ async function loadProjectChanges(pid) {
   const box = document.getElementById('project-change-list');
   const editor = document.getElementById('project-change-editor');
   if (!pid) { editor.style.display = 'none'; box.replaceChildren(); return; }
-  editor.style.display = '';
+  wbShowSection(editor);
   if (!box.firstChild) box.textContent = 'Loading…';
   try {
     await wbReview.render(pid, box);   // static/js/workbench-review.js
@@ -759,7 +759,7 @@ async function loadProjectMedia(pid) {
   const box = document.getElementById('project-media-list');
   const editor = document.getElementById('project-media-editor');
   if (!pid) { editor.style.display = 'none'; box.replaceChildren(); return; }
-  editor.style.display = '';
+  wbShowSection(editor);
   box.textContent = 'Loading…';
   try {
     const r = await fetch('/api/ai/projects/' + pid + '/media', { credentials: 'same-origin' });
@@ -827,6 +827,12 @@ async function deleteProjectMedia(pid, mid) {
   await loadProjectMedia(pid);
 }
 
+
+// A panel that has just loaded is shown only when its tab is the one open: an applied change reloads Drafts & Changes while the GM is in the chat
+function wbShowSection(editor) {
+  const tab = document.querySelector("#project-workbench-tabs [data-wb-panel][aria-selected='true']");
+  editor.style.display = editor.dataset.wbSection === (tab ? tab.dataset.wbPanel : 'chat') ? '' : 'none';
+}
 
 function showProjectWorkbenchPanel(name) {
   try { history.replaceState(null, '', '#' + name); } catch (_) {}
