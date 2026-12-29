@@ -617,7 +617,7 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-msg-guide{margin:.2rem 0 0;font-size:.74rem;color:var(--text-dim);overflow-wrap:anywhere}
 .wb-ig-body{display:flex;flex-direction:column;gap:.45rem}
 .wb-ig-field{display:flex;flex-direction:column;gap:.15rem;font-size:.78rem;color:var(--text-dim)}
-.wb-ig-field input,.wb-ig-field textarea{width:100%;max-width:100%;box-sizing:border-box;font:inherit}
+.wb-ig-field input,.wb-ig-field textarea{width:100%;max-width:100%;box-sizing:border-box;font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:.35rem}
 .wb-ig-field textarea{resize:vertical}
 .wb-ig-state,.wb-ig-msg{margin:0;font-size:.76rem;color:var(--text-dim)}
 .wb-ig-sources{font-size:.74rem;color:var(--text-dim);overflow-wrap:anywhere}

@@ -21,6 +21,9 @@ when the built-in text has changed since.
 Small and Compact language models, Inkling 2 Mini, 3-bit and smaller files of models up to 30B, Gemma E2B/E4B and models of unknown size get the short rules.
 There is no Gemma 4 model profile: Gemma is judged by the size and quant in its name. The "Small model" setting overrides this (Off = full rules).
 
+## The world's look
+With an enabled [world style guide](WORKBENCH_STYLE.md), an image turn also gets the world's picture guidelines. The model guide's format and length win.
+
 ## Hidden text
 The picture may be shown to players, so `[gmonly]`, `[for=]` and `[reveal=]` blocks are left out of the material read for an image prompt, unless the message
 asks for them ("include the secrets", "для мастера"). This covers the source material only: what was said earlier in the chat and the project's page notes are
