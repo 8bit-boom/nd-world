@@ -58,6 +58,7 @@ pub(crate) mod put;
 pub(crate) mod think;
 mod web;
 mod image_guides;
+mod primary;
 
 enum Route {
     DraftsFromText(i64),
@@ -162,6 +163,8 @@ enum Route {
     EntityDraftRebase(i64, i64),
     ImageGuides(i64),
     ImageGuideReset(i64, String),
+    TagEntities(i64),
+    ChatPrimary(i64, i64),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -254,6 +257,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "jobs", jid, "skip"]) => Some(Route::AnswerJob(num(pid)?, num(jid)?, true)),
         ("POST", [pid, "jobs", jid, "restart"]) => Some(Route::RestartJob(num(pid)?, num(jid)?)),
         ("GET", [pid, "chats"]) => Some(Route::ListChats(num(pid)?)),
+        ("GET", [pid, "tag-entities"]) => Some(Route::TagEntities(num(pid)?)),
+        ("POST", [pid, "chats", cid, "primary"]) => Some(Route::ChatPrimary(num(pid)?, num(cid)?)),
         ("GET", [pid, "chats", cid]) => Some(Route::GetChat(num(pid)?, num(cid)?)),
         ("POST", [pid, "chats"]) => Some(Route::SaveChat(num(pid)?)),
         ("POST", [pid, "turns"]) => Some(Route::TurnStart(num(pid)?)),
@@ -2427,13 +2432,13 @@ fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> V
 /// `evidence` filled to a TOKEN budget instead of a fixed count: `budget` = (max tokens, passages kept per source). Passages that repeat one already
 /// included (the same text in two sources, e.g. a note quoted in a recap) are dropped, and the list stops when the budget is spent.
 fn evidence_budget(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize, budget: Option<(usize, usize)>) -> Value {
-    evidence_page(db, wid, pid, query, limit, budget, 0, 0, false)
+    evidence_page(db, wid, pid, query, limit, budget, 0, 0, false, &[])
 }
 
 /// The same, starting `offset` ranked sources down and numbering the citations from `label_base` + 1: a long question is read in pages ("deep read"), each page
 /// fitting the window, until `more` says the ranked sources are used up.
 /// `open_only`: `[gmonly]`, `[for=]` and `[reveal=]` blocks are left out of what is read (an image prompt, whose picture players may see)
-fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize, budget: Option<(usize, usize)>, offset: usize, label_base: usize, open_only: bool) -> Value {
+fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize, budget: Option<(usize, usize)>, offset: usize, label_base: usize, open_only: bool, skip: &[i64]) -> Value {
     let per_source = budget.map(|b| b.1.clamp(1, 4)).unwrap_or(2);
     ensure_world_groups(db, wid, pid);
     let mut st = match db.prepare(
@@ -2468,8 +2473,9 @@ fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize,
     // the built-in world groups switched on, and the (kind, ref) of the sources added by hand (those are not searched twice)
     let groups_on: Vec<String> = rows.iter().filter(|r| r.1 != 0 && r.4 == "world").map(|r| r.5.clone()).collect();
     let explicit: std::collections::HashSet<(String, String)> = rows.iter().filter(|r| r.1 != 0 && r.4 != "world").map(|r| (r.4.clone(), r.5.clone())).collect();
+    let skipped = |kind: &str, reference: &str| kind == "entity" && reference.parse::<i64>().is_ok_and(|id| skip.contains(&id));
     for (sid, included, pinned, title, kind, reference, full, excerpt) in rows {
-        if included == 0 || kind == "world" || (kind == "made_file" && !made_file_policy_allows(db, wid, pid)) {
+        if included == 0 || kind == "world" || skipped(&kind, &reference) || (kind == "made_file" && !made_file_policy_allows(db, wid, pid)) {
             continue;
         }
         let text = if full.is_empty() { excerpt } else { full };
@@ -2503,7 +2509,7 @@ fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize,
         for group in groups_on.iter().filter(|g| policy_allows(db, wid, pid, g)) {
             for (kind, id, title, text) in world_corpus(db, wid, pid, group) {
                 let text = if open_only { without_hidden(&text) } else { text };
-                if explicit.contains(&(kind.to_string(), id.clone())) {
+                if explicit.contains(&(kind.to_string(), id.clone())) || skipped(kind, &id) {
                     continue;
                 }
                 // a cheap pre-check before tokenizing: every token that matches a term contains it as text
@@ -2753,6 +2759,9 @@ fn blocking(
     match route {
         Route::PendingAsks => reply(StatusCode::OK, &pending_asks(&db, wid)),
         Route::ImageGuides(pid) | Route::ImageGuideReset(pid, _) if !project_exists(&db, wid, pid) => detail(StatusCode::NOT_FOUND, "No such project in this world"),
+        Route::TagEntities(pid) | Route::ChatPrimary(pid, _) if !project_exists(&db, wid, pid) => detail(StatusCode::NOT_FOUND, "No such project in this world"),
+        Route::TagEntities(_) => primary::search(&db, wid, &crate::pages::query_param(uri, "q").unwrap_or_default()),
+        Route::ChatPrimary(pid, cid) => primary::save_route(&db, wid, pid, cid, &input),
         Route::ImageGuides(_) if method == Method::GET => image_guides::list(&db),
         Route::ImageGuides(_) => image_guides::save(&db, &input),
         Route::ImageGuideReset(_, gid) => image_guides::reset(&db, &gid),
@@ -3025,7 +3034,7 @@ fn blocking(
                 .clamp(1, if budget.is_some() { 60 } else { 20 }) as usize;
             let offset = input.get("offset").and_then(Value::as_i64).unwrap_or(0).clamp(0, 10_000) as usize;
             let label_base = input.get("label_base").and_then(Value::as_i64).unwrap_or(0).clamp(0, 10_000) as usize;
-            reply(StatusCode::OK, &evidence_page(&db, wid, pid, &query, limit, budget, offset, label_base, false))
+            reply(StatusCode::OK, &evidence_page(&db, wid, pid, &query, limit, budget, offset, label_base, false, &[]))
         }
         Route::Files(pid) => {
             if !project_exists(&db, wid, pid) {
@@ -3863,6 +3872,7 @@ fn blocking(
                     let num = |k: &str| crate::pages::query_param(uri, k).and_then(|v| v.parse::<usize>().ok());
                     let mut out = compact::page_of(&list, num("limit"), num("before"));
                     out["ok"] = json!(true); out["id"] = json!(id); out["title"] = json!(title); out["updated_at"] = json!(at);
+                    out["primary"] = json!(primary::chips(&db, wid, &primary::saved(&db, wid, pid, id)));
                     reply(StatusCode::OK, &out)
                 }
                 None => detail(StatusCode::NOT_FOUND, "No such chat"),

@@ -768,6 +768,11 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
     if wb_exists == 0 {
         db.execute_batch("ALTER TABLE ai_projects ADD COLUMN wb_settings_json TEXT NOT NULL DEFAULT '{}'").map_err(|e| e.to_string())?;
     }
+    // the entities tagged as primary sources of a chat
+    let tagged: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_project_chats') WHERE name='primary_json'", [], |r| r.get(0)).unwrap_or(1);
+    if tagged == 0 {
+        db.execute_batch("ALTER TABLE ai_project_chats ADD COLUMN primary_json TEXT NOT NULL DEFAULT '[]'").map_err(|e| e.to_string())?;
+    }
     // the Entities tab edits existing entities too: drafts made before that say "a new one"
     for (column, definition) in [("target_id", "INTEGER NOT NULL DEFAULT 0"), ("edit_json", "TEXT NOT NULL DEFAULT '{}'")] {
         let exists: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_entity_drafts') WHERE name=?1", [column], |r| r.get(0)).unwrap_or(1);

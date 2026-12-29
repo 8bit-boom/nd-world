@@ -69,7 +69,7 @@ pub(crate) fn ensure_table(db: &Connection) -> bool {
         has > 0 || db.execute_batch("ALTER TABLE ai_chat_turns ADD COLUMN sampling_json TEXT NOT NULL DEFAULT ''").is_ok()
     })
     // what a continuation needs: the request options (req_json), the turn it continues (parent_id), the question the turn is waiting on (ask_id), and what kind of turn it is
-    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'"), ("variants_json", "TEXT NOT NULL DEFAULT ''"), ("diag_json", "TEXT NOT NULL DEFAULT ''"), ("tier_note", "TEXT NOT NULL DEFAULT ''"), ("speed_note", "TEXT NOT NULL DEFAULT ''")].iter().all(|(name, ty)| {
+    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'"), ("variants_json", "TEXT NOT NULL DEFAULT ''"), ("diag_json", "TEXT NOT NULL DEFAULT ''"), ("tier_note", "TEXT NOT NULL DEFAULT ''"), ("speed_note", "TEXT NOT NULL DEFAULT ''"), ("primary_json", "TEXT NOT NULL DEFAULT ''")].iter().all(|(name, ty)| {
         let has: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_chat_turns') WHERE name=?1", [name], |r| r.get(0)).unwrap_or(1);
         has > 0 || db.execute_batch(&format!("ALTER TABLE ai_chat_turns ADD COLUMN {name} {ty}")).is_ok()
     })
@@ -155,6 +155,8 @@ struct Req {
     regen_label: String,
     /// this answer is an image prompt, written with this guide (image_guides.rs)
     image: Option<super::image_guides::Pick>,
+    /// the entities tagged as primary sources of the chat (primary.rs)
+    primary: Vec<i64>,
 }
 
 /// (SM-12) The one output format of a turn: only its text is added to the prompt.
@@ -353,7 +355,8 @@ fn passages(db: &Connection, wid: i64, cites: &[Value]) -> String {
             Some((id, (name, kind))) => format!("{name} ({kind}, id {id})"),
             None => format!("{}{}", g("title"), if g("kind").is_empty() { String::new() } else { format!(" ({})", g("kind")) }),
         };
-        format!("[{}] {head}:\n{}", g("id"), g("excerpt"))
+        let mark = if c.get("primary").and_then(Value::as_bool) == Some(true) { " - PRIMARY" } else { "" };
+        format!("[{}] {head}{mark}:\n{}", g("id"), g("excerpt"))
     }).collect::<Vec<_>>().join("\n\n")
 }
 
@@ -375,6 +378,8 @@ fn evidence_budget_of(caps: &super::light::Caps, shared: Option<i64>, tier: &str
 
 const EVIDENCE_SECONDS: f64 = 20.0;
 const EVIDENCE_FLOOR: i64 = 8_000;
+/// The room for tagged entities when the window is unknown and no cap applies
+const PRIMARY_ROOM: i64 = 24_000;
 
 /// `{kind, url, name, text}` of what was attached to a question, as the chat keeps it
 pub(super) fn kept_attachments(list: Option<&Value>) -> Vec<Value> {
@@ -480,6 +485,8 @@ struct Progress {
     tier_note: String,
     /// the image-prompt guide the answer is written with
     image: Option<super::image_guides::Pick>,
+    /// what became of the tagged entities
+    primary: super::primary::Report,
     /// the model's tier, and whether the output cap covers the answer alone: sent with every request of the turn
     tier: &'static str,
     answer_only: bool,
@@ -542,6 +549,9 @@ impl Progress {
         }
         if let Some(pick) = &self.image {
             m["image_guide"] = json!(pick);
+        }
+        if !self.primary.is_empty() {
+            m["primary"] = json!(self.primary);
         }
         if self.speed.is_some() {
             m["speed"] = json!(self.speed_line());
@@ -607,8 +617,8 @@ impl Progress {
         }
         let _ = db.execute_batch("BEGIN IMMEDIATE");
         let updated = db.execute(
-            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10, variants_json=?11, diag_json=?12, tier_note=?13, speed_note=?14 WHERE id=?9 AND status='running'",
-            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0), nd_render::py_dumps_compact(&Value::Array(self.variants.clone())), if self.diag.is_empty() { String::new() } else { json!(self.diag).to_string() }, self.tier_note, self.speed_line()],
+            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10, variants_json=?11, diag_json=?12, tier_note=?13, speed_note=?14, primary_json=?15 WHERE id=?9 AND status='running'",
+            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0), nd_render::py_dumps_compact(&Value::Array(self.variants.clone())), if self.diag.is_empty() { String::new() } else { json!(self.diag).to_string() }, self.tier_note, self.speed_line(), if self.primary.is_empty() { String::new() } else { json!(self.primary).to_string() }],
         ).unwrap_or(0);
         if updated > 0 && !self.silent {
             put_message(db, self.cid, self.tid, Some(msg));
@@ -729,7 +739,7 @@ async fn collect_once(cfg: &Config, db: &Db, body: &Map<String, Value>, p: &mut 
 async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
     let Some(conn) = crate::writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let mut p = Progress { tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), image: None, tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None };
+    let mut p = Progress { tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), image: None, primary: Default::default(), tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None };
     let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
     match result {
         // one tab was rewritten: it replaces its slot in the turn it came from, and this turn leaves no message
@@ -895,22 +905,34 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         let atts = m.get("attachments").and_then(Value::as_array).map(|a| a.iter().map(|x| format!("{} {}", x.get("name").and_then(Value::as_str).unwrap_or(""), x.get("text").and_then(Value::as_str).unwrap_or("").chars().take(240).collect::<String>())).collect::<Vec<_>>().join(" ")).unwrap_or_default();
         format!("{} {}", m.get("content").and_then(Value::as_str).unwrap_or(""), atts)
     }).collect::<Vec<_>>().join(" ");
-    let query: String = prev_user.chars().take(600).collect();
+    // the tagged names go into the search too, so that the other passages are about them
+    let tagged: String = super::primary::chips(&db.c(), wid, &req.primary).iter().filter_map(|c| c["name"].as_str().map(str::to_string)).collect::<Vec<_>>().join(" ");
+    let query: String = if tagged.is_empty() { prev_user.chars().take(600).collect() } else { format!("{tagged} {prev_user}").chars().take(600).collect() };
     let (budget, per_source) = evidence_budget_of(&caps, pl.dynamic.then_some(pl.evidence_tokens), &req.tier, pl.per_source, crate::speed::current_prompt_speed(), req.deep);
+    // the tagged entities come first and may take the whole share; the other passages get what is left of it
+    let room = match (caps.evidence_cap, budget) { (Some(_), Some(b)) => b, _ if pl.dynamic => pl.evidence_tokens, _ => PRIMARY_ROOM };
+    let (primary, report, primary_tokens) = super::primary::gather(&db.c(), wid, &req.primary, open_only, room);
+    let tagged_read = primary.len();
+    p.primary = report.clone();
+    let budget = budget.map(|t| (t - primary_tokens).max(t / 8));
     let page = budget.map(|t| (t.clamp(20, 200_000) as usize, per_source as usize));
     let limit = if pl.dynamic { 60 } else { match req.tier.as_str() { "medium" => 12, "high" => 16, "low" => 8, _ => 6 } };
-    let ev = evidence_page(&db.c(), wid, pid, &query, limit, page, 0, 0, open_only);
-    let mut cites = cites_of(&ev);
+    let ev = evidence_page(&db.c(), wid, pid, &query, limit, page, 0, tagged_read, open_only, &req.primary);
+    let mut cites = primary;
+    cites.extend(cites_of(&ev));
     p.cites = cites.clone();
     p.cites_dirty = true;
     let n = cites.len();
     // "12 of 41" when a budget left matching sources unread
-    let total = ev.get("total").and_then(Value::as_u64).map_or(n, |t| t as usize);
+    let total = ev.get("total").and_then(Value::as_u64).map_or(n, |t| t as usize + tagged_read);
     let of = if budget.is_some() && total > n { format!(" of {total}") } else { String::new() };
     let read = |n: usize| format!("Read {n}{of} passage{}", if n == 1 && of.is_empty() { "" } else { "s" });
     if !of.is_empty() {
         // kept with the answer's details, after the progress line is gone
         p.tier_note.push_str(&format!("; {}", read(n).replacen("Read", "read", 1)));
+    }
+    if !report.note().is_empty() {
+        p.tier_note.push_str(&format!("; {}", report.note()));
     }
     p.note = if n > 0 { format!("{}. Writing…", read(n)) } else { "Nothing in the sources matched. Writing…".into() };
     p.phase = "reading".into();
@@ -996,6 +1018,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         format!("{} {files}", req.question)
     };
     if small { contract.push_str(&super::light::tool_text(&asked, cites.iter().any(|c| entity_id_of(c).is_some()))); } else { system.push_str(super::tools::CHAT_TEXT); }
+    let primary_text = super::primary::instructions(tagged_read, &report);
+    contract.push_str(&primary_text);
     // whether the model may stop and ask the GM questions (the project's setting, the rounds left, "Ask me first"), and whether it may offer inline variants
     // a turn that will write several complete answers does not ask on the way (D4)
     // (WB-01) unless the GM's own message asks for questions, or ticked "Ask me first": then each take may end with one small ask block
@@ -1065,7 +1089,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         let room = crate::long_io::input_budget(window, num_predict, req.level != "off");
         let size = |l: &super::compose::Layout| l.texts().iter().map(|t| crate::long_io::est(t) + 8).sum::<i64>();
         let before = cites.len();
-        while cites.len() > 1 && size(&prompt) > room {
+        while cites.len() > tagged_read.max(1) && size(&prompt) > room {
             cites.pop();
             prompt.material = passages(&db.c(), wid, &cites);
         }
@@ -1073,6 +1097,22 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             p.cites = cites.clone();
             p.cites_dirty = true;
             p.tier_note.push_str(&format!("; {} of {before} passages left out to fit the model's window", before - cites.len()));
+        }
+        // still too long (a long chat, a long brief): tagged entries go too, from the last one, and are named
+        let (mut kept, mut said) = (tagged_read.min(cites.len()), primary_text.clone());
+        let mut fit = report.clone();
+        while kept > 0 && size(&prompt) > room {
+            kept -= 1;
+            cites.truncate(kept);
+            let name = if fit.cut.len() + fit.used.len() > kept { fit.cut.pop().map(|c| c.0).or_else(|| fit.used.pop()) } else { None };
+            fit.left.extend(name);
+            prompt.material = passages(&db.c(), wid, &cites);
+            let now = super::primary::instructions(kept, &fit);
+            prompt.contract = prompt.contract.replace(&said, &now);
+            said = now;
+            p.primary = fit.clone();
+            p.cites = cites.clone();
+            p.cites_dirty = true;
         }
     }
     // extract passes stay low-temperature unless the user set a temperature themselves
@@ -1093,7 +1133,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             p.note = format!("Deep read: part {} of up to {}…", page + 2, pages + 1);
             p.phase = "deep".into();
             sync(p, true)?;
-            let r = evidence_page(&db.c(), wid, pid, &q600, 60, page_budget, offset, base, open_only);
+            let r = evidence_page(&db.c(), wid, pid, &q600, 60, page_budget, offset, base, open_only, &req.primary);
             let cs = cites_of(&r);
             if cs.is_empty() { break; }
             let sys = format!("{EXTRACT}\n\nQUESTION: {q800}\n\nPASSAGES:\n{}", passages(&db.c(), wid, &cs));
@@ -2067,8 +2107,17 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             creativity: super::tune::creativity_of(input.get("creativity").and_then(Value::as_str)).to_string(),
                 light: input.get("light").and_then(Value::as_str).unwrap_or("auto").to_string(),
             length_words: super::tune::clamp_words(input.get("length_words").and_then(Value::as_i64).unwrap_or(0)),
-            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, mode_only, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new(), image } };
+            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, mode_only, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new(), image, primary: vec![] } };
         let mut req = req;
+        // the tagged entities: what this message brings (saved with the chat), else what the chat has
+        req.primary = match super::primary::ids_of(input.get("primary")) {
+            Some(ids) => {
+                if !super::primary::all_here(db, wid, &ids) { return Err((StatusCode::NOT_FOUND, "No such entry in this world")); }
+                super::primary::save(db, wid, pid, cid, &ids);
+                ids
+            }
+            None => super::primary::saved(db, wid, pid, cid),
+        };
         // (WB-42) the creativity level nudges the temperature, below what the GM set (an explicit temperature is never changed); a length target sets the output budget
         if base.is_none() && (req.paste_ready || req.create) {
             if !req.sampling.contains_key("temperature") {
@@ -2139,6 +2188,7 @@ struct Row {
     speed_note: String,
     /// the request as it was saved: the image guide is read from it
     image: Option<super::image_guides::Pick>,
+    primary: Value,
 }
 
 /// the sampling line and the explicit options kept with an answer, put on its message
@@ -2165,9 +2215,9 @@ fn ask_value(db: &Connection, ask_id: i64) -> Option<Value> {
 
 fn load(db: &Connection, wid: i64, pid: i64, tid: i64) -> Option<Row> {
     db.query_row(
-        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json, diag_json, tier_note, speed_note, req_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
+        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json, diag_json, tier_note, speed_note, req_json, primary_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
         params![tid, pid, wid],
-        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), diag: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(15)?).unwrap_or_default(), tier_note: r.get(16)?, speed_note: r.get(17)?, image: serde_json::from_str::<Value>(&r.get::<_, String>(18).unwrap_or_default()).ok().and_then(|v| serde_json::from_value(v["image"].clone()).ok()) }),
+        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), diag: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(15)?).unwrap_or_default(), tier_note: r.get(16)?, speed_note: r.get(17)?, image: serde_json::from_str::<Value>(&r.get::<_, String>(18).unwrap_or_default()).ok().and_then(|v| serde_json::from_value(v["image"].clone()).ok()), primary: serde_json::from_str(&r.get::<_, String>(19).unwrap_or_default()).unwrap_or(Value::Null) }),
     ).optional().ok().flatten()
 }
 
@@ -2199,6 +2249,7 @@ fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize, known_va
         if !row.tier_note.is_empty() { m["model_tier"] = json!(row.tier_note); }
         if !row.speed_note.is_empty() { m["speed"] = json!(row.speed_note); }
         if let Some(pick) = &row.image { m["image_guide"] = json!(pick); }
+        if !row.primary.is_null() { m["primary"] = row.primary.clone(); }
         if !row.error.is_empty() {
             m["error"] = json!(row.error);
             m["content"] = json!(if row.text.is_empty() { format!("⚠ {}", row.error) } else { format!("{}\n\n⚠ {}", row.text, row.error) });
