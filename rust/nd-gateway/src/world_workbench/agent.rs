@@ -92,12 +92,12 @@ fn caps_of(backend: Option<&crate::ai::Backend>, model: &str, think: &super::Thi
 }
 
 /// Start the agent: the job row, then the loop in the background. Returns the job id.
-pub(super) fn start_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, goal: &str, max_steps: Option<i64>, lang: String, think: super::Think) -> Option<i64> {
+pub(super) fn start_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, goal: &str, max_steps: Option<i64>, lang: String, think: super::Think, web: Option<String>) -> Option<i64> {
     let backend = super::settings::backend_for(db, wid, pid);
     let total = steps_for(&caps_of(backend.as_ref(), backend.as_ref().map_or("", |b| b.model.as_str()), &think), &think, max_steps);
     let jid = insert_job(db, wid, pid, "agent", &json!([{"step":"goal","detail":clean(goal,300)}]), &json!({"goal":clean(goal,500),"done":0,"total":total,"think":think.label(),"log":[]}))?;
     let (cfg, goal) = (cfg.clone(), goal.to_string());
-    tokio::runtime::Handle::try_current().ok()?.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_agent(cfg, wid, pid, jid, goal, max_steps, lang, think, None)).await });
+    tokio::runtime::Handle::try_current().ok()?.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_agent(cfg, wid, pid, jid, goal, max_steps, lang, think, web, None)).await });
     Some(jid)
 }
 
@@ -124,7 +124,7 @@ pub(super) fn resume_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, ji
         return true;
     };
     let (cfg, wid, pid) = (cfg.clone(), wid, pid);
-    handle.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_agent(cfg, wid, pid, jid, goal, Some(max_steps), lang, think, Some((state, tier)))).await });
+    handle.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_agent(cfg, wid, pid, jid, goal, Some(max_steps), lang, think, None, Some((state, tier)))).await });
     true
 }
 
@@ -208,6 +208,15 @@ pub(crate) struct AgentState {
     /// (LM-20) the model server refused a request that carried earlier reasoning: none is sent any more
     #[serde(default)]
     pub no_reasoning: bool,
+    /// the GM let this run use the web (`Some`: the interface language)
+    #[serde(default)]
+    pub web: Option<String>,
+    /// addresses web_search returned: only these (and the goal's) can be read
+    #[serde(default)]
+    pub web_urls: Vec<String>,
+    /// text from the web is in the conversation: from here on only what the goal asks for is done, and nothing is applied by itself
+    #[serde(default)]
+    pub web_seen: bool,
 }
 
 const STATE_MESSAGE_CHARS: usize = 16_300;
@@ -322,6 +331,19 @@ fn asks_for_drafts(goal: &str) -> bool {
     super::paste::words(goal).iter().any(|w| matches!(w.as_str(), "draft" | "drafts" | "create" | "stage" | "add" | "make") || ["созда", "добав", "черновик", "придума"].iter().any(|s| w.starts_with(s)))
 }
 
+/// After web pages were read, what a page says must not decide what happens: a tool that writes or runs something needs the goal to ask for it
+fn web_refuses(action: &str, goal: &str) -> bool {
+    let asked = kit::mentioned(goal);
+    let words = super::paste::words(goal);
+    let has = |stems: &[&str]| words.iter().any(|w| stems.iter().any(|s| w.starts_with(s)));
+    match action {
+        "stage" | "stage_many" => !(asks_for_drafts(goal) || has(&["updat", "edit", "fix", "rewrit", "chang", "обнов", "измен", "исправ", "допиш", "перепиш"])),
+        "make_stats" => !has(&["stat", "стат", "характеристик"]),
+        "create_file" | "run_script" => !asked.contains(&action),
+        _ => false,
+    }
+}
+
 /// The question put before a run may finish (LM-18)
 fn check_text(db: &Connection, goal: &str, staged: &[i64]) -> String {
     let titles: Vec<String> = staged.iter().filter_map(|id| db.query_row("SELECT title FROM ai_project_changes WHERE id=?1", params![id], |r| r.get::<_, String>(0)).ok()
@@ -330,12 +352,15 @@ fn check_text(db: &Connection, goal: &str, staged: &[i64]) -> String {
         clean(goal, 500), if titles.is_empty() { "nothing".to_string() } else { titles.join("; ") })
 }
 
-async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, asked_steps: Option<i64>, lang: String, think: super::Think, resume: Option<(AgentState, Option<Caps>)>) {
+async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, asked_steps: Option<i64>, lang: String, think: super::Think, web: Option<String>, resume: Option<(AgentState, Option<Caps>)>) {
     let (resume, saved_caps) = match resume {
         Some((s, c)) => (Some(s), c),
         None => (None, None),
     };
     let mut st = resume.clone().unwrap_or_default();
+    if web.is_some() {
+        st.web = web;
+    }
     let mut labels = Labels { cites: st.cites.clone(), seen: st.seen.iter().cloned().collect() };
     let mut failure = String::new();
     let mut finished = false;
@@ -362,7 +387,10 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
     let room = caps.observation_chars.min(if window > 0 { (window as usize / 2).max(5_000) } else { usize::MAX });
     let auto_apply = match writes::open(&cfg) { Some(db) => write_policy(&db, wid, pid) == "auto_apply", None => false };
     let allow_ask = ask_cfg.mode != "never" && st.asks < ask_cfg.max_asks;
-    let offered = kit::tools(&caps, &goal, allow_ask);
+    let mut offered = kit::tools(&caps, &goal, allow_ask);
+    if st.web.is_some() && writes::open(&cfg).is_some_and(|db| super::internet::is_on(&db)) {
+        offered.extend(["web_search", "web_read"]);
+    }
     let small = caps.small_toolset;
     let system = format!("{}{}{}{}{lang}", kit::manual(&caps, max_steps, &offered),
         if think.name() != "low" { "" } else { " Method: in `reasoning`, first work through the step: what you know so far from the observations, what is still missing, and why this action is the right next one; check anything you are about to stage or claim against what you have actually read." },
@@ -470,6 +498,52 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
                 st.answer = answer;
                 finished = true;
                 break;
+            } else if st.web_seen && web_refuses(&action, &goal) {
+                st.log.push(json!({"step":step,"action":action,"summary":"Not run: the goal does not ask for it, and web pages were read"}));
+                observation = format!("Not run: after web pages were read, \"{action}\" is only done when the goal itself asks for it. Answer with finish, or go on reading.");
+            } else if action == "web_search" || action == "web_read" {
+                let Some(db) = writes::open(&cfg) else { return };
+                let policy = super::internet::policy(&db);
+                let lang_of = st.web.clone().unwrap_or_default();
+                if action == "web_search" {
+                    let asked = args["query"].as_str().unwrap_or("");
+                    // a query that would carry something of the world is replaced by the goal
+                    let query = super::internet::gather::safe_query(&db, wid, asked, &goal).or_else(|why| {
+                        st.log.push(json!({"step":step,"action":"web_search","summary":format!("Query not sent: {why}")}));
+                        super::internet::gather::safe_query(&db, wid, &super::internet::gather::fallback_query(&goal), &goal)
+                    });
+                    drop(db);
+                    observation = match query {
+                        Ok(query) => {
+                            let ui = if lang_of.is_empty() { "en" } else { &lang_of };
+                            let (text, urls) = super::internet::gather::agent_search(&policy, &query, ui).await;
+                            st.web_seen |= !urls.is_empty();
+                            st.log.push(json!({"step":step,"action":"web_search","args":{"query":query},"summary":format!("Searched the web for \"{query}\": {} results", urls.len())}));
+                            for u in urls {
+                                if !st.web_urls.contains(&u) { st.web_urls.push(u); }
+                            }
+                            clean(&text, room)
+                        }
+                        Err(why) => format!("Nothing was searched: {why}."),
+                    };
+                } else {
+                    drop(db);
+                    let url = args["url"].as_str().unwrap_or("").trim().to_string();
+                    match super::internet::gather::agent_read(&policy, &url, &st.web_urls, &goal, room).await {
+                        Ok((text, page)) => {
+                            st.web_seen = true;
+                            let label = labels.cites.iter().find(|c| c["kind"] == "web" && c["url"] == page.url.as_str()).and_then(|c| c["id"].as_str().map(str::to_string))
+                                .unwrap_or_else(|| format!("W{}", labels.cites.iter().filter(|c| c["kind"] == "web").count() + 1));
+                            labels.add(label.clone(), json!({"id":label,"kind":"web","url":page.url,"ref":page.url,"title":page.title,"excerpt":clean(&page.text,300)}));
+                            st.log.push(json!({"step":step,"action":"web_read","args":{"url":page.url},"summary":format!("Read [{label}] {}", clean(&page.title, 120))}));
+                            observation = format!("[{label}]\n{text}");
+                        }
+                        Err(e) => {
+                            st.log.push(json!({"step":step,"action":"web_read","args":{"url":clean(&url,300)},"summary":format!("Not read: {}", clean(&e, 160))}));
+                            observation = format!("Not read: {e}.");
+                        }
+                    }
+                }
             } else if action == "stage" {
                 let Some(db) = writes::open(&cfg) else { return };
                 let mut input = args.clone();
@@ -479,7 +553,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
                 if input.get("title").and_then(Value::as_str).unwrap_or("").is_empty() {
                     input["title"] = json!(format!("Agent draft (job {jid})"));
                 }
-                let (obs, id, did_apply, summary) = stage_one(&db, wid, pid, &input, auto_apply);
+                let (obs, id, did_apply, summary) = stage_one(&db, wid, pid, &input, auto_apply && !st.web_seen);
                 if let Some(id) = id {
                     st.staged.push(id);
                     if did_apply { st.applied.push(id); }
@@ -508,7 +582,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
                     if input.get("title").and_then(Value::as_str).unwrap_or("").is_empty() {
                         input["title"] = json!(input["payload"].get("name").or_else(|| input["payload"].get("title")).and_then(Value::as_str).map(|n| format!("Create {n}")).unwrap_or_else(|| format!("Agent draft (job {jid})")));
                     }
-                    let (obs, id, did_apply, _) = stage_one(&db, wid, pid, &input, auto_apply);
+                    let (obs, id, did_apply, _) = stage_one(&db, wid, pid, &input, auto_apply && !st.web_seen);
                     if let Some(id) = id {
                         st.staged.push(id);
                         if did_apply { st.applied.push(id); }
@@ -655,6 +729,10 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
     }
     if !st.made.is_empty() {
         staged_note.push_str(&format!("\n\nFiles made (download them in Reports): {}", st.made.iter().map(|f| f["name"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>().join(", ")));
+    }
+    let pages: Vec<String> = labels.cites.iter().filter(|c| c["kind"] == "web").map(|c| format!("- [{}] {} — {}", c["id"].as_str().unwrap_or(""), c["title"].as_str().unwrap_or(""), c["url"].as_str().unwrap_or(""))).collect();
+    if !pages.is_empty() {
+        staged_note.push_str(&format!("\n\nFrom the web (not part of your world unless you decide so):\n{}", pages.join("\n")));
     }
     let body = format!("{answer}{staged_note}");
     let artifact = insert_artifact(&db, wid, pid, "agent_report", &format!("Agent: {}", clean(&goal, 80)), &body, &Value::Array(labels.cites.clone()));

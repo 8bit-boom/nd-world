@@ -159,7 +159,7 @@ pub(crate) fn read_composer(v: &Value) -> Result<Value, String> {
     let mut out = Map::new();
     for (k, val) in o {
         match k.as_str() {
-            "paste" | "ask_first" | "create" | "image_mode" => { out.insert(k.clone(), json!(val.as_bool().ok_or_else(|| format!("composer.{k} must be true or false"))?)); }
+            "paste" | "ask_first" | "create" | "image_mode" | "web" => { out.insert(k.clone(), json!(val.as_bool().ok_or_else(|| format!("composer.{k} must be true or false"))?)); }
             "format" => { let f = val.as_str().unwrap_or(""); if !super::paste::FORMATS.contains(&f) { return Err("composer.format must be structured, plain or short".into()); } out.insert(k.clone(), json!(f)); }
             "creativity" => { let f = val.as_str().unwrap_or(""); if !super::tune::LEVELS.contains(&f) { return Err("composer.creativity must be lore, gaps, inventive or wild".into()); } out.insert(k.clone(), json!(f)); }
             "light" => { let f = val.as_str().unwrap_or(""); if !["auto", "on", "compact", "off"].contains(&f) { return Err("composer.light must be auto, on, compact or off".into()); } out.insert(k.clone(), json!(f)); }

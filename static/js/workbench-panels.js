@@ -442,7 +442,9 @@ function runProjectAgent() {
   const el = document.getElementById('project-agent-status');
   if (!goal) { el.textContent = 'Write the agent a goal first.'; return; }
   if (window.wbInputMemory && _wbProject) window.wbInputMemory.save(wbAgentGoalStorage(), wbAgentGoalUser(), _wbProject.id, goal);
-  _runProjectJob('/agent', { goal, think: wbThink(), preserve_thinking: wbPreserve(), extra_passes: wbExtraPasses() }, 'Agent', el);
+  const webBox = document.getElementById('project-agent-web');
+  const web = !!(webBox && webBox.checked && window.wbWeb && window.wbWeb.enabled());
+  _runProjectJob('/agent', { goal, think: wbThink(), preserve_thinking: wbPreserve(), extra_passes: wbExtraPasses(), web: web || undefined, web_lang: web && window.ndI18n ? window.ndI18n.lang : undefined }, 'Agent', el);
 }
 
 // The reports a project has produced (plans, agent runs, audits): newest first, each opens to its text, findings and citations.

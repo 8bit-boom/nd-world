@@ -69,7 +69,7 @@ pub(crate) fn ensure_table(db: &Connection) -> bool {
         has > 0 || db.execute_batch("ALTER TABLE ai_chat_turns ADD COLUMN sampling_json TEXT NOT NULL DEFAULT ''").is_ok()
     })
     // what a continuation needs: the request options (req_json), the turn it continues (parent_id), the question the turn is waiting on (ask_id), and what kind of turn it is
-    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'"), ("variants_json", "TEXT NOT NULL DEFAULT ''"), ("diag_json", "TEXT NOT NULL DEFAULT ''"), ("tier_note", "TEXT NOT NULL DEFAULT ''"), ("speed_note", "TEXT NOT NULL DEFAULT ''"), ("primary_json", "TEXT NOT NULL DEFAULT ''"), ("style_note", "TEXT NOT NULL DEFAULT ''")].iter().all(|(name, ty)| {
+    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'"), ("variants_json", "TEXT NOT NULL DEFAULT ''"), ("diag_json", "TEXT NOT NULL DEFAULT ''"), ("tier_note", "TEXT NOT NULL DEFAULT ''"), ("speed_note", "TEXT NOT NULL DEFAULT ''"), ("primary_json", "TEXT NOT NULL DEFAULT ''"), ("style_note", "TEXT NOT NULL DEFAULT ''"), ("web_json", "TEXT NOT NULL DEFAULT ''")].iter().all(|(name, ty)| {
         let has: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_chat_turns') WHERE name=?1", [name], |r| r.get(0)).unwrap_or(1);
         has > 0 || db.execute_batch(&format!("ALTER TABLE ai_chat_turns ADD COLUMN {name} {ty}")).is_ok()
     })
@@ -109,6 +109,10 @@ struct Req {
     length_cap: bool,
     preserve: bool,
     deep: bool,
+    /// the composer's "Web" switch: search the allowed sites and read pages (docs/WORKBENCH_WEB.md)
+    web: bool,
+    /// the GM's interface language, for which Wikipedia is searched
+    web_lang: String,
     window: i64,
     template: String,
     /// files made by `nd-file` blocks of this turn also become project sources (the "Add new files to the project's sources" box)
@@ -489,6 +493,8 @@ struct Progress {
     style: String,
     /// what became of the tagged entities
     primary: super::primary::Report,
+    /// what was searched and read on the web for this answer (null: nothing)
+    web: Value,
     /// the model's tier, and whether the output cap covers the answer alone: sent with every request of the turn
     tier: &'static str,
     answer_only: bool,
@@ -558,6 +564,9 @@ impl Progress {
         if !self.primary.is_empty() {
             m["primary"] = json!(self.primary);
         }
+        if !self.web.is_null() {
+            m["web"] = self.web.clone();
+        }
         if self.speed.is_some() {
             m["speed"] = json!(self.speed_line());
         }
@@ -622,8 +631,8 @@ impl Progress {
         }
         let _ = db.execute_batch("BEGIN IMMEDIATE");
         let updated = db.execute(
-            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10, variants_json=?11, diag_json=?12, tier_note=?13, speed_note=?14, primary_json=?15, style_note=?16 WHERE id=?9 AND status='running'",
-            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0), nd_render::py_dumps_compact(&Value::Array(self.variants.clone())), if self.diag.is_empty() { String::new() } else { json!(self.diag).to_string() }, self.tier_note, self.speed_line(), if self.primary.is_empty() { String::new() } else { json!(self.primary).to_string() }, self.style],
+            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10, variants_json=?11, diag_json=?12, tier_note=?13, speed_note=?14, primary_json=?15, style_note=?16, web_json=?17 WHERE id=?9 AND status='running'",
+            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0), nd_render::py_dumps_compact(&Value::Array(self.variants.clone())), if self.diag.is_empty() { String::new() } else { json!(self.diag).to_string() }, self.tier_note, self.speed_line(), if self.primary.is_empty() { String::new() } else { json!(self.primary).to_string() }, self.style, if self.web.is_null() { String::new() } else { self.web.to_string() }],
         ).unwrap_or(0);
         if updated > 0 && !self.silent {
             put_message(db, self.cid, self.tid, Some(msg));
@@ -744,7 +753,7 @@ async fn collect_once(cfg: &Config, db: &Db, body: &Map<String, Value>, p: &mut 
 async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
     let Some(conn) = crate::writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let mut p = Progress { tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), image: None, style: String::new(), primary: Default::default(), tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None };
+    let mut p = Progress { tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, web: Value::Null, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), image: None, style: String::new(), primary: Default::default(), tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None };
     let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
     match result {
         // one tab was rewritten: it replaces its slot in the turn it came from, and this turn leaves no message
@@ -922,6 +931,10 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let tagged_read = primary.len();
     p.primary = report.clone();
     let budget = budget.map(|t| (t - primary_tokens).max(t / 8));
+    // the web pages get their own share of the window, taken from the passages'
+    let policy = req.web.then(|| super::internet::policy(&db.c())).filter(|p| p.enabled);
+    let web_tokens = policy.as_ref().map_or(0, |_| web_share(if pl.dynamic { pl.window } else { req.window }, req.deep));
+    let budget = budget.map(|t| (t - web_tokens).max(t / 3));
     let page = budget.map(|t| (t.clamp(20, 200_000) as usize, per_source as usize));
     let limit = if pl.dynamic { 60 } else { match req.tier.as_str() { "medium" => 12, "high" => 16, "low" => 8, _ => 6 } };
     let ev = evidence_page(&db.c(), wid, pid, &query, limit, page, 0, tagged_read, open_only, &req.primary);
@@ -1107,7 +1120,19 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if !digest.is_empty() {
         system.push_str(&format!("\n\nEARLIER IN THIS CONVERSATION (condensed; the newest turns follow in full):\n{digest}"));
     }
-    let mut prompt = super::compose::Layout { system, history, material, notes: String::new(), contract, variant: variant_line, closing: closing_line(output, p.two_step, asking, output != Output::Confirm && asks_ok && !small && req.ask_mode == "assume") };
+    // THE WEB (docs/WORKBENCH_WEB.md): queries written from the GM's own words only, the allowed pages read, their text fenced as untrusted
+    let mut web = None;
+    if req.web {
+        match &policy {
+            Some(policy) => {
+                let want = match caps.tier { super::light::Tier::Small => 2, super::light::Tier::Compact => 3, super::light::Tier::Large => 4 } + if req.deep { 2 } else { 0 };
+                web = Some(search_web(cfg, db, req, p, policy, want, web_tokens).await?);
+            }
+            None => p.web = json!({"queries": [], "pages": [], "other": [], "problems": ["The Web feature is switched off, so nothing was searched"]}),
+        }
+    }
+    let web_block = web.as_ref().map_or(String::new(), |w| w.block.clone());
+    let mut prompt = super::compose::Layout { web: web_block, system, history, material, notes: String::new(), contract, variant: variant_line, closing: closing_line(output, p.two_step, asking, output != Output::Confirm && asks_ok && !small && req.ask_mode == "assume") };
     if picture_too.is_some() {
         prompt.closing.push_str(" End with the picture prompt in its ```text block.");
     }
@@ -1190,6 +1215,11 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             p.cites_dirty = true;
         }
     }
+    if let Some(w) = web.filter(|w| w.pages > 0) {
+        cites.extend(w.cites);
+        p.cites = cites.clone();
+        p.cites_dirty = true;
+    }
     if pl.dynamic {
         let used = prompt.texts().iter().map(|t| estimate(t)).sum::<i64>();
         let fmt = |n: i64| if n >= 1000 { format!("{}k", (n as f64 / 100.0).round() / 10.0) } else { n.to_string() };
@@ -1229,6 +1259,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let system = prompt.system.clone();
     let body = body_for(&history, &system, req.level != "off", &req.level, req.preserve, &answer_sampling);
     let mut error = stream_answer(cfg, db, body, p).await?;
+    // (web) before anything reads the answer for blocks: variants are split off and kept from here on
+    hold_back_blocks(req, p, 0);
     // (WB-01) the model may have offered options inside one answer (`::: variant` sections): they are split off FIRST, so a question card
     // never carries raw markup, and the questions are lifted out of wherever the model put them (outside the takes, inside a take, or as plain text)
     let mut sections: Vec<(String, String)> = Vec::new();
@@ -1434,6 +1466,13 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     }
     // `nd-file` blocks become files in Reports, `nd-script` blocks are run and their output is added below them; the saved answer carries the result.
     // When scripts ran, the model gets their output in a follow-up request of the same turn (at most FOLLOWUPS times) and its continued answer is appended.
+    // (web) what a page said must never make the server do something: only the blocks the GM's own message asks for are run on such a turn
+    {
+        let from = asked_again.as_ref().map_or(0, |a| p.text.len() - a.len());
+        if hold_back_blocks(req, p, from) {
+            if let Some(a) = asked_again.as_mut() { *a = p.text[from..].to_string(); }
+        }
+    }
     let mut seg = 0usize; // where the part of p.text written by the latest request starts
     let mut raw = p.text.clone();
     if let Some(a) = asked_again {
@@ -1482,6 +1521,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             Ok(_) | Err(_) => return Err("gone".into()),
         }
         repair_blocks(cfg, db, wid, p, seg).await?;
+        hold_back_blocks(req, p, seg);
         raw = p.text[seg..].to_string();
         error = String::new();
     }
@@ -1495,6 +1535,66 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         }
     }
     if error.is_empty() { Ok(()) } else { Err(error) }
+}
+
+/// The tokens of the window that web pages may take
+fn web_share(window: i64, deep: bool) -> i64 {
+    let window = if window > 0 { window } else { 8192 };
+    ((window as f64 * if deep { 0.4 } else { 0.25 }) as i64).clamp(700, 12_000)
+}
+
+/// The queries (from the GM's words alone), the search and the reading
+async fn search_web(cfg: &Config, db: &Db, req: &Req, p: &mut Progress, policy: &super::internet::Policy, want: usize, tokens: i64) -> Result<super::internet::gather::Gathered, String> {
+    use super::internet::gather as web;
+    let (question, earlier) = web::own_words(&req.messages);
+    let pasted = web::urls_in(&question);
+    let fallback = web::fallback_query(&question);
+    // "read this: <link>" needs no search
+    let search = !fallback.is_empty() && (pasted.is_empty() || fallback.split_whitespace().count() > 4);
+    let mut queries = Vec::new();
+    if search {
+        p.note = "Choosing what to search for…".into();
+        p.phase = "sources".into();
+        if !p.flush(&db.c(), true) { return Err("gone".into()); }
+        let mut sampling = Map::new();
+        sampling.insert("temperature".into(), json!(0.2));
+        let body = body_for(&[json!({"role": "user", "content": web::query_request(&question, &earlier)})], web::QUERY_SYSTEM, false, "", false, &sampling);
+        queries = web::clean_queries(&collect(cfg, db, body, p).await.unwrap_or_default());
+        if queries.is_empty() {
+            p.diag.push("The model gave no usable search query, so your message was searched as it is.".into());
+            queries.push(fallback);
+        }
+    }
+    p.note = "Searching the web…".into();
+    if !p.flush(&db.c(), true) { return Err("gone".into()); }
+    let chars = if super::tune::is_russian(&question) { 2 } else { 3 };
+    let lang = if req.web_lang.is_empty() { if super::tune::is_russian(&question) { "ru" } else { "en" } } else { req.web_lang.as_str() };
+    let found = web::gather(policy, &queries, &pasted, &question, want, tokens as usize * chars, lang).await;
+    p.web = found.info.clone();
+    p.tier_note.push_str(&format!("; {} web page{} read", found.pages, if found.pages == 1 { "" } else { "s" }));
+    p.note = "Writing…".into();
+    Ok(found)
+}
+
+/// Blocks the server would act on, on a turn that read web pages, unless the GM's message asked for that kind of thing. True when something was held back.
+fn hold_back_blocks(req: &Req, p: &mut Progress, from: usize) -> bool {
+    // only on a turn that put text of web pages in front of the model
+    if p.web["pages"].as_array().is_none_or(Vec::is_empty) {
+        return false;
+    }
+    let question = super::internet::gather::own_words(&req.messages).0;
+    let asked = super::agent_kit::mentioned(&question);
+    let lower = question.to_lowercase();
+    let stats = ["stat", "характеристик", "статы"].iter().any(|w| lower.contains(w));
+    let (text, held) = super::internet::gather::hold_back(&p.text[from..], &[("nd-draft", req.create), ("nd-file", asked.contains(&"create_file")), ("nd-script", asked.contains(&"run_script")), ("nd-stats", stats)]);
+    if held.is_empty() {
+        return false;
+    }
+    p.text.truncate(from);
+    p.text.push_str(&text);
+    p.diag.push(format!("This answer used web pages, so its {} block was shown as text, not run: your message did not ask for it.", held.join(", ")));
+    p.dirty = true;
+    true
 }
 
 /// The chat's model, for the small requests a turn makes about its own answer
@@ -1850,6 +1950,7 @@ async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Re
         let line = super::settings::line(&sampling);
         let body = body_for(&prompt.messages(&approach, ""), &prompt.system, req.level != "off", &req.level, req.preserve, &sampling);
         let error = stream_answer(cfg, db, body, p).await?;
+        hold_back_blocks(req, p, 0);
         if error.is_empty() { repair_blocks(cfg, db, wid, p, 0).await?; }
         let raw = std::mem::take(&mut p.text);
         let mut draft: Option<Map<String, Value>> = None;
@@ -2132,7 +2233,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             // (OD-3) ✨ Create answers at once and lists what it assumed, unless "Ask me first" (or the project asks before creating) was chosen
             let creating = create_flag.unwrap_or_else(|| !other && (ask_cfg.mode == "creation" || asks_to_create));
             let mode = if creating && !ticked && ask_cfg.mode == "when_needed" && variants <= 1 { "assume".to_string() } else if ticked && matches!(ask_cfg.mode.as_str(), "never" | "assume") { "when_needed".to_string() } else { ask_cfg.mode.clone() };
-            Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || super::settings::backend_for(db, wid, pid).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), length_cap: false, preserve: flag("preserve"), deep: flag("deep"), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
+            Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || super::settings::backend_for(db, wid, pid).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), length_cap: false, preserve: flag("preserve"), deep: flag("deep"), web: flag("web"), web_lang: clean(input.get("web_lang").and_then(Value::as_str).unwrap_or(""), 5).to_lowercase(), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
             ask_mode: mode, asks_left, ask_first: flag("ask_first"), paste_ready: output == Output::EntityText,
             paste_format: input.get("paste_format").and_then(Value::as_str).filter(|f| super::paste::FORMATS.contains(f)).unwrap_or(super::paste::FORMAT_STRUCTURED).to_string(),
             paste_kind: clean(input.get("paste_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(),
@@ -2222,6 +2323,7 @@ struct Row {
     /// the request as it was saved: the image guide is read from it
     image: Option<super::image_guides::Pick>,
     primary: Value,
+    web: Value,
 }
 
 /// the sampling line and the explicit options kept with an answer, put on its message
@@ -2248,9 +2350,9 @@ fn ask_value(db: &Connection, ask_id: i64) -> Option<Value> {
 
 fn load(db: &Connection, wid: i64, pid: i64, tid: i64) -> Option<Row> {
     db.query_row(
-        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json, diag_json, tier_note, speed_note, req_json, primary_json, style_note FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
+        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json, diag_json, tier_note, speed_note, req_json, primary_json, style_note, web_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
         params![tid, pid, wid],
-        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), diag: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(15)?).unwrap_or_default(), tier_note: r.get(16)?, speed_note: r.get(17)?, style_note: r.get(20)?, image: serde_json::from_str::<Value>(&r.get::<_, String>(18).unwrap_or_default()).ok().and_then(|v| serde_json::from_value(v["image"].clone()).ok()), primary: serde_json::from_str(&r.get::<_, String>(19).unwrap_or_default()).unwrap_or(Value::Null) }),
+        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), diag: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(15)?).unwrap_or_default(), tier_note: r.get(16)?, speed_note: r.get(17)?, style_note: r.get(20)?, image: serde_json::from_str::<Value>(&r.get::<_, String>(18).unwrap_or_default()).ok().and_then(|v| serde_json::from_value(v["image"].clone()).ok()), primary: serde_json::from_str(&r.get::<_, String>(19).unwrap_or_default()).unwrap_or(Value::Null), web: serde_json::from_str(&r.get::<_, String>(21).unwrap_or_default()).unwrap_or(Value::Null) }),
     ).optional().ok().flatten()
 }
 
@@ -2284,6 +2386,7 @@ fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize, known_va
         if let Some(pick) = &row.image { m["image_guide"] = json!(pick); }
         if !row.style_note.is_empty() { m["style_guide"] = json!(row.style_note); }
         if !row.primary.is_null() { m["primary"] = row.primary.clone(); }
+        if !row.web.is_null() { m["web"] = row.web.clone(); }
         if !row.error.is_empty() {
             m["error"] = json!(row.error);
             m["content"] = json!(if row.text.is_empty() { format!("⚠ {}", row.error) } else { format!("{}\n\n⚠ {}", row.text, row.error) });

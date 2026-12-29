@@ -37,7 +37,7 @@
       const inner = depth < 3 ? inline(label, cites, depth + 1) : esc(label);
       return u ? hold('<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + inner + "</a>") : hold(inner);
     });
-    s = s.replace(/\[((?:S\d+)(?:\s*,\s*S\d+)*)\]/g, (m, list) => hold(list.split(/\s*,\s*/).map((id) => {
+    s = s.replace(/\[((?:[SW]\d+)(?:\s*,\s*[SW]\d+)*)\]/g, (m, list) => hold(list.split(/\s*,\s*/).map((id) => {
       const c = (cites || []).find((x) => x.id === id);
       return '<a class="wb-cite" data-cite="' + id + '"' + (c && c.url ? ' href="' + esc(c.url) + '" target="_blank" rel="noopener"' : "") + (c ? ' title="' + esc((c.title || "") + (c.excerpt ? ": " + String(c.excerpt).slice(0, 280) : "")) + '"' : "") + ">" + id + "</a>";
     }).join("")));
