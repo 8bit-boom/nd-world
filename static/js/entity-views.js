@@ -44,6 +44,9 @@
     return e;
   }
 
+  // a name or a summary with its inline Markdown shown
+  const line = (e, t) => { if (window.ndMdLine) e.innerHTML = window.ndMdLine(t); else e.textContent = t; return e; };
+
   async function show(item) {
     if (!item) return;
     current = item;
@@ -61,8 +64,8 @@
       pane.replaceChildren(...[
         d.image_url ? el("img", { class: "ev-img", src: d.thumb_url || d.image_url, alt: d.name }) : null,
         el("div", { class: "ev-kind", text: (d.kind_icon || "") + " " + d.kind + (d.subtype ? " · " + d.subtype : "") }),
-        el("h2", { class: "ev-title", text: d.name }),
-        d.summary ? el("p", { class: "ev-summary", text: d.summary }) : null,
+        line(el("h2", { class: "ev-title" }), d.name),
+        d.summary ? line(el("p", { class: "ev-summary" }), d.summary) : null,
         d.tags && d.tags.length ? el("div", { class: "tags" }, d.tags.map((t) => el("span", { class: "tag", text: t }))) : null,
         body,
         el("a", { class: "ev-open", href: item.querySelector("a.entity-card").getAttribute("href"), text: "Open the full page →" })].filter(Boolean));

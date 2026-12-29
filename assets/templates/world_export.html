@@ -332,9 +332,9 @@
     {% for ent in entities_by_kind[k] %}
     <div class="entity-card" data-name="{{ ent.name|lower }}">
       {% if ent.image_rel %}<img class="ent-img" src="{{ ent.image_rel }}" width="200" alt="{{ ent.name }}"/>{% endif %}
-      <h3 id="entity-{{ ent.id }}">{{ ent.name }}</h3>
+      <h3 id="entity-{{ ent.id }}">{{ ent.name|md_line }}</h3>
       {% if ent.subtype %}<div class="ent-sub">{{ ent.subtype }}</div>{% endif %}
-      {% if ent.summary %}<div class="ent-summary">{{ ent.summary }}</div>{% endif %}
+      {% if ent.summary %}<div class="ent-summary">{{ ent.summary|md_line }}</div>{% endif %}
       {% if ent.body_html %}<div class="prose">{{ ent.body_html|safe }}</div>{% endif %}
       {% if ent.tags %}<div class="ent-tags">{% for t in ent.tags.split(',') if t.strip() %}<span class="tag">{{ t.strip() }}</span>{% endfor %}</div>{% endif %}
     </div>

@@ -559,6 +559,29 @@ pub fn strip_md(text: &str) -> String {
     py_strip(&collapse_ws(&t)).to_string()
 }
 
+/// A name or a summary, one line with its inline Markdown shown: **bold**, *italic*, ~~struck~~, `code`. Links show their label only (the line often sits inside
+/// a link). Everything else is escaped, so the result is safe HTML.
+pub fn md_line(text: &str) -> String {
+    let t = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&#34;").replace('\'', "&#39;");
+    let t = re!(r"\[\[(?:[^\]|]*\|)?([^\]]+)\]\]").replace_all(&t, "$1");
+    let t = re!(r"!?\[([^\]]*)\]\([^)\s]*\)").replace_all(&t, "$1");
+    let t = re!(r"`([^`]+)`").replace_all(&t, "<code>$1</code>");
+    let t = re!(r"\*\*([^*]+)\*\*").replace_all(&t, "<strong>$1</strong>");
+    let t = re!(r"\*([^*\s](?:[^*]*[^*\s])?)\*").replace_all(&t, "<em>$1</em>");
+    re!(r"~~([^~]+)~~").replace_all(&t, "<del>$1</del>").into_owned()
+}
+
+#[cfg(test)]
+mod md_line_tests {
+    #[test]
+    fn inline_marks_show_and_html_stays_text() {
+        assert_eq!(super::md_line("The **Towering Fortress** of *night*"), "The <strong>Towering Fortress</strong> of <em>night</em>");
+        assert_eq!(super::md_line("***both*** ~~gone~~ `x`"), "<em><strong>both</strong></em> <del>gone</del> <code>x</code>");
+        assert_eq!(super::md_line("[[Atlanta|the city]] and [a map](/x)"), "the city and a map");
+        assert_eq!(super::md_line("<b onclick=\"x\">2 * 3 * 4"), "&lt;b onclick=&#34;x&#34;&gt;2 * 3 * 4");
+    }
+}
+
 #[cfg(test)]
 mod autolink_tests {
     use super::*;

@@ -39,7 +39,7 @@
     {% endfor %}
     {% endif %}
     <span class="bc-sep">›</span>
-    <span class="bc-current">{{ entity.name }}</span>
+    <span class="bc-current">{{ entity.name|md_line }}</span>
   </nav>
   <header class="detail-header">
     {% if entity.image_url %}
@@ -50,8 +50,8 @@
     <div class="detail-meta">
       <span class="entity-kind">{{ kind_icons[entity.kind] }} {{ entity.kind }}</span>
       {% if entity.subtype %}<span class="entity-sub">{{ entity.subtype }}</span>{% endif %}
-      <h1>{{ entity.name }}</h1>
-      {% if safe_summary %}<p class="detail-summary">{{ safe_summary }}</p>{% endif %}
+      <h1>{{ entity.name|md_line }}</h1>
+      {% if safe_summary %}<p class="detail-summary">{{ safe_summary|md_line }}</p>{% endif %}
       {% if entity.tags %}
       <div class="tags">{% for t in entity.tags.split(',') %}<span class="tag">{{ t.strip() }}</span>{% endfor %}</div>
       {% endif %}

@@ -5,9 +5,9 @@
     <div class="entity-card-body">
       <span class="entity-kind">{{ kind_icons[e.kind] }} {{ e.kind }}</span>
       {% if e.subtype %}<span class="entity-sub">{{ e.subtype }}</span>{% endif %}
-      <h3>{{ e.name }}</h3>
+      <h3>{{ e.name|md_line }}</h3>
       {% if e.summary %}
-      <p>{{ e.summary }}</p>
+      <p>{{ e.summary|md_line }}</p>
       {% elif e.body %}
       {% set excerpt = e.body | body_summary %}
       {% if excerpt %}<p class="card-excerpt">{{ excerpt | truncate(160, True, '…') }}</p>{% endif %}

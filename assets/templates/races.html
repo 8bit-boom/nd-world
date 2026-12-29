@@ -156,7 +156,7 @@
     <div class="race-card-body">
       <div class="race-card-name">{{ e.name }}{% if tier == 'unsorted' %} <span class="tier-badge unsorted" title="Stored tier: {{ e.subtype or 'none' }} — edit it to one of standard / advanced / exceptional">{{ (e.subtype or 'no tier')|trim }}</span>{% endif %}</div>
       {% if e.summary %}
-      <div class="race-card-summary">{{ e.summary }}</div>
+      <div class="race-card-summary">{{ e.summary|md_line }}</div>
       {% endif %}
     </div>
     {% if can_edit(request) %}
@@ -314,7 +314,7 @@ function _addRaceCardToGrid(entity) {
   const img = entity.image_url
     ? `<img class="race-card-img" src="${esc(entity.image_url)}" alt="${esc(entity.name)}" loading="lazy"/>`
     : `<div class="race-card-placeholder">🧬</div>`;
-  const summary = entity.summary ? `<div class="race-card-summary">${esc(entity.summary)}</div>` : '';
+  const summary = entity.summary ? `<div class="race-card-summary">${window.ndMdLine(entity.summary)}</div>` : '';
   card.innerHTML = `
     ${img}
     <div class="race-card-body">
