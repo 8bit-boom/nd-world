@@ -116,6 +116,62 @@ async fn the_switch_and_the_list_are_saved_and_used() {
     assert_eq!(status(&r, "POST", settings, &gm, Some(json!({"composer": {"image_model": "../x"}}))).await, 422);
 }
 
+async fn finished(r: &Rig, tid: i64) -> Value {
+    for _ in 0..600 {
+        let v = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+        if v["status"] != "running" {
+            return v;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    }
+    panic!("the turn never finished");
+}
+
+#[tokio::test]
+async fn the_picture_switch_combines_with_create_entity_text_and_ask_me_first() {
+    let r = rig("image_guides_combined.db", 32768, None).await;
+    let turn = |extra: Value| {
+        let mut body = json!({"text": "the old lighthouse keeper", "image_mode": true, "image_model": "krea-2"});
+        for (k, v) in extra.as_object().unwrap() { body[k] = v.clone(); }
+        body
+    };
+    let both = "This answer has TWO parts";
+    let (sent, view) = r.turn(turn(json!({"create": true}))).await;
+    let last = last_message(&sent[0]);
+    assert!(last.contains(both) && last.contains("nd-draft") && last.contains("IMAGE PROMPT for Krea 2") && last.contains("End with the picture prompt"), "{last}");
+    assert_eq!(view["message"]["image_guide"]["id"], "krea-2");
+
+    let (sent, _) = r.turn(turn(json!({"paste_ready": true}))).await;
+    let last = last_message(&sent[0]);
+    assert!(last.contains(both) && last.contains("nd-text"), "{last}");
+
+    // all four: the questions come first, and the answer after them is the entry and its prompt
+    r.seen.lock().unwrap().clear();
+    let mut body = turn(json!({"create": true, "paste_ready": true, "ask_first": true, "think": "off", "tier": "off", "window": 32768, "ask_mode": "when_needed"}));
+    body["system_template"] = json!("You answer for the GM.\n\nEVIDENCE for the latest question:\n{{EVIDENCE}}");
+    let tid = r.call("POST", "/api/ai/projects/11/turns", Some(body)).await["turn_id"].as_i64().unwrap();
+    let card = finished(&r, tid).await;
+    assert_eq!(card["status"], "waiting", "{card}");
+    r.seen.lock().unwrap().clear();
+    let id = card["ask"]["questions"][0]["id"].clone();
+    let next = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/answer"), Some(json!({"answers": [{"id": id, "decide": true}]}))).await;
+    // creating also confirms what it understood before it writes
+    let confirm = finished(&r, next["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(confirm["ask"]["kind"], "confirm", "{confirm}");
+    r.seen.lock().unwrap().clear();
+    let next = r.call("POST", &format!("/api/ai/projects/11/turns/{}/answer", confirm["id"]), Some(json!({"answers": [{"id": "confirm", "choices": ["Looks right"]}]}))).await;
+    let done = finished(&r, next["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let sent = r.seen.lock().unwrap().clone();
+    let last = last_message(sent.last().unwrap());
+    assert!(last.contains(both) && last.contains("IMAGE PROMPT for Krea 2") && last.contains("nd-draft"), "{last}");
+
+    // the switch off: a message that asks for a prompt stays a prompt
+    let (sent, _) = r.turn(json!({"text": "krea 2 prompt of the north gate", "create": true, "paste_ready": true})).await;
+    let last = last_message(&sent[0]);
+    assert!(last.contains("IMAGE PROMPT for Krea 2") && !last.contains(both) && !last.contains("nd-draft") && !last.contains("nd-text"), "{last}");
+}
+
 #[tokio::test]
 async fn hidden_parts_stay_out_of_a_picture_unless_asked_for() {
     let r = rig("image_guides_secret.db", 32768, None).await;

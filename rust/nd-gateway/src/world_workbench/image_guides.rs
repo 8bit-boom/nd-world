@@ -273,6 +273,13 @@ pub(crate) fn instructions(g: &Guide, short: bool) -> String {
         g.name, if short { g.short.trim() } else { g.full.trim() }, g.template.trim())
 }
 
+/// The same rules for an answer that is an entry first (✨ Create, "Write as entity text") and also needs the picture prompt
+pub(crate) fn alongside(g: &Guide, short: bool) -> String {
+    instructions(g, short)
+        .replacen("This answer is a prompt to paste into that image model", "This answer has TWO parts: first the entry, exactly in the format asked above, then, after it, a prompt to paste into that image model", 1)
+        .replacen("Reply with the prompt in one ```text block (no [S#] marks or headings inside) and at most one short sentence outside it.", "After the entry, give the prompt in one ```text block (no [S#] marks or headings inside).", 1)
+}
+
 // ── the routes ───────────────────────────────────────────────────────────────
 
 fn view(e: &Entry) -> Value {

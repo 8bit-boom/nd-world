@@ -8,6 +8,8 @@ The Workbench chat can write a prompt for an image model from the world's materi
   in the list, else the neutral natural-language guide. A model picked in the list wins over the message; the answer then mentions both.
 - The line under the answer names the guide and why it was chosen. The prompt is in a code block with Copy; a second block holds the negative prompt, only for
   models that use one.
+- **With other switches:** 🖼 Image prompt works together with ✨ Create, ✍ Write as entity text and ❓ Ask me first: the questions come first, then the entry, then
+  the picture prompt. An entry reads GM-only text, so check the prompt. Without the switch, a message that only asks for a prompt gives only a prompt.
 - Ordinary words are not model names by themselves ("a pony", "chroma key", "moss-covered").
 
 ## Guides

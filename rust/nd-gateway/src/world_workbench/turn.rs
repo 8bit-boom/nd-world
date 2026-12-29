@@ -907,7 +907,9 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         (e.guide, short)
     });
     p.image = req.image.clone();
-    let open_only = req.image.is_some() && !super::image_guides::wants_secrets(&req.question);
+    // (an answer that also holds an entry reads everything the entry needs; the rules then keep what is GM-only out of the picture prompt)
+    let with_entry = matches!(req.output(), Output::Draft | Output::EntityText);
+    let open_only = req.image.is_some() && !with_entry && !super::image_guides::wants_secrets(&req.question);
     // the passages for this question (and the one before it: a follow-up like "and his brother?" has no names); what was attached counts too
     let users: Vec<&Value> = req.messages.iter().filter(|m| m.get("role").and_then(Value::as_str) == Some("user")).collect();
     let prev_user = users[users.len().saturating_sub(2)..].iter().map(|m| {
@@ -1025,7 +1027,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     }
     let small = caps.short_instructions;
     // (SM-16) not for a turn that is a draft only because the project asks before creating: its answer may be no entity at all
-    p.two_step = req.output() == Output::Draft && caps.two_step_create && !req.mode_only;
+    // (not with a picture prompt: the second step would read the prompt as part of the entry)
+    p.two_step = req.output() == Output::Draft && caps.two_step_create && !req.mode_only && guide.is_none();
     // the model may ask for files and calculations with fenced blocks the server runs when the answer is finished (tools.rs)
     // (SM-05) the small-mode notes follow the latest request and what was attached to it, not the retrieval query; they change from turn to turn, so they go into
     // the last message, while the full text of a large model stays in the system message (LM-09)
@@ -1091,6 +1094,10 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             contract.push_str(super::ask::CONFIRM_TEXT);
         }
     }
+    let picture_too = guide.as_ref().filter(|_| matches!(output, Output::Draft | Output::EntityText));
+    if let Some((g, short)) = picture_too {
+        contract.push_str(&super::image_guides::alongside(g, *short));
+    }
     // (SM-23) from here on the system prompt is material (summaries of this chat); what is before it are rules
     p.rules = system.clone();
     system.push_str(&summary_block);
@@ -1110,6 +1117,9 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     }
     let web_block = web.as_ref().map_or(String::new(), |w| w.block.clone());
     let mut prompt = super::compose::Layout { web: web_block, system, history, material, notes: String::new(), contract, variant: variant_line, closing: closing_line(output, p.two_step, asking, output != Output::Confirm && asks_ok && !small && req.ask_mode == "assume") };
+    if picture_too.is_some() {
+        prompt.closing.push_str(" End with the picture prompt in its ```text block.");
+    }
     // (SM-23) a prompt that will not fit Studio's window loses its weakest passages here, before the model is asked anything
     let window = crate::long_io::known_window();
     if window > 0 && crate::long_io::chunking_on(&Map::new()) {
@@ -2194,7 +2204,10 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         };
         let prompt = image.is_some() || super::create_ctx::wants_a_prompt(&text);
         let other = image.is_some() || super::create_ctx::wants_other_product(&text);
-        let (create_flag, paste_flag) = if prompt { (Some(false), Some(false)) } else { (create_flag, paste_flag) };
+        // with the 🖼 switch on, ✨ Create and "Write as entity text" still count: the answer is the entry, then the picture prompt. A message that only asks
+        // for a prompt stays a prompt, whatever those switches say.
+        let image_on = flag("image_mode") && image.is_some();
+        let (create_flag, paste_flag) = if prompt { (Some(image_on && create_flag == Some(true)), Some(image_on && paste_flag == Some(true))) } else { (create_flag, paste_flag) };
         let asks_to_create = asks_to_create && !other;
         let output = choose_output(paste_flag, create_flag, super::paste::wants_entity_text(&text) && !prompt, !other && (ask_cfg.mode == "creation" || asks_to_create), &text);
         let mode_only = output == Output::Draft && create_flag.is_none() && !asks_to_create;
