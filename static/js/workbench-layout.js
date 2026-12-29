@@ -37,6 +37,7 @@
     if (state.create) out.push("✨ " + t("Create"));
     if (state.paste) out.push("✍ " + t("Entity text"));
     if (state.askFirst) out.push("❓ " + t("Ask me first"));
+    if (state.web) out.push("🌐 " + t("Web"));
     if (state.deep) out.push(t("Deep read"));
     if (state.variants > 1) out.push(t("Variants") + " " + state.variants);
     if (state.options) out.push(t("Text options") + " " + state.options);
@@ -129,11 +130,11 @@
     const effort = document.querySelector("#wb-think-seg [aria-pressed='true']");
     const count = (($("wb-opts-state") || {}).textContent || "").replace(/\D/g, "");
     const state = {
-      effort: effort ? effort.textContent.trim() : t("Off"), create: pressed("wb-create"), paste: pressed("wb-paste-ready"), askFirst: pressed("wb-ask-first"),
+      effort: effort ? effort.textContent.trim() : t("Off"), create: pressed("wb-create"), paste: pressed("wb-paste-ready"), askFirst: pressed("wb-ask-first"), web: pressed("wb-web-mode"),
       deep: !!($("wb-deep") || {}).checked, variants: Number(($("wb-variants-pick") || {}).value) || 1, options: Number(count) || 0,
     };
     // Menu and Reader are the conversation and the composer: they say something only when something is switched on
-    const nothing = !state.create && !state.paste && !state.askFirst && !state.deep && state.variants < 2 && !state.options && (!effort || effort.dataset.think === "off");
+    const nothing = !state.create && !state.paste && !state.askFirst && !state.web && !state.deep && state.variants < 2 && !state.options && (!effort || effort.dataset.think === "off");
     if (nothing && mode() === "phone" && p.slots.answer === "nav") { box.hidden = true; return; }
     const line = modesLine(state, t);
     if (box.textContent !== line) box.textContent = line;

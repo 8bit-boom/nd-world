@@ -7,6 +7,7 @@
   const API = (pid, path) => "/api/ai/projects/" + pid + path;
   const HISTORY = 14;          // how many earlier messages go with each question
   let pid = null, chatId = null, messages = [], busy = false;
+  let webWired = false;
   // (WB-46) a long chat opens with its newest page: where the loaded messages start, how many there are, how many summaries it holds
   let chatMeta = { start: 0, total: 0, summaries: 0 };
   let askFirst = false;         // the composer's "Ask me first": one message only
@@ -177,7 +178,7 @@
     if (m.role === "assistant") {
       if (m.ms) {
         const meta = document.createElement("div"); meta.className = "wb-msg-meta";
-        meta.textContent = (m.ms / 1000).toFixed(m.ms < 10000 ? 1 : 0) + " s" + (m.think && m.think !== "off" ? " · think: " + m.think : "") + ((m.citations || []).length ? " · " + m.citations.length + " passages read" : "") + (m.sampling ? " · " + m.sampling : "") + (m.model_tier ? " · " + m.model_tier : "") + (m.speed ? " · " + m.speed : "");
+        meta.textContent = (m.ms / 1000).toFixed(m.ms < 10000 ? 1 : 0) + " s" + (m.think && m.think !== "off" ? " · think: " + m.think : "") + ((m.citations || []).some((c) => c.kind !== "web") ? " · " + m.citations.filter((c) => c.kind !== "web").length + " passages read" : "") + (m.sampling ? " · " + m.sampling : "") + (m.model_tier ? " · " + m.model_tier : "") + (m.speed ? " · " + m.speed : "");
         wrap.appendChild(meta);
       }
       if (m.notes) {
@@ -200,6 +201,8 @@
         const ul = document.createElement("ul"); dl.forEach((x) => { const li = document.createElement("li"); li.textContent = String(x); ul.appendChild(li); });
         d.append(sm, ul); wrap.appendChild(d);
       }
+      const webNote = m.web && root.wbWeb ? root.wbWeb.note(m.web) : null;
+      if (webNote) wrap.appendChild(webNote);
       const used = (m.citations || []).filter((c) => new RegExp("\\[[^\\]]*\\b" + c.id + "\\b").test(m.content));
       if (used.length) {
         const row = document.createElement("div");
@@ -207,7 +210,7 @@
         row.appendChild(document.createTextNode("Evidence: "));
         used.forEach((c) => {
           const a = document.createElement(c.url ? "a" : "span");
-          a.className = "wb-cite"; a.textContent = "[" + c.id + "] " + c.title;
+          a.className = "wb-cite"; a.textContent = "[" + c.id + "] " + (c.kind === "web" ? "🌐 " : "") + c.title;
           if (c.url) { a.href = c.url; a.target = "_blank"; a.rel = "noopener"; }
           a.title = (c.excerpt || "").slice(0, 400);
           row.appendChild(a);
@@ -1126,6 +1129,7 @@
       image_model: root.wbImage ? root.wbImage.choice() : undefined,
       paste_ready: pasteReady || undefined,
       create: createOn || undefined,
+      web: (webOn && root.wbWeb && root.wbWeb.enabled()) || undefined, web_lang: (webOn && root.ndI18n && root.ndI18n.lang) || undefined,
       create_kind: (createOn && $("wb-create-kind") && $("wb-create-kind").value) || undefined,
       // (WB-41/42) how the entity text is laid out, how much the AI may add, and how long it should be
       paste_format: (pasteReady || createOn) ? copts.format : undefined, paste_kind: (pasteReady && copts.kind) || undefined, light: copts.light !== "auto" ? copts.light : undefined, creativity: (pasteReady || createOn) ? copts.creativity : undefined, length_words: ((pasteReady || createOn) && copts.length_words) || undefined,
@@ -1180,11 +1184,13 @@
   // They used to be one-message-only toggles reset after every send. Now they are state: saved in this browser at once and in the project's settings (so they come
   // back on reload, in another chat and on another device), and only "Reset options" puts them back.
   const O = () => root.wbOptions;
-  let copts = { paste: false, ask_first: false, create: false, format: "structured", kind: "", creativity: "gaps", length_words: 0, length_mode: "auto", variants: 1, takes: 3, hints: "", light: "auto", image_mode: false, image_model: "auto" };
+  let copts = { paste: false, ask_first: false, create: false, format: "structured", kind: "", creativity: "gaps", length_words: 0, length_mode: "auto", variants: 1, takes: 3, hints: "", light: "auto", image_mode: false, image_model: "auto", web: false };
   const press = (id, on) => { const b = $(id); if (b) b.setAttribute("aria-pressed", on ? "true" : "false"); };
   function setPaste(on) { pasteReady = !!on; copts.paste = pasteReady; press("wb-paste-ready", pasteReady); }
   let imageMode = false;
   function setImageMode(on) { imageMode = !!on; copts.image_mode = imageMode; press("wb-image-mode", imageMode); }
+  let webOn = false;
+  function setWeb(on) { webOn = !!on; copts.web = webOn; press("wb-web-mode", webOn); }
   function setAskFirst(on) { askFirst = !!on; copts.ask_first = askFirst; press("wb-ask-first", askFirst); }
   function setCreate(on) {
     createOn = !!on; copts.create = createOn; press("wb-create", createOn);
@@ -1199,7 +1205,7 @@
   // state -> the page
   function applyOpts(state) {
     copts = O().normalize(state);
-    setPaste(copts.paste); setAskFirst(copts.ask_first); setCreate(copts.create); setImageMode(copts.image_mode);
+    setPaste(copts.paste); setAskFirst(copts.ask_first); setCreate(copts.create); setImageMode(copts.image_mode); setWeb(copts.web);
     if (root.wbImage) root.wbImage.setChoice(copts.image_model);
     setVal("wb-paste-format", copts.format); setVal("wb-paste-kind", copts.kind); setVal("wb-creativity", copts.creativity);
     setVal("wb-length", O().presetOf(copts.length_words)); setVal("wb-length-words", copts.length_words || ""); setVal("wb-length-mode", copts.length_mode);
@@ -1212,7 +1218,7 @@
     const v = (id, d) => { const e = $(id); return e ? e.value : d; };
     const sel = v("wb-length", "0");
     copts = O().normalize({ paste: pasteReady, ask_first: askFirst, create: createOn, format: v("wb-paste-format", "structured"), kind: v("wb-paste-kind", ""), creativity: v("wb-creativity", "gaps"),
-      length_words: sel === "custom" ? v("wb-length-words", 0) : sel, length_mode: v("wb-length-mode", "auto"), variants: v("wb-variants-pick", 1), takes: v("wb-create-takes", 3), hints: v("wb-hints-pick", ""), light: v("wb-light", "auto"), image_mode: imageMode, image_model: root.wbImage ? root.wbImage.choice() : "auto" });
+      length_words: sel === "custom" ? v("wb-length-words", 0) : sel, length_mode: v("wb-length-mode", "auto"), variants: v("wb-variants-pick", 1), takes: v("wb-create-takes", 3), hints: v("wb-hints-pick", ""), light: v("wb-light", "auto"), web: webOn, image_mode: imageMode, image_model: root.wbImage ? root.wbImage.choice() : "auto" });
     return copts;
   }
   let saveTimer = null;
@@ -1364,6 +1370,14 @@
     const askFirstBtn = $("wb-ask-first");
     if (askFirstBtn) askFirstBtn.onclick = () => { setAskFirst(!askFirst); persistOpts(); };
     wireOpts();
+    const webBtn = $("wb-web-mode");
+    if (webBtn) webBtn.onclick = () => { setWeb(!webOn); persistOpts(); };
+    // the switch is there only while the Web feature is on
+    if (root.wbWeb && !webWired) {
+      webWired = true;
+      const showWeb = (on) => { const b = $("wb-web-mode"); if (b) b.hidden = !on; const a = $("project-agent-web-wrap"); if (a) a.hidden = !on; };
+      root.wbWeb.onChange(showWeb); showWeb(root.wbWeb.enabled());
+    }
     const imageBtn = $("wb-image-mode");
     if (imageBtn) imageBtn.onclick = () => { setImageMode(!imageMode); persistOpts(); };
     input.addEventListener("keydown", (e) => {

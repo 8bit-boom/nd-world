@@ -3,7 +3,7 @@
 // truncation and length checks); workbench-chat.js wires it to the page. Shared with the node tests.
 (function (root) {
   const MIN_WORDS = 10, MAX_WORDS = 10000;
-  const DEFAULTS = { paste: false, ask_first: false, create: false, format: "structured", kind: "", creativity: "gaps", length_words: 0, length_mode: "auto", variants: 1, takes: 3, hints: "", light: "auto", image_mode: false, image_model: "auto" };
+  const DEFAULTS = { paste: false, ask_first: false, create: false, format: "structured", kind: "", creativity: "gaps", length_words: 0, length_mode: "auto", variants: 1, takes: 3, hints: "", light: "auto", image_mode: false, image_model: "auto", web: false };
   const FORMATS = ["structured", "plain", "short"], LEVELS = ["lore", "gaps", "inventive", "wild"], MODES = ["auto", "one", "sections"], LIGHT = ["auto", "on", "compact", "off"];
   const PRESET_WORDS = [0, 25, 100, 250, 600, 1500, 4000, 10000];
   const LENGTH_TOLERANCE = 0.35;
@@ -17,7 +17,7 @@
     const bool = (k) => (typeof r[k] === "boolean" ? r[k] : DEFAULTS[k]);
     const pick = (k, list) => (list.includes(r[k]) ? r[k] : DEFAULTS[k]);
     return {
-      paste: bool("paste"), ask_first: bool("ask_first"), create: bool("create"), image_mode: bool("image_mode"),
+      paste: bool("paste"), ask_first: bool("ask_first"), create: bool("create"), web: bool("web"), image_mode: bool("image_mode"),
       image_model: typeof r.image_model === "string" && /^[a-z0-9-]{1,40}$/.test(r.image_model) ? r.image_model : "auto",
       format: pick("format", FORMATS), creativity: pick("creativity", LEVELS), length_mode: pick("length_mode", MODES), light: pick("light", LIGHT),
       kind: typeof r.kind === "string" && /^[\p{L}\p{N}_ -]{0,40}$/u.test(r.kind) ? r.kind : "",

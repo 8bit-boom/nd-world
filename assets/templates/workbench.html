@@ -101,6 +101,7 @@
       <label class="wb-variants-pick" title="Which image model prompts are written for. Automatic goes by the model your message names, then the one you picked last.">Image model
         <select id="wb-image-model"><option value="auto">Automatic</option></select></label>
       <button type="button" class="wb-ask-first" id="wb-ask-first" aria-pressed="false" title="The AI stops and asks its clarifying questions before answering the next message. Stays on until you turn it off.">❓ Ask me first</button>
+      <button type="button" class="wb-ask-first" id="wb-web-mode" aria-pressed="false" hidden title="Search the allowed web sites and read pages for the next answers. Links you paste from those sites are read too. Stays on until you turn it off.">🌐 Web</button>
       <label class="wb-variants-pick" title="Write this many complete answers, one after another, and pick one from tabs. Each extra answer is one more model request.">Variants
         <select id="wb-variants-pick">
           <option value="1">1</option>
@@ -195,6 +196,30 @@
         </div>
         <p class="wb-ig-msg" id="wb-ig-msg" role="status" aria-live="polite"></p>
         <div class="wb-ig-sources" id="wb-ig-sources"></div>
+      </div>
+    </details>
+    <details class="wb-opts" id="wb-web">
+      <summary>Web search<span class="wb-opts-state" id="wb-web-state"></span></summary>
+      <div class="wb-ig-body" id="wb-web-body">
+        <label class="wb-think-keep"><input type="checkbox" id="wb-web-enabled"> Let the Workshop search and read allowed web sites</label>
+        <p class="wb-web-note">Off: nothing is asked of the internet. On: short search words and the addresses read leave this server. World text is never sent.</p>
+        <label class="wb-think-keep"><input type="checkbox" id="wb-web-other"> Also list results from other sites (links only, never read)</label>
+        <h4>Search engines</h4>
+        <div id="wb-web-engines"></div>
+        <p class="wb-web-note">Bing closed its search service for programs in 2025. To search with Bing, turn it on in your SearXNG.</p>
+        <h4>Allowed sites</h4>
+        <p class="wb-web-note">Only these sites are ever read.</p>
+        <div id="wb-web-sites"></div>
+        <label class="wb-ig-field">Add a site <input type="text" id="wb-web-add-domain" maxlength="300" autocomplete="off" placeholder="example.com"></label>
+        <label class="wb-think-keep"><input type="checkbox" id="wb-web-add-sub"> Include subdomains</label>
+        <div class="wb-opts-actions">
+          <button type="button" class="wb-ask-first" id="wb-web-add">Add site</button>
+          <button type="button" class="wb-ask-first" id="wb-web-restore" hidden>Restore default sites</button>
+        </div>
+        <p class="wb-ig-msg" id="wb-web-msg" role="status" aria-live="polite"></p>
+        <label class="wb-ig-field">Test a search, or a link <input type="text" id="wb-web-try" maxlength="500" autocomplete="off"></label>
+        <div class="wb-opts-actions"><button type="button" class="wb-ask-first" id="wb-web-try-run">Test</button></div>
+        <div class="wb-ig-sources" id="wb-web-try-out"></div>
       </div>
     </details>
     <details id="wb-sampling" class="wb-sampling">
@@ -296,6 +321,7 @@ const WB_WORLD_ID = {{ (world.id if world else 0) | tojson }};</script>
 <script src="/static/js/workbench-entities-ui.js?v={{ asset_v('js/workbench-entities-ui.js') }}"></script>
 <script src="/static/js/workbench-image.js?v={{ asset_v('js/workbench-image.js') }}"></script>
 <script src="/static/js/workbench-tags.js?v={{ asset_v('js/workbench-tags.js') }}"></script>
+<script src="/static/js/workbench-web.js?v={{ asset_v('js/workbench-web.js') }}"></script>
 <script src="/static/js/workbench-chat.js?v={{ asset_v('js/workbench-chat.js') }}"></script>
 <script src="/static/js/workbench.js?v={{ asset_v('js/workbench.js') }}"></script>
 <script src="/static/js/workbench-extras.js?v={{ asset_v('js/workbench-extras.js') }}"></script>

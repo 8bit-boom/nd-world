@@ -638,3 +638,18 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-tag-kind,.wb-tag-none{color:var(--text-dim);font-size:.76rem}
 .wb-tag-none{padding:.4rem .5rem}
 .wb-msg-primary{margin:.2rem 0 0;font-size:.74rem;color:var(--text-dim);overflow-wrap:anywhere}
+
+/* the Web feature (docs/WORKBENCH_WEB.md) */
+#wb-web h4{margin:.4rem 0 0;font-size:.82rem}
+.wb-web-note{margin:.1rem 0;font-size:.76rem;color:var(--text-dim);overflow-wrap:anywhere}
+.wb-web-warn{color:var(--text)}
+.wb-web-row,.wb-web-site{display:flex;flex-direction:column;gap:.15rem;padding:.35rem 0;border-bottom:1px solid var(--border)}
+.wb-web-head{display:flex;gap:.5rem;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.wb-web-head>label{overflow-wrap:anywhere;min-width:0}
+.wb-web-head>button,.wb-web-row>button,.wb-web-used button{min-height:2.75rem}
+.wb-web-group>summary,.wb-web-used>summary{cursor:pointer;min-height:2.75rem;display:flex;align-items:center;gap:.3rem}
+#wb-web .wb-think-keep{min-height:2.2rem}
+.wb-web-used{font-size:.78rem;margin:.2rem 0;overflow-wrap:anywhere}
+.wb-web-used ul{margin:.2rem 0;padding-left:1.1rem}
+.wb-web-query{margin:.15rem 0;color:var(--text-dim)}
+#wb-web-mode[hidden]{display:none}
