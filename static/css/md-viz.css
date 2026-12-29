@@ -64,7 +64,7 @@
 .wb-code-copy { position: absolute; top: .3rem; right: .3rem; min-height: 1.8rem; padding: .15rem .7rem; font-size: .74rem; cursor: pointer; color: var(--text); background: var(--bg3, var(--bg2)); border: 1px solid var(--border); border-radius: 5px; }
 .wb-code-copy:hover, .wb-code-copy:focus-visible { border-color: var(--neon); }
 /* a quoted block (an image prompt, a read-aloud text) with its own copy button above it; long lines wrap */
-.wb-quote { margin: .4rem 0; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; }
-.wb-quote blockquote { align-self: stretch; margin-top: .2rem; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
-.wb-quote-copy { min-height: 1.8rem; padding: .15rem .7rem; font-size: .74rem; cursor: pointer; color: var(--text); background: var(--bg3, var(--bg2)); border: 1px solid var(--border); border-radius: 5px; }
+.wb-quote { position: relative; margin: .4rem 0; min-width: 0; }
+.wb-quote blockquote { min-width: 0; padding-right: 3rem; min-height: 2.4rem; overflow-wrap: anywhere; word-break: break-word; }
+.wb-quote-copy { position: absolute; top: 0; right: 0; width: 2.4rem; height: 2.4rem; padding: 0; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text); background: var(--bg3, var(--bg2)); border: 1px solid var(--border); border-radius: 6px; }
 .wb-quote-copy:hover, .wb-quote-copy:focus-visible { border-color: var(--neon); }
