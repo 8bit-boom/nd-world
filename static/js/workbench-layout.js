@@ -167,10 +167,6 @@
     html.style.setProperty("--wb-top", top + "px");
     const bot = slot("botbar");
     html.style.setProperty("--wb-bot", (bot.hidden ? 0 : bot.offsetHeight) + "px");
-    // where the conversation fills the window, the floating buttons sit on its lower edge (it keeps room under its last line), not on the composer
-    const log = $("wb-chat-log");
-    const r = log && log.getBoundingClientRect();
-    if (r && r.height) html.style.setProperty("--wb-fab", Math.max(14, Math.round(root.innerHeight - r.bottom + 4)) + "px");
   }
 
   function apply() {
