@@ -992,10 +992,13 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         };
         let brief = super::ask_first::Brief { question: &req.question, messages: &req.messages, material: if cites.is_empty() { "" } else { &material }, prefs: &prefs, kind: &kind, tier: caps.tier, russian: super::tune::is_russian(&req.question) };
         let temperature = req.sampling.get("temperature").and_then(Value::as_f64).unwrap_or(0.7);
-        let found = match own_model(cfg, db, &p.profile).await { Some((b, m)) => super::ask_first::model_questions(&b, &m, &brief, temperature).await, None => None };
+        let found = match own_model(cfg, db, &p.profile).await { Some((b, m)) => super::ask_first::model_questions(&b, &m, &brief, temperature).await, None => Err("no model is set".to_string()) };
         sync(p, true)?;
-        if let Some((preface, ask, general)) = { let g = db.c(); super::ask_first::card(&g, wid, &brief, found.as_ref(), &seen) } {
-            if general { p.diag.push("The model gave no usable questions, so the built-in ones are shown.".into()); }
+        if let Some((preface, ask, general)) = { let g = db.c(); super::ask_first::card(&g, wid, &brief, found.as_ref().ok(), &seen) } {
+            if general {
+                let why = found.err().unwrap_or_else(|| "it only asked what is already decided".into());
+                p.diag.push(format!("The model gave no usable questions ({why}), so the built-in ones are shown."));
+            }
             park_ask(db, wid, pid, req, p, &preface, &ask)?;
             return Ok(());
         }

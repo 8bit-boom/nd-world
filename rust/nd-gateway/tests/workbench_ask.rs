@@ -254,6 +254,8 @@ async fn ask_me_first_asks_in_a_request_of_its_own() {
     assert_eq!(body["model"], QWEN38);
     assert!(body["response_format"].is_object(), "{body}");
     assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false, "{body}");
+    // room for a model that thinks however it is asked: 900 tokens ran out before the first question
+    assert!(body["max_tokens"].as_i64().unwrap() >= 4000, "{body}");
     let text = common::prompt_of(body);
     assert!(text.contains("Who rules the north gate?") && text.contains("The Iron Guild rules the north gate"), "the request and what the world says: {text}");
     // the answer is written once the card is answered, and it is not asked again
@@ -287,6 +289,7 @@ async fn ask_me_first_has_a_card_even_when_the_model_gives_none() {
         assert_eq!(q.len(), 3, "{name}: {v}");
         assert!(q.iter().all(|q| q["options"].as_array().unwrap().len() == 4 && !q["id"].as_str().unwrap().is_empty()), "{name}: {v}");
         assert!(!v.to_string().contains("Iron Guild, and has"), "{name}: nothing is answered before the card");
+        assert!(v.to_string().contains("The model gave no usable questions ("), "{name}: it says why: {v}");
     }
 }
 
