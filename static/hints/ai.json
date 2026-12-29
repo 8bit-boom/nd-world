@@ -92,6 +92,11 @@
           {"en": "Attach files or dictate with Alt+M. Chats can be renamed, searched and downloaded.", "ru": "Прикладывайте файлы, диктуйте (Alt+M), переименовывайте и скачивайте чаты."},
           {"warn": true, "en": "Delete chat removes it. Compact now replaces older messages with a summary, which can be undone.", "ru": "«Delete chat» удаляет чат. «Compact now» заменяет старое сводкой, это можно отменить."}
         ]},
+        {"title": {"en": "Image prompts", "ru": "Промпты для картинок"}, "items": [
+          {"en": "Ask for an image prompt and name the image model, or choose it in Image model. The answer says which guide it used.", "ru": "Попросите промпт для картинки и назовите модель или выберите её в «Image model». Ответ покажет, какое руководство взято."},
+          {"en": "Image prompt makes every message a picture to describe. Image prompt guides can be edited, added and reset.", "ru": "«Image prompt» делает из каждого сообщения описание картинки. Руководства в «Image prompt guides» можно менять."},
+          {"warn": true, "en": "Hidden blocks are left out of the source material unless you ask for the secrets. Check before showing players.", "ru": "Скрытые блоки не берутся в материал, пока вы сами не попросите секреты. Проверьте перед показом игрокам."}
+        ]},
         {"title": {"en": "Sources and Agent", "ru": "Источники и агент"}, "items": [
           {"en": "Sources chooses what the AI may read; pin or add items and retrieve evidence.", "ru": "«Sources» — что ИИ может читать; закрепляйте и добавляйте источники."},
           {"en": "Agent follows a goal and stages drafts for you to review.", "ru": "«Agent» выполняет цель и готовит черновики на проверку."},

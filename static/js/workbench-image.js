@@ -19,6 +19,7 @@
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const tr = (s) => (root.ndI18n && root.ndI18n.t ? root.ndI18n.t(s) : s);
   let guides = [], pid = 0, wanted = "auto", adding = false;
 
   // the line under an answer
@@ -107,7 +108,7 @@
     };
     $("wb-ig-reset").onclick = async () => {
       const g = current();
-      if (!g || !root.confirm(g.custom ? "Delete this guide?" : "Put this guide back to the built-in text? Your changes to it are lost.")) return;
+      if (!g || !root.confirm(tr(g.custom ? "Delete this guide?" : "Put this guide back to the built-in text? Your changes to it are lost."))) return;
       const r = await call("POST", "/" + encodeURIComponent(g.id) + "/reset", {}).catch(() => null);
       if (!r || !r.ok) { say((r && r.data && r.data.detail) || "Could not reset the guide."); return; }
       if (g.custom && wanted === g.id) { wanted = "auto"; $("wb-image-model").value = "auto"; $("wb-image-model").dispatchEvent(new Event("change")); }
