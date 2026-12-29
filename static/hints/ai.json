@@ -101,6 +101,11 @@
           {"en": "Image prompt makes every message a picture to describe. Image prompt guides can be edited, added and reset.", "ru": "«Image prompt» делает из каждого сообщения описание картинки. Руководства в «Image prompt guides» можно менять."},
           {"warn": true, "en": "Hidden blocks are left out of the source material unless you ask for the secrets. Check before showing players.", "ru": "Скрытые блоки не берутся в материал, пока вы сами не попросите секреты. Проверьте перед показом игрокам."}
         ]},
+        {"title": {"en": "World style guide", "ru": "Руководство по стилю мира"}, "items": [
+          {"en": "“Scan the world” reads every entry with the AI and writes how your world sounds and looks. It can take a while.", "ru": "«Scan the world» читает все записи и описывает, как звучит и выглядит ваш мир. Это может занять время."},
+          {"en": "A new version waits beside the current one until you use it. You can edit, switch off or delete the guide.", "ru": "Новая версия ждёт рядом с текущей, пока вы её не примете. Руководство можно править, выключить и удалить."},
+          {"warn": true, "en": "“Include GM-only material” reads secrets too. Check the picture part before players see pictures made with it.", "ru": "«Include GM-only material» читает и секреты. Проверьте часть о картинках, прежде чем показывать их игрокам."}
+        ]},
         {"title": {"en": "Sources and Agent", "ru": "Источники и агент"}, "items": [
           {"en": "Sources chooses what the AI may read; pin or add items and retrieve evidence.", "ru": "«Sources» — что ИИ может читать; закрепляйте и добавляйте источники."},
           {"en": "Agent follows a goal and stages drafts for you to review.", "ru": "«Agent» выполняет цель и готовит черновики на проверку."},

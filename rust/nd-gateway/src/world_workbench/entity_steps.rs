@@ -61,11 +61,13 @@ fn clip(s: &str, n: usize) -> String {
 
 /// The world facts a request carries: a short brief for Small and Compact models, a sized one for Large
 pub(super) fn brief(db: &Connection, wid: i64, pid: i64, kind: &str, query: &str, tier: light::Tier, wide: bool, window: i64) -> String {
-    if tier == light::Tier::Large {
+    let large = tier == light::Tier::Large;
+    let facts = if large {
         super::create_ctx::brief_sized(db, wid, pid, kind, query, wide, window, 1)
     } else {
         super::create_ctx::brief_short(db, wid, pid, kind, query, 250)
-    }
+    };
+    facts + super::style_guide::writing_block(db, wid, !large).as_str()
 }
 
 /// Text without its hidden blocks (`[gmonly]`, `[for=…]`, `[reveal=…]`)

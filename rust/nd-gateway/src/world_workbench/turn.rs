@@ -69,7 +69,7 @@ pub(crate) fn ensure_table(db: &Connection) -> bool {
         has > 0 || db.execute_batch("ALTER TABLE ai_chat_turns ADD COLUMN sampling_json TEXT NOT NULL DEFAULT ''").is_ok()
     })
     // what a continuation needs: the request options (req_json), the turn it continues (parent_id), the question the turn is waiting on (ask_id), and what kind of turn it is
-    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'"), ("variants_json", "TEXT NOT NULL DEFAULT ''"), ("diag_json", "TEXT NOT NULL DEFAULT ''"), ("tier_note", "TEXT NOT NULL DEFAULT ''"), ("speed_note", "TEXT NOT NULL DEFAULT ''"), ("primary_json", "TEXT NOT NULL DEFAULT ''")].iter().all(|(name, ty)| {
+    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'"), ("variants_json", "TEXT NOT NULL DEFAULT ''"), ("diag_json", "TEXT NOT NULL DEFAULT ''"), ("tier_note", "TEXT NOT NULL DEFAULT ''"), ("speed_note", "TEXT NOT NULL DEFAULT ''"), ("primary_json", "TEXT NOT NULL DEFAULT ''"), ("style_note", "TEXT NOT NULL DEFAULT ''")].iter().all(|(name, ty)| {
         let has: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_chat_turns') WHERE name=?1", [name], |r| r.get(0)).unwrap_or(1);
         has > 0 || db.execute_batch(&format!("ALTER TABLE ai_chat_turns ADD COLUMN {name} {ty}")).is_ok()
     })
@@ -485,6 +485,8 @@ struct Progress {
     tier_note: String,
     /// the image-prompt guide the answer is written with
     image: Option<super::image_guides::Pick>,
+    /// which parts of the world style guide the answer was written with ("writing", "image", "writing,image")
+    style: String,
     /// what became of the tagged entities
     primary: super::primary::Report,
     /// the model's tier, and whether the output cap covers the answer alone: sent with every request of the turn
@@ -549,6 +551,9 @@ impl Progress {
         }
         if let Some(pick) = &self.image {
             m["image_guide"] = json!(pick);
+        }
+        if !self.style.is_empty() {
+            m["style_guide"] = json!(self.style);
         }
         if !self.primary.is_empty() {
             m["primary"] = json!(self.primary);
@@ -617,8 +622,8 @@ impl Progress {
         }
         let _ = db.execute_batch("BEGIN IMMEDIATE");
         let updated = db.execute(
-            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10, variants_json=?11, diag_json=?12, tier_note=?13, speed_note=?14, primary_json=?15 WHERE id=?9 AND status='running'",
-            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0), nd_render::py_dumps_compact(&Value::Array(self.variants.clone())), if self.diag.is_empty() { String::new() } else { json!(self.diag).to_string() }, self.tier_note, self.speed_line(), if self.primary.is_empty() { String::new() } else { json!(self.primary).to_string() }],
+            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10, variants_json=?11, diag_json=?12, tier_note=?13, speed_note=?14, primary_json=?15, style_note=?16 WHERE id=?9 AND status='running'",
+            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0), nd_render::py_dumps_compact(&Value::Array(self.variants.clone())), if self.diag.is_empty() { String::new() } else { json!(self.diag).to_string() }, self.tier_note, self.speed_line(), if self.primary.is_empty() { String::new() } else { json!(self.primary).to_string() }, self.style],
         ).unwrap_or(0);
         if updated > 0 && !self.silent {
             put_message(db, self.cid, self.tid, Some(msg));
@@ -739,7 +744,7 @@ async fn collect_once(cfg: &Config, db: &Db, body: &Map<String, Value>, p: &mut 
 async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
     let Some(conn) = crate::writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let mut p = Progress { tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), image: None, primary: Default::default(), tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None };
+    let mut p = Progress { tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), image: None, style: String::new(), primary: Default::default(), tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None };
     let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
     match result {
         // one tab was rewritten: it replaces its slot in the turn it came from, and this turn leaves no message
@@ -1007,6 +1012,14 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     }
     let (mut system, mut contract) = page_text(req);
     let mut variant_line = String::new();
+    // the world style guide: the writing one with the rules of the conversation (the same every turn, so the prompt cache holds), the picture one below
+    let style_short = {
+        let profile = backend.as_ref().and_then(|b| crate::model_profile::active(&b.per_model, &model));
+        super::image_guides::short_form(&req.light, caps.short_instructions, profile, &crate::model_profile::detected(&model), variant.as_deref())
+    };
+    let writing_style = super::style_guide::writing_block(&db.c(), wid, style_short);
+    let image_style = if guide.is_some() { super::style_guide::image_block(&db.c(), wid, style_short) } else { String::new() };
+    p.style = [(!writing_style.is_empty()).then_some("writing"), (!image_style.is_empty()).then_some("image")].into_iter().flatten().collect::<Vec<_>>().join(",");
     if req.regen_slot > 0 {
         // a rewrite of one tab: the earlier takes are named so the new one goes a different way
         let seen = req.messages.iter().rev().find_map(|m| m.get("variants").and_then(Value::as_array)).map(|vs| variants_note(vs, 600)).unwrap_or_default();
@@ -1043,6 +1056,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // (WB-18) what the GM decided once for this project: followed, and never asked again
     let prefs = super::settings::project_prefs(&db.c(), wid, pid);
     system.push_str(&super::settings::prefs_text(&prefs));
+    system.push_str(&writing_style);
     // (WB-25) a hint preset ("a safe choice", "short") is sent for every take; take 1 is an ordinary answer, so its hint goes into its own prompt, and so does a rewrite's
     if let Some(h) = req.variant_hints.first().filter(|h| !h.is_empty()) {
         if req.regen_slot > 0 {
@@ -1060,6 +1074,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         Output::Answer => {
             if let Some((g, short)) = &guide {
                 contract.push_str(&super::image_guides::instructions(g, *short));
+                contract.push_str(&image_style);
             }
         }
         Output::EntityText => {
@@ -1084,6 +1099,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let picture_too = guide.as_ref().filter(|_| matches!(output, Output::Draft | Output::EntityText));
     if let Some((g, short)) = picture_too {
         contract.push_str(&super::image_guides::alongside(g, *short));
+        contract.push_str(&image_style);
     }
     // (SM-23) from here on the system prompt is material (summaries of this chat); what is before it are rules
     p.rules = system.clone();
@@ -2202,6 +2218,7 @@ struct Row {
     diag: Vec<String>,
     tier_note: String,
     speed_note: String,
+    style_note: String,
     /// the request as it was saved: the image guide is read from it
     image: Option<super::image_guides::Pick>,
     primary: Value,
@@ -2231,9 +2248,9 @@ fn ask_value(db: &Connection, ask_id: i64) -> Option<Value> {
 
 fn load(db: &Connection, wid: i64, pid: i64, tid: i64) -> Option<Row> {
     db.query_row(
-        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json, diag_json, tier_note, speed_note, req_json, primary_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
+        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json, diag_json, tier_note, speed_note, req_json, primary_json, style_note FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
         params![tid, pid, wid],
-        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), diag: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(15)?).unwrap_or_default(), tier_note: r.get(16)?, speed_note: r.get(17)?, image: serde_json::from_str::<Value>(&r.get::<_, String>(18).unwrap_or_default()).ok().and_then(|v| serde_json::from_value(v["image"].clone()).ok()), primary: serde_json::from_str(&r.get::<_, String>(19).unwrap_or_default()).unwrap_or(Value::Null) }),
+        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), diag: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(15)?).unwrap_or_default(), tier_note: r.get(16)?, speed_note: r.get(17)?, style_note: r.get(20)?, image: serde_json::from_str::<Value>(&r.get::<_, String>(18).unwrap_or_default()).ok().and_then(|v| serde_json::from_value(v["image"].clone()).ok()), primary: serde_json::from_str(&r.get::<_, String>(19).unwrap_or_default()).unwrap_or(Value::Null) }),
     ).optional().ok().flatten()
 }
 
@@ -2265,6 +2282,7 @@ fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize, known_va
         if !row.tier_note.is_empty() { m["model_tier"] = json!(row.tier_note); }
         if !row.speed_note.is_empty() { m["speed"] = json!(row.speed_note); }
         if let Some(pick) = &row.image { m["image_guide"] = json!(pick); }
+        if !row.style_note.is_empty() { m["style_guide"] = json!(row.style_note); }
         if !row.primary.is_null() { m["primary"] = row.primary.clone(); }
         if !row.error.is_empty() {
             m["error"] = json!(row.error);

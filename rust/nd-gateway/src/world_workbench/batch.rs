@@ -171,7 +171,7 @@ pub(crate) fn temperature_for(k: usize) -> f64 {
 fn request_for(db: &Connection, wid: i64, pid: i64, p: &Params, k: usize, group: usize, wide: bool, made: &[(String, String)], kinds: &[String]) -> String {
     let hint = if p.kind.is_empty() { super::create_ctx::kind_hint_of(db, wid, &p.brief).unwrap_or_default() } else { p.kind.clone() };
     let world = if wide { super::create_ctx::brief_sized(db, wid, pid, &hint, &p.brief, true, 0, 1) } else { super::create_ctx::brief(db, wid, pid, &hint, &p.brief, BATCH_BRIEF_TOKENS) };
-    let prefs = super::settings::prefs_text(&super::settings::project_prefs(db, wid, pid));
+    let prefs = super::settings::prefs_text(&super::settings::project_prefs(db, wid, pid)) + super::style_guide::writing_block(db, wid, !wide).as_str();
     let earlier = if made.is_empty() { String::new() } else {
         format!("\nALREADY MADE IN THIS BATCH (do not reuse a name or the same idea):\n{}\n", made.iter().map(|(n, s)| format!("- {n}: {}", s.chars().take(EARLIER_SUMMARY_CHARS).collect::<String>())).collect::<Vec<_>>().join("\n"))
     };

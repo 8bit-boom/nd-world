@@ -58,6 +58,7 @@ pub(crate) mod put;
 pub(crate) mod think;
 mod web;
 mod image_guides;
+pub(crate) mod style_guide;
 mod primary;
 
 enum Route {
@@ -161,6 +162,8 @@ enum Route {
     EntityDraftApply(i64, i64),
     EntityDraftUnsave(i64, i64),
     EntityDraftRebase(i64, i64),
+    StyleGuide(i64),
+    StyleGuideAct(i64, &'static str),
     ImageGuides(i64),
     ImageGuideReset(i64, String),
     TagEntities(i64),
@@ -199,6 +202,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "entity-drafts", did, "answers"]) => Some(Route::EntityDraftAnswers(num(pid)?, num(did)?)),
         ("POST", [pid, "entity-drafts", did, "idea"]) => Some(Route::EntityDraftIdea(num(pid)?, num(did)?)),
         ("GET", [pid, "think-levels"]) => Some(Route::ThinkLevels(num(pid)?)),
+        ("GET", [pid, "style-guide"]) => Some(Route::StyleGuide(num(pid)?)),
+        ("POST", [pid, "style-guide", act]) => Some(Route::StyleGuideAct(num(pid)?, ["scan", "stop", "resume", "accept", "discard", "save", "delete"].into_iter().find(|a| a == act)?)),
         ("GET" | "POST", [pid, "image-guides"]) => Some(Route::ImageGuides(num(pid)?)),
         ("POST", [pid, "image-guides", gid, "reset"]) if !gid.is_empty() && gid.len() <= 40 && gid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') => Some(Route::ImageGuideReset(num(pid)?, gid.to_string())),
         ("GET" | "POST", [pid, "wb-settings"]) => Some(Route::WbSettings(num(pid)?)),
@@ -2168,7 +2173,7 @@ fn list_jobs(db: &Connection, wid: i64, pid: i64) -> Value {
     let mut out = Vec::new();
     let mut st = match db.prepare(
         "SELECT id, playbook, status, plan_json, result_json, error, created_at, updated_at
-         FROM ai_project_jobs WHERE project_id=?1 AND world_id=?2 AND (playbook<>'entity_step' OR status IN ('error','failed')) ORDER BY id DESC",
+         FROM ai_project_jobs WHERE project_id=?1 AND world_id=?2 AND playbook<>'style_guide' AND (playbook<>'entity_step' OR status IN ('error','failed')) ORDER BY id DESC",
     ) {
         Ok(st) => st,
         Err(_) => return json!({"ok": true, "jobs": out}),
@@ -2762,6 +2767,17 @@ fn blocking(
         Route::TagEntities(pid) | Route::ChatPrimary(pid, _) if !project_exists(&db, wid, pid) => detail(StatusCode::NOT_FOUND, "No such project in this world"),
         Route::TagEntities(_) => primary::search(&db, wid, &crate::pages::query_param(uri, "q").unwrap_or_default()),
         Route::ChatPrimary(pid, cid) => primary::save_route(&db, wid, pid, cid, &input),
+        Route::StyleGuide(pid) | Route::StyleGuideAct(pid, _) if !project_exists(&db, wid, pid) => detail(StatusCode::NOT_FOUND, "No such project in this world"),
+        Route::StyleGuide(_) => style_guide::status(&db, wid),
+        Route::StyleGuideAct(pid, act) => match act {
+            "scan" => style_guide::scan(cfg, &db, wid, pid, &input, crate::i18n::reply_language_line(headers)),
+            "stop" => style_guide::stop(&db, wid),
+            "resume" => style_guide::resume(cfg, &db, wid, pid),
+            "accept" => style_guide::accept(&db, wid, &input),
+            "discard" => style_guide::discard(&db, wid),
+            "save" => style_guide::save(&db, wid, &input),
+            _ => style_guide::delete(&db, wid),
+        },
         Route::ImageGuides(_) if method == Method::GET => image_guides::list(&db),
         Route::ImageGuides(_) => image_guides::save(&db, &input),
         Route::ImageGuideReset(_, gid) => image_guides::reset(&db, &gid),

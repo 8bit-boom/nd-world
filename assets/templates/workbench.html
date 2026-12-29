@@ -197,6 +197,54 @@
         <div class="wb-ig-sources" id="wb-ig-sources"></div>
       </div>
     </details>
+    <details class="wb-opts" id="wb-sg">
+      <summary>World style guide <span class="wb-opts-state" id="wb-sg-state"></span></summary>
+      <div class="wb-ig-body">
+        <p class="wb-ig-state">The AI reads the whole world and writes down how it sounds and looks. Guidance for answers and pictures, not facts.</p>
+        <label class="wb-think-keep"><input type="checkbox" id="wb-sg-gm"> Include GM-only material</label>
+        <p class="wb-sg-warn" id="wb-sg-gm-warn" hidden>Picture guidelines may show in pictures players see. Read them before you switch them on.</p>
+        <div class="wb-opts-actions">
+          <button type="button" class="wb-ask-first" id="wb-sg-scan">Scan the world</button>
+          <button type="button" class="wb-ask-first" id="wb-sg-stop" hidden>Stop</button>
+          <button type="button" class="wb-ask-first" id="wb-sg-resume" hidden>Continue</button>
+        </div>
+        <p class="wb-ig-msg" id="wb-sg-progress" role="status" aria-live="polite"></p>
+        <div class="wb-sg-current" id="wb-sg-current" hidden>
+          <p class="wb-ig-state" id="wb-sg-made"></p>
+          <p class="wb-ig-state" id="wb-sg-changes" hidden></p>
+          <p class="wb-ig-state" id="wb-sg-report" hidden></p>
+          <p class="wb-ig-state" id="wb-sg-new-report" hidden></p>
+          <p class="wb-sg-warn" id="wb-sg-new-gm" hidden>The new version was made with GM-only material.</p>
+        <div class="wb-sg-half">
+          <label class="wb-think-keep"><input type="checkbox" id="wb-sg-writing-on"> Use for writing</label>
+          <div class="wb-sg-pair">
+            <label class="wb-ig-field">Current <textarea id="wb-sg-writing" rows="8" maxlength="1800" data-i18n-skip></textarea></label>
+            <label class="wb-ig-field" id="wb-sg-writing-new-wrap" hidden>New version <textarea id="wb-sg-writing-new" rows="8" readonly data-i18n-skip></textarea></label>
+          </div>
+          <details class="wb-sg-short" id="wb-sg-writing-short-wrap" hidden><summary>What small AI models get</summary><p id="wb-sg-writing-short" data-i18n-skip></p></details>
+        </div>
+        <div class="wb-sg-half">
+          <label class="wb-think-keep"><input type="checkbox" id="wb-sg-image-on"> Use for pictures</label>
+          <div class="wb-sg-pair">
+            <label class="wb-ig-field">Current <textarea id="wb-sg-image" rows="8" maxlength="1800" data-i18n-skip></textarea></label>
+            <label class="wb-ig-field" id="wb-sg-image-new-wrap" hidden>New version <textarea id="wb-sg-image-new" rows="8" readonly data-i18n-skip></textarea></label>
+          </div>
+          <details class="wb-sg-short" id="wb-sg-image-short-wrap" hidden><summary>What small AI models get</summary><p id="wb-sg-image-short" data-i18n-skip></p></details>
+        </div>
+          <div class="wb-opts-actions" id="wb-sg-new-actions" hidden>
+            <button type="button" class="wb-ask-first" id="wb-sg-accept">Use the new version</button>
+            <button type="button" class="wb-ask-first" id="wb-sg-accept-writing">Use the new writing part</button>
+            <button type="button" class="wb-ask-first" id="wb-sg-accept-image">Use the new picture part</button>
+            <button type="button" class="wb-ask-first" id="wb-sg-discard">Throw the new version away</button>
+          </div>
+          <div class="wb-opts-actions">
+            <button type="button" class="wb-ask-first" id="wb-sg-save">Save edits</button>
+            <button type="button" class="wb-ask-first" id="wb-sg-delete" hidden>Delete guide</button>
+          </div>
+        </div>
+        <p class="wb-ig-msg" id="wb-sg-msg" role="status" aria-live="polite"></p>
+      </div>
+    </details>
     <details id="wb-sampling" class="wb-sampling">
       <summary>🎛 Sampling &amp; scripts <span id="wb-s-sum" class="wb-sub"></span></summary>
       <p class="wb-sub" style="margin:.3rem 0">Empty = the next layer: the model profile's recommendation when the model has one (and it is on), else your Settings values, else the model's default. Values here replace the profile. Saved for this project on the server, so it applies on every device and to answers written in the background. Extract passes of a Deep read keep a low temperature (0.2) unless you set one here.</p>
@@ -294,6 +342,7 @@ const WB_WORLD_ID = {{ (world.id if world else 0) | tojson }};</script>
 <script src="/static/js/workbench-entities-ideas.js?v={{ asset_v('js/workbench-entities-ideas.js') }}"></script>
 <script src="/static/js/workbench-entities-edit.js?v={{ asset_v('js/workbench-entities-edit.js') }}"></script>
 <script src="/static/js/workbench-entities-ui.js?v={{ asset_v('js/workbench-entities-ui.js') }}"></script>
+<script src="/static/js/workbench-style.js?v={{ asset_v('js/workbench-style.js') }}"></script>
 <script src="/static/js/workbench-image.js?v={{ asset_v('js/workbench-image.js') }}"></script>
 <script src="/static/js/workbench-tags.js?v={{ asset_v('js/workbench-tags.js') }}"></script>
 <script src="/static/js/workbench-chat.js?v={{ asset_v('js/workbench-chat.js') }}"></script>

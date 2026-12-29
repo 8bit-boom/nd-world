@@ -578,6 +578,14 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
             updated_at INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS ix_ai_project_sources_project ON ai_project_sources(project_id, included, pinned, sort);
+        CREATE TABLE IF NOT EXISTS ai_style_guides (
+            world_id INTEGER PRIMARY KEY,
+            data_json TEXT NOT NULL DEFAULT '',
+            pending_json TEXT NOT NULL DEFAULT '',
+            writing_on INTEGER NOT NULL DEFAULT 0,
+            image_on INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        );
         CREATE TABLE IF NOT EXISTS ai_image_guides (
             id TEXT PRIMARY KEY,
             data_json TEXT NOT NULL,
@@ -2000,7 +2008,7 @@ pub fn sweep_interrupted(cfg: &Config) {
     }
     // (WB-24) a batch job the restart stopped keeps its finished drafts; Continue makes the rest
     if let Ok(n) = db.execute(
-        "UPDATE ai_project_jobs SET status='interrupted', error='Stopped by a server restart. Continue to make the rest.', updated_at=strftime('%s','now') WHERE status='running' AND playbook IN ('create_batch','long_text')",
+        "UPDATE ai_project_jobs SET status='interrupted', error='Stopped by a server restart. Continue to make the rest.', updated_at=strftime('%s','now') WHERE status='running' AND playbook IN ('create_batch','long_text','style_guide')",
         [],
     ) {
         if n > 0 {

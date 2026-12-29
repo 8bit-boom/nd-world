@@ -299,7 +299,7 @@ pub(crate) fn suggest(cfg: &Config, db: &rusqlite::Connection, wid: i64, pid: i6
         .or_else(|| draft.get("kind").and_then(Value::as_str).and_then(|k| super::normalize_entity_kind(db, wid, k))).unwrap_or_default();
     let about = format!("{} {}", clip(draft.get("summary"), 600), clip(draft.get("body"), 1200));
     let (wide, window) = brief_size(db, wid, pid, input);
-    let brief = super::create_ctx::brief_sized(db, wid, pid, &kind, about.trim(), wide, window, 2);
+    let brief = super::create_ctx::brief_sized(db, wid, pid, &kind, about.trim(), wide, window, 2) + super::style_guide::writing_block(db, wid, !wide).as_str();
     let mut known = String::new();
     for (k, cap) in [("name", 200), ("summary", 400), ("body", 1200)] { if k == field { continue; } let t = clip(draft.get(k), cap); if !t.is_empty() { known.push_str(&format!("{k}: {t}\n")); } }
     let script = match style.as_str() { "latin" => "Write them in the Latin alphabet.", "cyrillic" => "Write them in Cyrillic.", "both" => "Mix both: some in the Latin alphabet, some in Cyrillic.", _ => "Write them in the language and voice of the world's existing names." };

@@ -225,7 +225,7 @@ fn memory_block(st: &State, of: &[usize]) -> String {
 fn base_request(db: &Connection, wid: i64, pid: i64, p: &Params, st: &State) -> String {
     let hint = if p.kind.is_empty() { super::create_ctx::kind_hint_of(db, wid, &p.request).unwrap_or_default() } else { p.kind.clone() };
     let world = super::create_ctx::brief(db, wid, pid, &hint, &p.request, SECTION_BRIEF_TOKENS);
-    let prefs = super::settings::prefs_text(&super::settings::project_prefs(db, wid, pid));
+    let prefs = super::settings::prefs_text(&super::settings::project_prefs(db, wid, pid)) + super::style_guide::writing_block(db, wid, p.tier() != super::light::Tier::Large).as_str();
     let total = st.outline.len();
     let outline = st.outline.iter().enumerate().map(|(i, h)| format!("{}. {h}", i + 1)).collect::<Vec<_>>().join("\n");
     let layout = super::paste::skeleton(if p.kind.is_empty() { &p.request } else { &p.kind }, super::tune::is_russian(&p.request), 0);

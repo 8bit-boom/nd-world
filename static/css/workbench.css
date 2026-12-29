@@ -622,6 +622,14 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-ig-state,.wb-ig-msg{margin:0;font-size:.76rem;color:var(--text-dim)}
 .wb-ig-sources{font-size:.74rem;color:var(--text-dim);overflow-wrap:anywhere}
 .wb-ig-sources p{margin:.2rem 0}
+.wb-sg-current{display:flex;flex-direction:column;gap:.5rem;min-width:0}
+.wb-sg-half{display:flex;flex-direction:column;gap:.25rem;min-width:0}
+.wb-sg-pair{display:flex;flex-wrap:wrap;gap:.5rem}
+.wb-sg-pair>.wb-ig-field{flex:1 1 16rem;min-width:0}
+.wb-sg-pair>[hidden]{display:none}
+.wb-sg-warn{margin:0;font-size:.76rem;color:var(--text);border-left:3px solid var(--accent);padding-left:.4rem}
+.wb-sg-short{font-size:.76rem;color:var(--text-dim)}
+.wb-sg-short p{white-space:pre-wrap;overflow-wrap:anywhere;margin:.2rem 0}
 
 /* tagged entries (workbench-tags.js) */
 .wb-tags{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center;margin-top:.4rem;font-size:.78rem}

@@ -188,6 +188,8 @@
       }
       const guideNote = m.image_guide && root.wbImage ? root.wbImage.note(m.image_guide) : null;
       if (guideNote) wrap.appendChild(guideNote);
+      const styleNote = m.style_guide && root.wbStyle ? root.wbStyle.note(m.style_guide) : null;
+      if (styleNote) wrap.appendChild(styleNote);
       const primaryNote = m.primary && root.wbTags ? root.wbTags.note(m.primary) : null;
       if (primaryNote) wrap.appendChild(primaryNote);
       const nomore = Array.isArray(m.ask_diag) ? m.ask_diag.find((x) => /^No more questions needed/.test(x)) : "";
@@ -1172,6 +1174,7 @@
     } catch (e) { /* optional */ }
     restoreOpts();
     if (root.wbImage) root.wbImage.load(pid);
+    if (root.wbStyle) root.wbStyle.load(pid);
     if (!pid) return;
     const first = await loadList(chatId || undefined);
     await open(chatId || first);
