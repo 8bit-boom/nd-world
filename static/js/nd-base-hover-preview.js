@@ -5,6 +5,14 @@
 // search results, quick links, entity bodies — and on links added to the
 // DOM later by other scripts (e.g. index.html's quick-link drag&drop),
 // with no per-template wiring needed.
+// A name or a summary with its inline Markdown shown (the server's md_line filter, for what scripts draw): safe HTML, links as their label only.
+window.ndMdLine = function (s) {
+  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&#34;').replace(/'/g,'&#39;')
+    .replace(/\[\[(?:[^\]|]*\|)?([^\]]+)\]\]/g, '$1').replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, '$1')
+    .replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*([^*\s](?:[^*]*[^*\s])?)\*/g, '<em>$1</em>').replace(/~~([^~]+)~~/g, '<del>$1</del>');
+};
+
 (function(){
   var cfg = { enabled: false, delayMs: 5000, hideDelayMs: 400, widthPx: 340, maxHeightPx: 420 };
   var hoverTimer = null;
@@ -65,8 +73,8 @@
       ((data.thumb_url || data.image_url) ? '<img src="' + esc(data.thumb_url || data.image_url) + '" alt="" decoding="async"/>' : '') +
       '<span class="entity-kind">' + esc(data.kind_icon) + ' ' + esc(data.kind) + '</span>' +
       (data.subtype ? '<span class="entity-sub">' + esc(data.subtype) + '</span>' : '') +
-      '<h3>' + esc(data.name) + '</h3>' +
-      (data.summary ? '<p class="detail-summary">' + esc(data.summary) + '</p>' : '') +
+      '<h3>' + window.ndMdLine(data.name) + '</h3>' +
+      (data.summary ? '<p class="detail-summary">' + window.ndMdLine(data.summary) + '</p>' : '') +
       (data.tags && data.tags.length ? '<div class="tags">' + data.tags.map(t => '<span class="tag">' + esc(t) + '</span>').join('') + '</div>' : '') +
       (data.body_html ? '<div class="prose">' + data.body_html + '</div>' : '') +
       '<a class="hp-open-link" href="/entity/' + data.id + '">Open full page →</a>';

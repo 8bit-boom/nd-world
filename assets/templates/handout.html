@@ -48,8 +48,8 @@ body{background:#fff;color:#111;font-family:Georgia,'Times New Roman',serif;font
 <div class="handout">{% if screen and screen.paper %}<div class="nd-bg nd-bg--paper" aria-hidden="true">{% for i in screen.paper %}<i class="nd-bg-l nd-bg-l{{ i }}"></i>{% endfor %}<i class="nd-bg-o"></i></div>{% endif %}
   <div class="ho-kind">{{ item.entity.kind }}</div>
   {% if item.entity.image_url %}<img class="ho-img" src="{{ item.entity.image_url | display }}" alt=""/>{% endif %}
-  <div class="ho-name">{{ item.entity.name }}</div>
-  {% if item.entity.summary %}<div class="ho-summary">{{ item.entity.summary }}</div>{% endif %}
+  <div class="ho-name">{{ item.entity.name|md_line }}</div>
+  {% if item.entity.summary %}<div class="ho-summary">{{ item.entity.summary|md_line }}</div>{% endif %}
   <div class="ho-body">{{ item.body_html | safe }}</div>
 </div>
 {% endfor %}

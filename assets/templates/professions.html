@@ -151,7 +151,7 @@
     <div class="profession-card-body">
       <div class="profession-card-name">{{ e.name }}{% if tier == 'unsorted' %} <span class="tier-badge unsorted" title="Stored tier: {{ e.subtype or 'none' }} — edit it to one of standard / advanced / exceptional">{{ (e.subtype or 'no tier')|trim }}</span>{% endif %}</div>
       {% if e.summary %}
-      <div class="profession-card-summary">{{ e.summary }}</div>
+      <div class="profession-card-summary">{{ e.summary|md_line }}</div>
       {% endif %}
     </div>
     {% if can_edit(request) %}

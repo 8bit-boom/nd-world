@@ -170,7 +170,7 @@
         <td class="col-name">
           {% if e.image_url %}<img class="tbl-thumb" src="{{ e.image_url|thumb }}" alt="" loading="lazy"/>{% endif %}
           <div class="col-name-text">
-            <a href="{{ ('/entity/' + e.id|string)|wq }}">{{ e.name }}</a>
+            <a href="{{ ('/entity/' + e.id|string)|wq }}">{{ e.name|md_line }}</a>
             {% if e.subtype %}<span class="entity-sub">{{ e.subtype }}</span>{% endif %}
           </div>
         </td>
@@ -201,14 +201,14 @@
         <td class="col-cb"><input type="checkbox" class="row-cb" data-id="{{ e.id }}" data-name="{{ e.name }}"/></td>
         <td class="col-name">
           {% if e.image_url %}<img class="tbl-thumb" src="{{ e.image_url|thumb }}" alt="" loading="lazy"/>{% endif %}
-          <div class="col-name-text"><a href="/entity/{{ e.id }}">{{ e.name }}</a></div>
+          <div class="col-name-text"><a href="/entity/{{ e.id }}">{{ e.name|md_line }}</a></div>
         </td>
         {% if char_feat_folder %}
         <td class="col-rank">{{ st.get('Rank', '—') }}</td>
         {% elif kind == 'feat' %}
         <td class="col-type">{{ e.subtype or '—' }}</td>
         {% endif %}
-        <td>{{ e.summary or (e.body | entry_text | truncate(200, True, '…')) or '—' }}</td>
+        <td>{{ (e.summary or (e.body | entry_text | truncate(200, True, '…')) or '—') | md_line }}</td>
       </tr>
       {% endfor %}
       </tbody>
