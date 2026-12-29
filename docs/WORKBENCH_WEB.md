@@ -82,7 +82,8 @@ Do not publish a SearXNG with the limiter off to the internet.
   `nd-stats` blocks run only if *your message* asks for that kind of thing (drafts: the Create switch); otherwise they are shown as text. The chat never
   applies a draft by itself. The agent, once it has read the web, applies nothing automatically, stages or runs things only if the goal asks, and can
   read only addresses its own search returned or the goal names.
-* **What leaves the server:** search words and the addresses read.
+* **What leaves the server:** search words and the addresses read. SearXNG and Brave also get `site:` searches naming some allowed sites, and Tavily is
+  given the list of allowed domains to narrow its search.
   * Chat: the queries are written by a request that sees **only your own messages**, with `[gmonly]`, `[for=…]` and `[reveal=…]` blocks cut out. No passage,
     entity, note or attachment reaches it. If the model gives no usable query, your message itself (shortened) is searched.
   * Agent: it has read the world, so each query is checked: at most 12 words; no name of a hidden entity, no three words in a row of hidden text, no six
