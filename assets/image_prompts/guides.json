@@ -1,0 +1,216 @@
+{
+  "checked": "2026-12-29",
+  "guides": [
+    {
+      "id": "generic",
+      "name": "Any image model",
+      "aliases": [],
+      "cued": [],
+      "negative": false,
+      "short": "Plain English, one paragraph. Order: subject and action, setting, style or medium, lighting, colours, composition. Words that must appear in the picture go in \"quotes\".",
+      "full": "Plain descriptive English, one or two paragraphs. Lead with the subject and what it does, then the setting, the style or medium, lighting, colour palette, camera or composition. Name concrete visual details; avoid story, motives and abstract words. Words that must appear in the picture go in \"quotes\", with where they are.",
+      "template": "<subject and action>, <setting>. <style or medium>, <lighting>, <colours>, <composition>.",
+      "verified": "nd-world's own neutral default; not tied to one model's documentation.",
+      "unverified": "",
+      "sources": []
+    },
+    {
+      "id": "krea-2",
+      "name": "Krea 2 (Turbo / Raw)",
+      "aliases": ["krea", "крея", "креа", "крею", "креи", "крее"],
+      "cued": [],
+      "negative": false,
+      "short": "Plain English prose, one paragraph; no tag lists, weights or JSON. Order: subject and action, setting, style or medium, lighting, colours, composition. Words to appear in the picture go in \"quotes\". Do not add objects or characters the GM did not imply.",
+      "full": "Natural-language prose in one paragraph; long, detailed prompts work best. No tag lists, weights, JSON or markdown. Cover subject and action, setting, style or medium, lighting, colour palette, composition and camera framing. Keep the medium the GM named. Words to appear in the picture go in \"quotes\". Do not add objects, characters or animals the GM did not imply; if the request is already detailed, only polish it.",
+      "template": "<subject and action>, <setting>. <style or medium>, <lighting>, <colour palette>, <composition and camera>.",
+      "verified": "Krea's prompting notes: natural language, long prompts best, quoted text. Turbo runs at 8 steps with CFG 0, so a negative prompt has no effect.",
+      "unverified": "Negative-prompt behaviour of Krea 2 Raw; languages other than English.",
+      "sources": [
+        {"url": "https://github.com/krea-ai/krea-2/blob/main/docs/prompting.md", "note": "official prompting notes (read 2026-12-29, as a summary)"},
+        {"url": "https://github.com/krea-ai/krea-2/blob/main/docs/expansion.txt", "note": "official prompt-expansion instructions (read 2026-12-29, as a summary)"},
+        {"url": "https://huggingface.co/krea/Krea-2-Turbo", "note": "model card: steps 8, guidance 0.0 (read 2026-12-29)"}
+      ]
+    },
+    {
+      "id": "moss-image",
+      "name": "MOSS-Image",
+      "aliases": ["moss image", "mossimage", "moss model", "moss prompt", "мосс имейдж", "мосс имидж", "для мосс"],
+      "cued": [],
+      "negative": true,
+      "negative_default": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
+      "short": "English prose: describe each object and where it is. (Tags also work, in the order quality, character, series, artist, general.) Words in the picture go in \"quotes\", with line breaks where wanted.",
+      "full": "English prose is recommended (Chinese also works); long prompts are fine. Describe each object, its position and size, then style and lighting. Tag lists are also accepted, in the order Quality, Score, Meta, Year, Character, Series, Artist, General. Words in the picture go in \"quotes\"; put line breaks inside them where wanted. It can also take a JSON layout with boxes: write one only if the GM asks for a layout.",
+      "template": "<scene and style>. <object 1, where>. <object 2, where>. Text: \"<words>\" on <surface>.",
+      "verified": "User guide: natural language, tags or JSON layouts; English recommended; negative tags recommended; CFG 3 to 6 and 50 or more steps; text prompts up to 4K tokens.",
+      "unverified": "How well long Russian text renders.",
+      "sources": [
+        {"url": "https://github.com/OpenMOSS/MOSS-Image/blob/main/USERGUIDE.md", "note": "official user guide (read 2026-12-29)"},
+        {"url": "https://github.com/OpenMOSS/MOSS-Image", "note": "official README (read 2026-12-29)"},
+        {"url": "https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT", "note": "model card (read 2026-12-29)"}
+      ]
+    },
+    {
+      "id": "anima",
+      "name": "Anima",
+      "aliases": ["anima turbo", "anima base", "anima aesthetic", "anima prompt"],
+      "cued": ["anima", "анима", "аниму", "анимы"],
+      "negative": true,
+      "negative_default": "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration",
+      "short": "Lowercase Danbooru-style tags with spaces (not underscores), order: quality, safety, count (1girl, 1boy...), character, series, artist (written @name), general tags. Then 2 sentences of plain English. Example start: masterpiece, best quality, safe, 1girl,",
+      "full": "Lowercase Danbooru-style tags with spaces (only score_ tags keep underscores), mixed with plain English. Order: quality/year/safety tags, count (1girl, 1boy...), character, series, artist written as @name, general tags. Quality: masterpiece, best quality (or score_9, score_8). Safety: safe unless the GM asks otherwise. Prose needs at least two sentences. The model does not know this world's characters: name them, then describe their appearance, each one separately. Only very short text renders.",
+      "template": "masterpiece, best quality, safe, <count>, <character>, <tags>. <two sentences about the scene>",
+      "verified": "Model card: tag order, @ for artists, both quality tag sets, safety tags, recommended negative prompt, weak long text. Base/Aesthetic use CFG 4 to 5; Turbo uses CFG 1.",
+      "unverified": "Languages other than English. With Turbo at CFG 1 the negative prompt is expected to have no effect (our inference).",
+      "sources": [
+        {"url": "https://huggingface.co/circlestone-labs/Anima", "note": "model card (read 2026-12-29)"}
+      ]
+    },
+    {
+      "id": "flux-2",
+      "name": "FLUX.2",
+      "aliases": ["flux 2", "flux 1", "flux dev", "flux klein", "flux schnell", "flux pro", "flux kontext", "флюкс", "флюкса", "флюксу", "флакс"],
+      "cued": ["flux"],
+      "negative": false,
+      "short": "Plain English sentences. Order: subject, action, style, context; the most important first. No negatives: say what should be there. Words in the picture go in \"quotes\", with where they are.",
+      "full": "Plain descriptive prose, not keyword lists. Order: subject, action, style, context; put the most important first. Add lighting, camera or lens and composition. No negative prompt and no \"no ...\": describe what should be there (\"sharp focus\", \"empty street\"). Words in the picture go in \"quotes\", with where and in what lettering. A colour may be a hex code tied to one object (\"the cloak is #8B0000\").",
+      "template": "<subject> <action>, <style>, <context>, <lighting and camera>.",
+      "verified": "Black Forest Labs guide: order, no negative prompts, quoted text, hex colours tied to objects, prose for klein. Read only through web search excerpts (docs.bfl.ai was not reachable).",
+      "unverified": "Word-count ranges; FLUX.2 [dev] benefits from prompt upsampling (official README), which a local setup may do on its own.",
+      "sources": [
+        {"url": "https://docs.bfl.ai/guides/prompting_guide_flux2", "note": "vendor guide (search excerpts, 2026-12-29; page not opened)"},
+        {"url": "https://github.com/black-forest-labs/flux2", "note": "official README (read 2026-12-29)"},
+        {"url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B", "note": "model card: 4 steps, distilled (read 2026-12-29)"}
+      ]
+    },
+    {
+      "id": "flux-3",
+      "name": "FLUX 3 (Image, Klein)",
+      "aliases": ["flux 3", "флюкс 3"],
+      "cued": [],
+      "negative": false,
+      "short": "Plain English sentences describing the whole scene, subject first. No negatives: say what should be there. Words in the picture go in \"quotes\", with where they are.",
+      "full": "A full scene caption in plain sentences: image type, subject (first, and specific), setting, feel, lighting, style. Most scenes need 30 to 80 words; complex ones more. No negative prompt: describe what should be there. Words in the picture go in \"quotes\" with the exact capitals and where they sit. Write bounding boxes only if the GM asks for a layout.",
+      "template": "<image type> of <subject>, <action>. <setting>. <style and lighting>.",
+      "verified": "Klein model card: always a full scene caption (it is trained on captions; an upsampler is recommended), 16 steps distilled. Length, quoting and no negative field come from BFL's docs, read only through search excerpts.",
+      "unverified": "Vendor pages were not reachable (bfl.ai, docs.bfl.ai); languages; box coordinate format (sources disagree).",
+      "sources": [
+        {"url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy", "note": "model card (read 2026-12-29)"},
+        {"url": "https://docs.us.bfl.ai/guides/prompting_unified_basics", "note": "vendor guide (search excerpts, 2026-12-29; page not opened)"},
+        {"url": "https://bfl.ai/blog/flux-3-image-klein", "note": "release post, 2026-10-15 (search excerpt; page not opened)"}
+      ]
+    },
+    {
+      "id": "z-image-turbo",
+      "name": "Z-Image Turbo",
+      "aliases": ["z image", "zimage", "z image turbo", "zimage turbo", "з имейдж", "з имидж", "зет имейдж", "зет имидж", "z имейдж"],
+      "cued": [],
+      "negative": false,
+      "short": "One long, concrete description: subject, clothing, pose, setting, lighting, background. Words in the picture go in \"quotes\" (English or Chinese). No negatives.",
+      "full": "A long, concrete, literal description: subject, clothing and accessories, pose and expression, setting, lighting, colour palette, depth of field, background. Words in the picture go in \"quotes\" (English and Chinese render well). No negative prompt and no \"no ...\" phrases: describe what should be there.",
+      "template": "<subject, clothing, pose, expression>, <setting>, <lighting>, <colours>, <focus and background>.",
+      "verified": "Model card: distilled, 8 steps, guidance 0, no negative prompting, strong English and Chinese text.",
+      "unverified": "Languages other than English and Chinese.",
+      "sources": [
+        {"url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo", "note": "model card (read 2026-12-29)"}
+      ]
+    },
+    {
+      "id": "z-image",
+      "name": "Z-Image (base)",
+      "aliases": ["z image base", "zimage base"],
+      "cued": [],
+      "negative": true,
+      "negative_default": "",
+      "short": "One long, concrete description: subject, clothing, pose, setting, lighting, background. Words in the picture go in \"quotes\". Negative: only what must not appear.",
+      "full": "A long, concrete description: subject, clothing and accessories, pose and expression, setting, lighting, colour palette, depth of field, background. English or Chinese. Words in the picture go in \"quotes\". It follows negative prompts well: list only unwanted content there.",
+      "template": "<subject, clothing, pose, expression>, <setting>, <lighting>, <colours>, <focus and background>.",
+      "verified": "Model card: responds to negative prompting, guidance 3 to 5, 28 to 50 steps.",
+      "unverified": "Languages other than English and Chinese.",
+      "sources": [
+        {"url": "https://huggingface.co/Tongyi-MAI/Z-Image", "note": "model card (read 2026-12-29)"}
+      ]
+    },
+    {
+      "id": "chroma",
+      "name": "Chroma",
+      "aliases": ["chroma 1", "chroma hd", "chroma prompt"],
+      "cued": ["chroma", "хрома", "хрому", "хромы"],
+      "negative": true,
+      "negative_default": "low quality, ugly, unfinished, out of focus, deformed, disfigured, blurry, smudged",
+      "short": "Plain English descriptive sentences; name the style or medium. No weights like (word:1.4). Short negative list of flaws.",
+      "full": "Plain descriptive sentences (the model reads them with T5), naming the style or medium, subject, lighting, palette and composition. No weighting syntax. Booru-style tags can be mixed in for art styles. Use a short negative prompt of flaws.",
+      "template": "<style or medium> of <subject>, <setting>, <lighting>, <palette>, <composition>.",
+      "verified": "Model card examples: descriptive prompt plus a negative prompt, guidance 3, 40 steps.",
+      "unverified": "The official card gives no prompting advice. \"Sentences rather than tags, no weights\" and tag training come from third-party guides.",
+      "sources": [
+        {"url": "https://huggingface.co/lodestones/Chroma1-HD", "note": "model card (read 2026-12-29)"},
+        {"url": "https://civitai.com/ecosystems/chroma", "note": "third-party guidance (search excerpt, 2026-12-29)"}
+      ]
+    },
+    {
+      "id": "qwen-image",
+      "name": "Qwen-Image",
+      "aliases": ["qwen image", "qwenimage", "квен имейдж", "квен имидж"],
+      "cued": [],
+      "negative": true,
+      "negative_default": "low resolution, low quality, deformed limbs or fingers, oversaturated, waxy skin, blurry or distorted text",
+      "short": "Detailed English sentences: subject, setting, lighting, style. Every word to appear in the picture in \"quotes\", with its place.",
+      "full": "Detailed sentences (English or Chinese): subject, setting, lighting, style, layout. It renders long text: give every line to appear in \"quotes\" with its place, size and lettering. Negative prompt: list flaws.",
+      "template": "<subject>, <setting>, <lighting>, <style>. <where> reads \"<words>\".",
+      "verified": "Qwen-Image-2512 card and README: long detailed prompts, quoted text, English and Chinese, negative prompt with true CFG 4.",
+      "unverified": "Whether Qwen-Image 2.1 uses a negative prompt (its card says nothing).",
+      "sources": [
+        {"url": "https://huggingface.co/Qwen/Qwen-Image-2512", "note": "model card (read 2026-12-29)"},
+        {"url": "https://github.com/QwenLM/Qwen-Image", "note": "official README (read 2026-12-29)"},
+        {"url": "https://huggingface.co/Qwen/Qwen-Image-2.1", "note": "model card (read 2026-12-29)"}
+      ]
+    },
+    {
+      "id": "sdxl",
+      "name": "SDXL",
+      "aliases": ["sdxl", "sd xl", "stable diffusion", "stable diffusion xl", "стейбл диффужн"],
+      "cued": [],
+      "negative": true,
+      "negative_default": "blurry, low quality, deformed, extra fingers, watermark, text",
+      "short": "Short comma-separated phrases: subject, details, setting, style, lighting. Keep it compact. Ask for no lettering in the picture.",
+      "full": "Short comma-separated phrases, most important first: subject, details, setting, style, lighting, quality words. Keep it compact. It cannot render legible text, so do not ask for lettering. List flaws in the negative prompt.",
+      "template": "<subject>, <details>, <setting>, <style>, <lighting>",
+      "verified": "Model card: cannot render legible text; struggles with complex composition.",
+      "unverified": "The comma-phrase style, compact length and negative list are common practice, not stated on the card.",
+      "sources": [
+        {"url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0", "note": "model card (read 2026-12-29)"}
+      ]
+    },
+    {
+      "id": "illustrious",
+      "name": "Illustrious XL",
+      "aliases": ["illustrious xl", "illustriousxl", "ilxl", "иллюстриус"],
+      "cued": ["illustrious"],
+      "negative": true,
+      "negative_default": "worst quality, bad quality, jpeg artifacts, extra digits, bad anatomy",
+      "short": "Comma-separated Danbooru tags only: masterpiece, best quality, count (1girl, 1boy...), appearance, clothing, pose, framing (portrait, cowboy shot, full body), background, style.",
+      "full": "Comma-separated Danbooru-style tags: quality (masterpiece, best quality), count (1girl, 1boy...), appearance, clothing, pose, expression, one framing tag (portrait, upper body, cowboy shot, full body), background, then style tags (the model has no default style). Turn the world's characters into appearance tags; it does not know them.",
+      "template": "masterpiece, best quality, <count>, <appearance>, <clothing>, <pose>, <framing>, <background>, <style>",
+      "verified": "Early-release model card: Danbooru tags, quality scale, framing tags, negative examples, Euler a, 20 to 28 steps, CFG 5 to 7.5.",
+      "unverified": "Later versions (1.x, 2.0) accept more natural language; their user guide was not reachable.",
+      "sources": [
+        {"url": "https://huggingface.co/OnomaAIResearch/Illustrious-xl-early-release-v0", "note": "model card (read 2026-12-29)"}
+      ]
+    },
+    {
+      "id": "pony",
+      "name": "Pony Diffusion V6 XL",
+      "aliases": ["pony diffusion", "pony v6", "pony xl", "ponyxl", "пони диффужн"],
+      "cued": ["pony"],
+      "negative": false,
+      "short": "Start with exactly: score_9, score_8_up, score_7_up, score_6_up, score_5_up, score_4_up, then a source tag (source_anime, source_cartoon, source_furry), rating_safe, then comma tags.",
+      "full": "Start with exactly: score_9, score_8_up, score_7_up, score_6_up, score_5_up, score_4_up, then one source tag (source_anime, source_cartoon, source_furry, source_pony), then rating_safe unless the GM asks otherwise, then the description as tags or plain language.",
+      "template": "score_9, score_8_up, score_7_up, score_6_up, score_5_up, score_4_up, <source>, rating_safe, <description>",
+      "verified": "Model card (a mirror): score tag chain, source and rating tags, natural language or tags, usually no negative prompt, clip skip 2.",
+      "unverified": "Read from a Hugging Face mirror, not the author's Civitai page.",
+      "sources": [
+        {"url": "https://huggingface.co/LyliaEngine/Pony_Diffusion_V6_XL", "note": "mirror of the model card (read 2026-12-29)"}
+      ]
+    }
+  ]
+}

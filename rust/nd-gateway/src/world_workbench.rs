@@ -57,6 +57,7 @@ pub(crate) mod compact;
 pub(crate) mod put;
 pub(crate) mod think;
 mod web;
+mod image_guides;
 
 enum Route {
     DraftsFromText(i64),
@@ -159,6 +160,8 @@ enum Route {
     EntityDraftApply(i64, i64),
     EntityDraftUnsave(i64, i64),
     EntityDraftRebase(i64, i64),
+    ImageGuides(i64),
+    ImageGuideReset(i64, String),
 }
 
 fn num(s: &str) -> Option<i64> {
@@ -193,6 +196,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "entity-drafts", did, "answers"]) => Some(Route::EntityDraftAnswers(num(pid)?, num(did)?)),
         ("POST", [pid, "entity-drafts", did, "idea"]) => Some(Route::EntityDraftIdea(num(pid)?, num(did)?)),
         ("GET", [pid, "think-levels"]) => Some(Route::ThinkLevels(num(pid)?)),
+        ("GET" | "POST", [pid, "image-guides"]) => Some(Route::ImageGuides(num(pid)?)),
+        ("POST", [pid, "image-guides", gid, "reset"]) if !gid.is_empty() && gid.len() <= 40 && gid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') => Some(Route::ImageGuideReset(num(pid)?, gid.to_string())),
         ("GET" | "POST", [pid, "wb-settings"]) => Some(Route::WbSettings(num(pid)?)),
         ("POST", [pid, "duplicate"]) => Some(Route::Duplicate(num(pid)?)),
         ("GET", [pid, "sources"]) => Some(Route::List(num(pid)?)),
@@ -2422,12 +2427,13 @@ fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> V
 /// `evidence` filled to a TOKEN budget instead of a fixed count: `budget` = (max tokens, passages kept per source). Passages that repeat one already
 /// included (the same text in two sources, e.g. a note quoted in a recap) are dropped, and the list stops when the budget is spent.
 fn evidence_budget(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize, budget: Option<(usize, usize)>) -> Value {
-    evidence_page(db, wid, pid, query, limit, budget, 0, 0)
+    evidence_page(db, wid, pid, query, limit, budget, 0, 0, false)
 }
 
 /// The same, starting `offset` ranked sources down and numbering the citations from `label_base` + 1: a long question is read in pages ("deep read"), each page
 /// fitting the window, until `more` says the ranked sources are used up.
-fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize, budget: Option<(usize, usize)>, offset: usize, label_base: usize) -> Value {
+/// `open_only`: `[gmonly]`, `[for=]` and `[reveal=]` blocks are left out of what is read (an image prompt, whose picture players may see)
+fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize, budget: Option<(usize, usize)>, offset: usize, label_base: usize, open_only: bool) -> Value {
     let per_source = budget.map(|b| b.1.clamp(1, 4)).unwrap_or(2);
     ensure_world_groups(db, wid, pid);
     let mut st = match db.prepare(
@@ -2481,6 +2487,8 @@ fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize,
                     params![wid, pid, sid, index as i64, piece, *start as i64, end as i64, content_hash(piece), now]);
             }
         }
+        // after the chunk table, which keeps the source as it is
+        let pieces = if open_only { split_pieces(&without_hidden(&clean_text), 1200) } else { pieces };
         if terms.is_empty() {
             // no question words: each source's opening stands in
             candidates.push((pinned * 15 + 1, sid, title, kind, reference, pieces.into_iter().take(1).map(|(s, p)| (s, p, 0)).collect()));
@@ -2494,6 +2502,7 @@ fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize,
     if !terms.is_empty() {
         for group in groups_on.iter().filter(|g| policy_allows(db, wid, pid, g)) {
             for (kind, id, title, text) in world_corpus(db, wid, pid, group) {
+                let text = if open_only { without_hidden(&text) } else { text };
                 if explicit.contains(&(kind.to_string(), id.clone())) {
                     continue;
                 }
@@ -2565,6 +2574,14 @@ fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize,
     }
     let next_offset = offset + consumed;
     json!({"ok":true,"query":query,"matches":matches,"citations":citations,"tokens_estimate":spent,"next_offset":next_offset,"total":total,"more":next_offset < total})
+}
+
+fn without_hidden(text: &str) -> String {
+    let (mut out, kept) = entity_steps::hide_parts(text);
+    for i in 0..kept.len() {
+        out = out.replace(&format!("<<HIDDEN-{}>>", i + 1), "");
+    }
+    out
 }
 
 fn artifact_row(db: &Connection, wid: i64, pid: i64) -> Value {
@@ -2735,6 +2752,10 @@ fn blocking(
 
     match route {
         Route::PendingAsks => reply(StatusCode::OK, &pending_asks(&db, wid)),
+        Route::ImageGuides(pid) | Route::ImageGuideReset(pid, _) if !project_exists(&db, wid, pid) => detail(StatusCode::NOT_FOUND, "No such project in this world"),
+        Route::ImageGuides(_) if method == Method::GET => image_guides::list(&db),
+        Route::ImageGuides(_) => image_guides::save(&db, &input),
+        Route::ImageGuideReset(_, gid) => image_guides::reset(&db, &gid),
         Route::EntityDrafts(pid) | Route::EntityDraftNew(pid) | Route::EntityDraft(pid, _) | Route::EntityDraftSave(pid, _) | Route::EntityDraftPreview(pid, _) | Route::EntityDraftCreate(pid, _) | Route::EntityDraftDelete(pid, _) | Route::EntityDraftRun(pid, _) | Route::EntityDraftStop(pid, _) | Route::EntityDraftOffer(pid, _) | Route::EntityDraftAnswers(pid, _) | Route::EntityDraftIdea(pid, _) | Route::EntityDraftEdit(pid) | Route::EntityDraftReview(pid, _) | Route::EntityDraftApply(pid, _) | Route::EntityDraftUnsave(pid, _) | Route::EntityDraftRebase(pid, _) if !project_exists(&db, wid, pid) => {
             detail(StatusCode::NOT_FOUND, "No such project in this world")
         }
@@ -3004,7 +3025,7 @@ fn blocking(
                 .clamp(1, if budget.is_some() { 60 } else { 20 }) as usize;
             let offset = input.get("offset").and_then(Value::as_i64).unwrap_or(0).clamp(0, 10_000) as usize;
             let label_base = input.get("label_base").and_then(Value::as_i64).unwrap_or(0).clamp(0, 10_000) as usize;
-            reply(StatusCode::OK, &evidence_page(&db, wid, pid, &query, limit, budget, offset, label_base))
+            reply(StatusCode::OK, &evidence_page(&db, wid, pid, &query, limit, budget, offset, label_base, false))
         }
         Route::Files(pid) => {
             if !project_exists(&db, wid, pid) {

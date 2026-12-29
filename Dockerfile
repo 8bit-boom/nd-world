@@ -43,6 +43,8 @@ COPY rust/nd-gateway/src nd-gateway/src
 COPY rust/nd-render/src nd-render/src
 COPY rust/nd-render/data nd-render/data
 COPY rust/nd-perm/src nd-perm/src
+# the image-prompt guides are compiled into the gateway (world_workbench::image_guides)
+COPY assets/image_prompts/ /assets/image_prompts/
 # the font table is compiled into the gateway (theme::fonts)
 COPY static/theme/fonts/manifest.json /static/theme/fonts/manifest.json
 RUN touch nd-gateway/src/main.rs nd-gateway/src/lib.rs nd-render/src/lib.rs nd-perm/src/lib.rs \

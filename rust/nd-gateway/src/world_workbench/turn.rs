@@ -153,6 +153,8 @@ struct Req {
     regen_of: i64,
     regen_slot: usize,
     regen_label: String,
+    /// this answer is an image prompt, written with this guide (image_guides.rs)
+    image: Option<super::image_guides::Pick>,
 }
 
 /// (SM-12) The one output format of a turn: only its text is added to the prompt.
@@ -203,7 +205,7 @@ fn page_text(req: &Req) -> (String, String) {
     let mut system = super::compose::without_evidence(&req.template);
     let output = req.output();
     let mut rules = String::new();
-    for (sentence, wanted) in [(PAGE_CITE, req.mode_only || matches!(output, Output::Answer | Output::Confirm)), (PAGE_CANON, req.mode_only || output == Output::Answer), (PAGE_THINK, !req.native)] {
+    for (sentence, wanted) in [(PAGE_CITE, req.image.is_none() && (req.mode_only || matches!(output, Output::Answer | Output::Confirm))), (PAGE_CANON, req.image.is_none() && (req.mode_only || output == Output::Answer)), (PAGE_THINK, !req.native)] {
         if system.contains(sentence) {
             system = system.replacen(sentence, "", 1);
             if wanted {
@@ -476,6 +478,8 @@ struct Progress {
     diag: Vec<String>,
     /// the model's tier and why (light.rs), shown with the answer's details
     tier_note: String,
+    /// the image-prompt guide the answer is written with
+    image: Option<super::image_guides::Pick>,
     /// the model's tier, and whether the output cap covers the answer alone: sent with every request of the turn
     tier: &'static str,
     answer_only: bool,
@@ -535,6 +539,9 @@ impl Progress {
         }
         if !self.tier_note.is_empty() {
             m["model_tier"] = json!(self.tier_note);
+        }
+        if let Some(pick) = &self.image {
+            m["image_guide"] = json!(pick);
         }
         if self.speed.is_some() {
             m["speed"] = json!(self.speed_line());
@@ -722,7 +729,7 @@ async fn collect_once(cfg: &Config, db: &Db, body: &Map<String, Value>, p: &mut 
 async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
     let Some(conn) = crate::writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let mut p = Progress { tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None };
+    let mut p = Progress { tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), image: None, tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None };
     let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
     match result {
         // one tab was rewritten: it replaces its slot in the turn it came from, and this turn leaves no message
@@ -874,6 +881,14 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let caps = super::light::caps(Some(&req.light), &crate::model_profile::detected(&model), variant.as_deref(), req.window, backend.as_ref().and_then(|b| crate::model_profile::active(&b.per_model, &model)));
     p.tier_note = format!("{} model: {}", caps.tier.name(), caps.reason);
     p.tier = caps.tier.name();
+    // an image prompt: which guide writes it, and whether what is hidden from players stays out of what is read
+    let guide = req.image.as_ref().and_then(|pick| super::image_guides::all(&db.c()).into_iter().find(|e| e.guide.id == pick.id)).map(|e| {
+        let profile = backend.as_ref().and_then(|b| crate::model_profile::active(&b.per_model, &model));
+        let short = super::image_guides::short_form(&req.light, caps.short_instructions, profile, &crate::model_profile::detected(&model), variant.as_deref());
+        (e.guide, short)
+    });
+    p.image = req.image.clone();
+    let open_only = req.image.is_some() && !super::image_guides::wants_secrets(&req.question);
     // the passages for this question (and the one before it: a follow-up like "and his brother?" has no names); what was attached counts too
     let users: Vec<&Value> = req.messages.iter().filter(|m| m.get("role").and_then(Value::as_str) == Some("user")).collect();
     let prev_user = users[users.len().saturating_sub(2)..].iter().map(|m| {
@@ -884,7 +899,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let (budget, per_source) = evidence_budget_of(&caps, pl.dynamic.then_some(pl.evidence_tokens), &req.tier, pl.per_source, crate::speed::current_prompt_speed(), req.deep);
     let page = budget.map(|t| (t.clamp(20, 200_000) as usize, per_source as usize));
     let limit = if pl.dynamic { 60 } else { match req.tier.as_str() { "medium" => 12, "high" => 16, "low" => 8, _ => 6 } };
-    let ev = evidence_page(&db.c(), wid, pid, &query, limit, page, 0, 0);
+    let ev = evidence_page(&db.c(), wid, pid, &query, limit, page, 0, 0, open_only);
     let mut cites = cites_of(&ev);
     p.cites = cites.clone();
     p.cites_dirty = true;
@@ -1012,7 +1027,11 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let asking = asks_ok && req.asks_left > 0 && !matches!(req.ask_mode.as_str(), "never" | "assume");
     let russian = super::tune::is_russian(&req.question);
     match output {
-        Output::Answer => {}
+        Output::Answer => {
+            if let Some((g, short)) = &guide {
+                contract.push_str(&super::image_guides::instructions(g, *short));
+            }
+        }
         Output::EntityText => {
             contract.push_str(&super::paste::prompt(if req.paste_kind.is_empty() { &req.create_kind } else { &req.paste_kind }, &req.question, &req.paste_format, asking, inline || requested, small, req.length_words));
             // (WB-42) how much to add beyond the world's text, and how long the text should be
@@ -1074,7 +1093,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             p.note = format!("Deep read: part {} of up to {}…", page + 2, pages + 1);
             p.phase = "deep".into();
             sync(p, true)?;
-            let r = evidence_page(&db.c(), wid, pid, &q600, 60, page_budget, offset, base);
+            let r = evidence_page(&db.c(), wid, pid, &q600, 60, page_budget, offset, base, open_only);
             let cs = cites_of(&r);
             if cs.is_empty() { break; }
             let sys = format!("{EXTRACT}\n\nQUESTION: {q800}\n\nPASSAGES:\n{}", passages(&db.c(), wid, &cs));
@@ -1359,7 +1378,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         p.note = "Making files and running scripts…".into();
         sync(p, true)?;
         // a model that drafts an entity nobody asked for (the GM wanted a prompt or a picture): shown as text, nothing staged
-        if !req.create && super::create_ctx::wants_other_product(&req.question) { raw = raw.replace("```nd-draft", "```json"); }
+        if !req.create && (req.image.is_some() || super::create_ctx::wants_other_product(&req.question)) { raw = raw.replace("```nd-draft", "```json"); }
         let applied = super::tools::apply_directives(cfg, &db.c(), wid, pid, &raw, "chat", p.tid, req.add_files);
         p.text.truncate(seg);
         p.text.push_str(&applied.text);
@@ -1841,6 +1860,11 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &M
     begin(cfg, db, wid, pid, input, Begin::default())
 }
 
+/// Was the last finished answer an image prompt? Then "now for Flux" goes on from it.
+fn history_has_guide(msgs: &[Value]) -> bool {
+    msgs.iter().rev().find(|m| m.get("role").and_then(Value::as_str) == Some("assistant")).is_some_and(|m| m.get("image_guide").is_some())
+}
+
 /// Save the user's message into the chat and run a turn for it (`start`, and the answer to a question)
 fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, Value>, a: Begin) -> Response<Body> {
     if !project_exists(db, wid, pid) {
@@ -2013,14 +2037,25 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         let paste_flag = input.get("paste_ready").and_then(Value::as_bool);
         let asks_to_create = super::create_ctx::is_creation_request(&text);
         // a prompt for a picture model, a picture, a file: not an entry, whatever the switches say
-        let prompt = super::create_ctx::wants_a_prompt(&text);
-        let other = super::create_ctx::wants_other_product(&text);
+        // an image prompt: the guide of the model named, picked or picked before (a continuation keeps the one it had)
+        let image = match &base {
+            Some(b) => b.image.clone(),
+            None => super::image_guides::decide(&super::image_guides::Ask {
+                text: &text,
+                mode: flag("image_mode"),
+                picker: input.get("image_model").and_then(Value::as_str).unwrap_or(""),
+                last: &super::settings::project_image_last(db, wid, pid),
+                follows: history_has_guide(&history),
+            }, &super::image_guides::all(db)),
+        };
+        let prompt = image.is_some() || super::create_ctx::wants_a_prompt(&text);
+        let other = image.is_some() || super::create_ctx::wants_other_product(&text);
         let (create_flag, paste_flag) = if prompt { (Some(false), Some(false)) } else { (create_flag, paste_flag) };
         let asks_to_create = asks_to_create && !other;
         let output = choose_output(paste_flag, create_flag, super::paste::wants_entity_text(&text) && !prompt, !other && (ask_cfg.mode == "creation" || asks_to_create), &text);
         let mode_only = output == Output::Draft && create_flag.is_none() && !asks_to_create;
         let req = if let Some(b) = &base {
-            Req { messages: history, question: text.clone(), asks_left, ask_first: false, ask_mode: ask_cfg.mode.clone(), inline_variants: ask_cfg.inline, ..b.clone() }
+            Req { messages: history, question: text.clone(), asks_left, ask_first: false, ask_mode: ask_cfg.mode.clone(), inline_variants: ask_cfg.inline, image: image.clone(), ..b.clone() }
         } else {
             // (OD-3) ✨ Create answers at once and lists what it assumed, unless "Ask me first" (or the project asks before creating) was chosen
             let creating = create_flag.unwrap_or_else(|| !other && (ask_cfg.mode == "creation" || asks_to_create));
@@ -2032,7 +2067,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             creativity: super::tune::creativity_of(input.get("creativity").and_then(Value::as_str)).to_string(),
                 light: input.get("light").and_then(Value::as_str).unwrap_or("auto").to_string(),
             length_words: super::tune::clamp_words(input.get("length_words").and_then(Value::as_i64).unwrap_or(0)),
-            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, mode_only, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new() } };
+            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, mode_only, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new(), image } };
         let mut req = req;
         // (WB-42) the creativity level nudges the temperature, below what the GM set (an explicit temperature is never changed); a length target sets the output budget
         if base.is_none() && (req.paste_ready || req.create) {
@@ -2102,6 +2137,8 @@ struct Row {
     diag: Vec<String>,
     tier_note: String,
     speed_note: String,
+    /// the request as it was saved: the image guide is read from it
+    image: Option<super::image_guides::Pick>,
 }
 
 /// the sampling line and the explicit options kept with an answer, put on its message
@@ -2128,9 +2165,9 @@ fn ask_value(db: &Connection, ask_id: i64) -> Option<Value> {
 
 fn load(db: &Connection, wid: i64, pid: i64, tid: i64) -> Option<Row> {
     db.query_row(
-        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json, diag_json, tier_note, speed_note FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
+        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json, diag_json, tier_note, speed_note, req_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
         params![tid, pid, wid],
-        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), diag: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(15)?).unwrap_or_default(), tier_note: r.get(16)?, speed_note: r.get(17)? }),
+        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), diag: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(15)?).unwrap_or_default(), tier_note: r.get(16)?, speed_note: r.get(17)?, image: serde_json::from_str::<Value>(&r.get::<_, String>(18).unwrap_or_default()).ok().and_then(|v| serde_json::from_value(v["image"].clone()).ok()) }),
     ).optional().ok().flatten()
 }
 
@@ -2161,6 +2198,7 @@ fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize, known_va
         if !row.diag.is_empty() { m["ask_diag"] = json!(row.diag); }
         if !row.tier_note.is_empty() { m["model_tier"] = json!(row.tier_note); }
         if !row.speed_note.is_empty() { m["speed"] = json!(row.speed_note); }
+        if let Some(pick) = &row.image { m["image_guide"] = json!(pick); }
         if !row.error.is_empty() {
             m["error"] = json!(row.error);
             m["content"] = json!(if row.text.is_empty() { format!("⚠ {}", row.error) } else { format!("{}\n\n⚠ {}", row.text, row.error) });

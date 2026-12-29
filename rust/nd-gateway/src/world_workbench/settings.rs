@@ -159,7 +159,7 @@ pub(crate) fn read_composer(v: &Value) -> Result<Value, String> {
     let mut out = Map::new();
     for (k, val) in o {
         match k.as_str() {
-            "paste" | "ask_first" | "create" => { out.insert(k.clone(), json!(val.as_bool().ok_or_else(|| format!("composer.{k} must be true or false"))?)); }
+            "paste" | "ask_first" | "create" | "image_mode" => { out.insert(k.clone(), json!(val.as_bool().ok_or_else(|| format!("composer.{k} must be true or false"))?)); }
             "format" => { let f = val.as_str().unwrap_or(""); if !super::paste::FORMATS.contains(&f) { return Err("composer.format must be structured, plain or short".into()); } out.insert(k.clone(), json!(f)); }
             "creativity" => { let f = val.as_str().unwrap_or(""); if !super::tune::LEVELS.contains(&f) { return Err("composer.creativity must be lore, gaps, inventive or wild".into()); } out.insert(k.clone(), json!(f)); }
             "light" => { let f = val.as_str().unwrap_or(""); if !["auto", "on", "compact", "off"].contains(&f) { return Err("composer.light must be auto, on, compact or off".into()); } out.insert(k.clone(), json!(f)); }
@@ -167,11 +167,17 @@ pub(crate) fn read_composer(v: &Value) -> Result<Value, String> {
             "hints" => { let f = val.as_str().unwrap_or(""); if f.len() > 8 || !f.chars().all(|c| c.is_ascii_alphanumeric()) { return Err("composer.hints is not a known preset".into()); } out.insert(k.clone(), json!(f)); }
             "kind" => { let f = val.as_str().unwrap_or(""); if f.chars().count() > 40 || !f.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == ' ') { return Err("composer.kind is not a kind name".into()); } out.insert(k.clone(), json!(f)); }
             "length_words" => { let n = val.as_i64().ok_or("composer.length_words must be a whole number")?; if n != 0 && !(super::tune::MIN_WORDS..=super::tune::MAX_WORDS).contains(&n) { return Err(format!("composer.length_words must be 0 or {} to {}", super::tune::MIN_WORDS, super::tune::MAX_WORDS)); } out.insert(k.clone(), json!(n)); }
+            "image_model" => { let f = val.as_str().unwrap_or(""); if f.is_empty() || f.len() > 40 || !f.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { return Err("composer.image_model is not a guide".into()); } out.insert(k.clone(), json!(f)); }
             "variants" | "takes" => { let n = val.as_i64().filter(|n| (1..=4).contains(n)).ok_or_else(|| format!("composer.{k} must be 1 to 4"))?; out.insert(k.clone(), json!(n)); }
             _ => return Err(format!("composer.{k} is not an option")),
         }
     }
     Ok(Value::Object(out))
+}
+
+/// The image-prompt guide this project's GM last picked by hand ("" = never)
+pub(crate) fn project_image_last(db: &Connection, wid: i64, pid: i64) -> String {
+    load_raw(db, wid, pid).get("image_last").and_then(Value::as_str).unwrap_or("").to_string()
 }
 
 /// The saved composer options of a project (an empty object when none were saved)
@@ -218,6 +224,8 @@ fn save_ask_keys(saved: &mut Value, input: &Map<String, Value>) -> Result<(), St
             let new = read_composer(v)?;
             let mut cur = saved.get("composer").and_then(Value::as_object).cloned().unwrap_or_default();
             for (k, x) in new.as_object().cloned().unwrap_or_default() { cur.insert(k, x); }
+            // the image model last picked by hand stays known after the list goes back to Automatic
+            if let Some(m) = new.get("image_model").and_then(Value::as_str).filter(|m| *m != "auto") { saved["image_last"] = json!(m); }
             saved["composer"] = Value::Object(cur);
         }
     }

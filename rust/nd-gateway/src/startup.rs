@@ -578,6 +578,13 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
             updated_at INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS ix_ai_project_sources_project ON ai_project_sources(project_id, included, pinned, sort);
+        CREATE TABLE IF NOT EXISTS ai_image_guides (
+            id TEXT PRIMARY KEY,
+            data_json TEXT NOT NULL,
+            base_hash TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        );
         CREATE TABLE IF NOT EXISTS ai_project_changes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             world_id INTEGER NOT NULL,
