@@ -186,6 +186,8 @@
         const pre = document.createElement("div"); pre.className = "wb-notes-body"; pre.textContent = m.notes;
         d.append(sm, pre); wrap.appendChild(d);
       }
+      const guideNote = m.image_guide && root.wbImage ? root.wbImage.note(m.image_guide) : null;
+      if (guideNote) wrap.appendChild(guideNote);
       const nomore = Array.isArray(m.ask_diag) ? m.ask_diag.find((x) => /^No more questions needed/.test(x)) : "";
       if (nomore) { const n = document.createElement("p"); n.className = "wb-ask-nomore"; n.textContent = String(nomore); wrap.appendChild(n); }
       // (QC-1) why a question was not a card (what was filtered, what could not be read): readable, never hidden
@@ -1115,6 +1117,8 @@
       think: wbThink(), tier, native: typeof _wbNative !== "undefined" && !!_wbNative, extra_passes: typeof wbExtraPasses === "function" && wbExtraPasses(),
       preserve: wbPreserve(), deep: !!($("wb-deep") && $("wb-deep").checked), add_files_to_sources: !!($("wb-add-files") && $("wb-add-files").checked), window: await windowTokens(), system_template: systemPrompt(null),
       ask_first: askFirst || undefined,
+      image_mode: imageMode || undefined,
+      image_model: root.wbImage ? root.wbImage.choice() : undefined,
       paste_ready: pasteReady || undefined,
       create: createOn || undefined,
       create_kind: (createOn && $("wb-create-kind") && $("wb-create-kind").value) || undefined,
@@ -1161,6 +1165,7 @@
       if (pid && box && !box.value && root.ndComposer) box.value = root.ndComposer.read(localStorage, draftKey());
     } catch (e) { /* optional */ }
     restoreOpts();
+    if (root.wbImage) root.wbImage.load(pid);
     if (!pid) return;
     const first = await loadList(chatId || undefined);
     await open(chatId || first);
@@ -1169,9 +1174,11 @@
   // They used to be one-message-only toggles reset after every send. Now they are state: saved in this browser at once and in the project's settings (so they come
   // back on reload, in another chat and on another device), and only "Reset options" puts them back.
   const O = () => root.wbOptions;
-  let copts = { paste: false, ask_first: false, create: false, format: "structured", kind: "", creativity: "gaps", length_words: 0, length_mode: "auto", variants: 1, takes: 3, hints: "", light: "auto" };
+  let copts = { paste: false, ask_first: false, create: false, format: "structured", kind: "", creativity: "gaps", length_words: 0, length_mode: "auto", variants: 1, takes: 3, hints: "", light: "auto", image_mode: false, image_model: "auto" };
   const press = (id, on) => { const b = $(id); if (b) b.setAttribute("aria-pressed", on ? "true" : "false"); };
   function setPaste(on) { pasteReady = !!on; copts.paste = pasteReady; press("wb-paste-ready", pasteReady); }
+  let imageMode = false;
+  function setImageMode(on) { imageMode = !!on; copts.image_mode = imageMode; press("wb-image-mode", imageMode); }
   function setAskFirst(on) { askFirst = !!on; copts.ask_first = askFirst; press("wb-ask-first", askFirst); }
   function setCreate(on) {
     createOn = !!on; copts.create = createOn; press("wb-create", createOn);
@@ -1186,7 +1193,8 @@
   // state -> the page
   function applyOpts(state) {
     copts = O().normalize(state);
-    setPaste(copts.paste); setAskFirst(copts.ask_first); setCreate(copts.create);
+    setPaste(copts.paste); setAskFirst(copts.ask_first); setCreate(copts.create); setImageMode(copts.image_mode);
+    if (root.wbImage) root.wbImage.setChoice(copts.image_model);
     setVal("wb-paste-format", copts.format); setVal("wb-paste-kind", copts.kind); setVal("wb-creativity", copts.creativity);
     setVal("wb-length", O().presetOf(copts.length_words)); setVal("wb-length-words", copts.length_words || ""); setVal("wb-length-mode", copts.length_mode);
     setVal("wb-variants-pick", copts.variants); setVal("wb-create-takes", copts.takes); setVal("wb-hints-pick", copts.hints); setVal("wb-light", copts.light);
@@ -1198,7 +1206,7 @@
     const v = (id, d) => { const e = $(id); return e ? e.value : d; };
     const sel = v("wb-length", "0");
     copts = O().normalize({ paste: pasteReady, ask_first: askFirst, create: createOn, format: v("wb-paste-format", "structured"), kind: v("wb-paste-kind", ""), creativity: v("wb-creativity", "gaps"),
-      length_words: sel === "custom" ? v("wb-length-words", 0) : sel, length_mode: v("wb-length-mode", "auto"), variants: v("wb-variants-pick", 1), takes: v("wb-create-takes", 3), hints: v("wb-hints-pick", ""), light: v("wb-light", "auto") });
+      length_words: sel === "custom" ? v("wb-length-words", 0) : sel, length_mode: v("wb-length-mode", "auto"), variants: v("wb-variants-pick", 1), takes: v("wb-create-takes", 3), hints: v("wb-hints-pick", ""), light: v("wb-light", "auto"), image_mode: imageMode, image_model: root.wbImage ? root.wbImage.choice() : "auto" });
     return copts;
   }
   let saveTimer = null;
@@ -1292,7 +1300,7 @@
     }, 250);
   }
   function wireOpts() {
-    ["wb-paste-format", "wb-paste-kind", "wb-creativity", "wb-length", "wb-length-words", "wb-length-mode", "wb-variants-pick", "wb-create-takes", "wb-hints-pick", "wb-light"].forEach((id) => {
+    ["wb-paste-format", "wb-paste-kind", "wb-creativity", "wb-length", "wb-length-words", "wb-length-mode", "wb-variants-pick", "wb-create-takes", "wb-hints-pick", "wb-light", "wb-image-model"].forEach((id) => {
       const e = $(id); if (!e) return;
       e.addEventListener("change", () => {
         if (id === "wb-length") { const lw = $("wb-length-words"); if (e.value !== "custom" && lw) lw.value = e.value === "0" ? "" : e.value; }
@@ -1350,6 +1358,8 @@
     const askFirstBtn = $("wb-ask-first");
     if (askFirstBtn) askFirstBtn.onclick = () => { setAskFirst(!askFirst); persistOpts(); };
     wireOpts();
+    const imageBtn = $("wb-image-mode");
+    if (imageBtn) imageBtn.onclick = () => { setImageMode(!imageMode); persistOpts(); };
     input.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && busy) { e.preventDefault(); cancelTurn(); return; }
       if (e.key === "ArrowUp" && !input.value && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && root.ndComposer) {
