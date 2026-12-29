@@ -71,7 +71,7 @@ fn split_url(url: &str) -> Option<(&str, String, u16)> {
 
 /// The text of an HTML page (script/style/comments removed, tags dropped, common entities decoded, whitespace folded) and its `<title>`.
 pub(super) fn html_to_text(html: &str) -> (String, String) {
-    let lower = html.to_lowercase();
+    let lower = html.to_ascii_lowercase();
     let title = lower.find("<title").and_then(|a| {
         let start = lower[a..].find('>')? + a + 1;
         let end = lower[start..].find("</title")? + start;
@@ -193,6 +193,13 @@ pub(super) fn fetch_cached(url: &str) -> Result<Page, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_whose_lower_case_is_longer_do_not_move_the_tags() {
+        let (title, text) = html_to_text("<html><head><title>İİİİ Atlas</title></head><body><p>İİİİİİ</p><script>x()</script><p>Дом</p></body></html>");
+        assert_eq!(title, "İİİİ Atlas");
+        assert!(text.contains("Дом") && !text.contains("x()"), "{text}");
+    }
 
     #[test]
     fn only_public_addresses_pass() {
