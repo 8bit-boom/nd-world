@@ -290,6 +290,13 @@ footer {
   font-size: .75rem;
   border-top: 1px solid var(--border);
 }
+/* Phones: the floating 📺 and 🐞 buttons do not follow the screen over the content: they stand at the end of the page, under the footer text.
+   (The cockpit places its own.) */
+@media (max-width: 760px) {
+  html { position: relative; min-height: 100%; }
+  body:not(:has(#ck-wrap)) :is(#nd-stage-fab, #nd-logger-toggle) { position: absolute !important; }
+  body:not(:has(#ck-wrap)) footer { padding-bottom: 4rem; }
+}
 
 /* ── Hero ── */
 .hero {

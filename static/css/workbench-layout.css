@@ -221,5 +221,14 @@ html[data-wb-mode="desktop"][data-wb-layout="compact"] #project-chat-editor{marg
   html[data-wb-layout="reader"] #wb-nav{left:0;right:0;width:100%;animation-name:wb-in-up}
   html[data-wb-layout="reader"] #wb-nav .wb-drawer-body{font-size:1.05rem}
 }
+/* Phone layouts where the conversation fills the window have no page end to stand on: the floating buttons take the right of the top line, and scroll away
+   with it */
+@media (max-width:760px){
+  html[data-wb-mode="phone"][data-wb-fill] :is(#nd-stage-fab,#nd-logger-toggle){top:calc(var(--wb-top,0px) + .3rem);bottom:auto!important;width:40px!important;height:40px!important;opacity:1}
+  html[data-wb-mode="phone"][data-wb-fill] #nd-stage-fab{left:auto;right:62px}
+  html[data-wb-mode="phone"][data-wb-fill] #nd-logger-toggle{right:14px!important}
+  html[data-wb-mode="phone"][data-wb-fill] .wb-head{padding-right:6rem;min-height:44px}
+  html[data-wb-mode="phone"][data-wb-fill][data-wb-at="chat"] .wb-chat-log{padding-bottom:.7rem!important;scroll-padding-bottom:.7rem}
+}
 /* a short window (a phone with its keyboard up): the conversation gives up height first */
 @media (max-height:520px){html[data-wb-fill][data-wb-at="chat"] #project-chat-editor>.wb-chat-log{min-height:4rem}html[data-wb-fill] .wb-modes{display:none}}

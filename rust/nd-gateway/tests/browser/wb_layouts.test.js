@@ -335,3 +335,26 @@ test('a themed world in light and dark: every layout stays on the screen', { ski
     e.close();
   }
 });
+
+test('phone: the floating buttons do not follow the screen over the content', { skip }, async () => {
+  const { page } = await open(W.LOOKS.find((l) => modeOf(l) === 'phone'), 'fabs');
+  const tops = () => page.evaluate(() => ['nd-stage-fab', 'nd-logger-toggle'].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().top + scrollY)));
+  // on a page that scrolls they stand at its end
+  const before = await tops();
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  assert.deepEqual(await tops(), before, 'they scroll with the page');
+  const gap = await page.evaluate(() => document.documentElement.scrollHeight - document.getElementById('nd-logger-toggle').getBoundingClientRect().bottom - scrollY);
+  assert.ok(gap >= 0 && gap <= 30, 'at the end of the page ' + gap);
+  // where the conversation fills the window they are on the top line, clear of it
+  for (const name of ['menu', 'bottom', 'reader']) {
+    await page.evaluate((n) => localStorage.setItem('nd-wb-layout-phone', n), name);
+    await page.reload();
+    await page.waitForSelector('html[data-wb-layout="' + name + '"][data-wb-fill]');
+    await settled(page);
+    const clear = await page.evaluate(() => {
+      const log = document.getElementById('wb-chat-log').getBoundingClientRect();
+      return ['nd-stage-fab', 'nd-logger-toggle'].every((id) => document.getElementById(id).getBoundingClientRect().bottom <= log.top + 1);
+    });
+    assert.ok(clear, name + ': the buttons lie on the conversation');
+  }
+});
