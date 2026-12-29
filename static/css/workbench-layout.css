@@ -194,6 +194,9 @@ html[data-wb-mode="desktop"][data-wb-layout="compact"] #project-chat-editor{marg
   html[data-wb-layout="bottom"][data-wb-kb]{--wb-bot:0px!important}
   html[data-wb-layout="bottom"]:not([data-wb-at="chat"]) .wb-main{padding-bottom:calc(var(--wb-bot,4rem) + 1rem)}
   html[data-wb-layout="bottom"] :is(.wb-ent-bar,.wb-dr-bar){bottom:var(--wb-bot,4rem)}
+  /* the floating buttons stand on the bar, not over its tabs */
+  html[data-wb-layout="bottom"] body{--nd-fab-bottom:calc(var(--wb-bot,4rem) + 8px)}
+  html[data-wb-layout="bottom"] body.nd-has-bn{--nd-fab-bottom:calc(var(--wb-bot,4rem) + 4.6rem)}
   html[data-wb-layout="bottom"] .wb-toast{bottom:calc(var(--wb-bot,4rem) + .6rem)}
   html[data-wb-layout="bottom"] :is(#wb-nav,#wb-set){top:auto;left:0;right:0;bottom:var(--wb-kb,0px);width:100%;max-height:82dvh;border:0;border-top:2px solid var(--neon);border-radius:14px 14px 0 0;animation-name:wb-in-up}
 

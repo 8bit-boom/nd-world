@@ -128,10 +128,14 @@
     if (!hidden) return;
     const effort = document.querySelector("#wb-think-seg [aria-pressed='true']");
     const count = (($("wb-opts-state") || {}).textContent || "").replace(/\D/g, "");
-    const line = modesLine({
+    const state = {
       effort: effort ? effort.textContent.trim() : t("Off"), create: pressed("wb-create"), paste: pressed("wb-paste-ready"), askFirst: pressed("wb-ask-first"),
       deep: !!($("wb-deep") || {}).checked, variants: Number(($("wb-variants-pick") || {}).value) || 1, options: Number(count) || 0,
-    }, t);
+    };
+    // Menu and Reader are the conversation and the composer: they say something only when something is switched on
+    const nothing = !state.create && !state.paste && !state.askFirst && !state.deep && state.variants < 2 && !state.options && (!effort || effort.dataset.think === "off");
+    if (nothing && mode() === "phone" && p.slots.answer === "nav") { box.hidden = true; return; }
+    const line = modesLine(state, t);
     if (box.textContent !== line) box.textContent = line;
     box.setAttribute("aria-label", t("Answer settings") + ": " + line);
   }

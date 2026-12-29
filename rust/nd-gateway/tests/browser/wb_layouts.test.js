@@ -175,6 +175,7 @@ test('switching needs no reload, is remembered, and computer and phone are chose
 test('phone Menu: the screen is the conversation and composer; the hamburger opens and closes by tap, Escape and backdrop', { skip: pre.skip }, async () => {
   const { page } = await open(PHONE, 'Layout hamburger');
   await choose(page, 'phone', 'menu');
+  assert.equal(await page.locator('#wb-modes').isVisible(), false, 'nothing switched on: nothing said');
   for (const s of ['#wb-think-seg', '#wb-create', '#project-workbench-tabs', '#wb-chat-list', '#wb-project-list', '#wb-look-phone', '#wb-look-btn']) assert.equal(await page.locator(s).isVisible(), false, s + ' is hidden');
   const button = page.locator('#wb-menu-btn');
   assert.match(await button.innerText(), /☰\s*Menu/);
@@ -230,6 +231,12 @@ test('phone Bottom bar: the panels sit at the bottom, settings come up as a shee
   assert.equal(await page.evaluate(() => document.activeElement.id), 'wb-set-btn');
   await page.click('#wb-slot-botbar [data-wb-panel="changes"]');
   assert.ok(await page.locator('#project-change-editor').isVisible());
+  // the floating buttons never lie on the bar, on any panel
+  const covered = await page.evaluate(() => {
+    const bar = document.getElementById('wb-slot-botbar').getBoundingClientRect();
+    return ['nd-stage-fab', 'nd-logger-toggle'].filter((id) => { const e = document.getElementById(id); return e && e.getBoundingClientRect().bottom > bar.top + 1; });
+  });
+  assert.deepEqual(covered, []);
   await page.click('#wb-slot-botbar [data-wb-panel="chat"]');
   // the keyboard: the visual viewport shrinks, the layout one does not
   await page.evaluate(() => {
