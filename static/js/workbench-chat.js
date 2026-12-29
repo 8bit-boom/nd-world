@@ -188,6 +188,8 @@
       }
       const guideNote = m.image_guide && root.wbImage ? root.wbImage.note(m.image_guide) : null;
       if (guideNote) wrap.appendChild(guideNote);
+      const primaryNote = m.primary && root.wbTags ? root.wbTags.note(m.primary) : null;
+      if (primaryNote) wrap.appendChild(primaryNote);
       const nomore = Array.isArray(m.ask_diag) ? m.ask_diag.find((x) => /^No more questions needed/.test(x)) : "";
       if (nomore) { const n = document.createElement("p"); n.className = "wb-ask-nomore"; n.textContent = String(nomore); wrap.appendChild(n); }
       // (QC-1) why a question was not a card (what was filtered, what could not be read): readable, never hidden
@@ -874,8 +876,10 @@
   async function open(cid) {
     stopFollowing(); setBusy(false); say("");
     chatId = cid || null; messages = []; chatMeta = { start: 0, total: 0, summaries: 0 };
+    if (root.wbTags) { if (cid) root.wbTags.forget(); else root.wbTags.open(pid, 0, []); }
     if (cid) {
       const r = await json("GET", API(pid, "/chats/" + cid + (root.wbCompact ? root.wbCompact.pageQuery() : "")));
+      if (r.ok && root.wbTags && chatId === cid) root.wbTags.open(pid, cid, r.data.primary);
       if (r.ok) { messages = (r.data.messages || []).map((m) => Object.assign({ citations: [] }, m)); chatMeta = root.wbCompact ? root.wbCompact.fresh(r.data) : chatMeta; }
     }
     render();
@@ -1117,6 +1121,7 @@
       think: wbThink(), tier, native: typeof _wbNative !== "undefined" && !!_wbNative, extra_passes: typeof wbExtraPasses === "function" && wbExtraPasses(),
       preserve: wbPreserve(), deep: !!($("wb-deep") && $("wb-deep").checked), add_files_to_sources: !!($("wb-add-files") && $("wb-add-files").checked), window: await windowTokens(), system_template: systemPrompt(null),
       ask_first: askFirst || undefined,
+      primary: root.wbTags ? root.wbTags.ids() : undefined,
       image_mode: imageMode || undefined,
       image_model: root.wbImage ? root.wbImage.choice() : undefined,
       paste_ready: pasteReady || undefined,
@@ -1150,6 +1155,7 @@
     }
     clearBanner();
     chatId = r.data.chat_id;
+    if (root.wbTags) root.wbTags.chat(chatId);
     loadList(chatId);
     followTurn(r.data.turn_id);
   }

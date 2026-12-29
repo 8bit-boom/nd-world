@@ -152,6 +152,11 @@
   const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*(.*)$/;
   const HR = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
 
+  // the two faces of the quote's copy button: two sheets, and a tick once copied (an icon takes no line of its own on a phone)
+  const icon = (d) => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + "</svg>";
+  const ICON_COPY = icon('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>');
+  const ICON_DONE = icon('<path d="M4 12l5 5L20 6"/>');
+
   function blocks(lines, ctx, depth) { return blocksArr(lines, ctx, depth).join(""); }
   // the top-level blocks one by one (the AI Chat page patches a streaming answer block by block)
   function blocksArr(lines, ctx, depth) {
@@ -191,7 +196,7 @@
         const one = /^<p>((?:(?!<\/?p>)[\s\S])*)<\/p>$/.exec(inner);
         const quote = "<blockquote>" + (one ? one[1] : inner) + "</blockquote>";
         // a prompt or a read-aloud text often arrives as a quote: one button copies it (the outermost quote only)
-        out.push(depth ? quote : '<div class="wb-quote"><button type="button" class="wb-quote-copy" data-code="copy">Copy text</button>' + quote + "</div>");
+        out.push(depth ? quote : '<div class="wb-quote"><button type="button" class="wb-quote-copy" data-code="copy" title="Copy text" aria-label="Copy text">' + ICON_COPY + "</button>" + quote + "</div>");
         i = j; continue;
       }
       if (LIST.test(line) && depth < 8) { flush(); const r = list(lines, i, ctx, depth); out.push(r.html); i = r.end; continue; }
@@ -321,8 +326,11 @@
       const from = btn && btn.parentNode.querySelector(quoted ? "blockquote" : "pre code");
       if (!from) return;
       // innerText keeps the line breaks of a quote's paragraphs
-      const label = quoted ? "Copy text" : "Copy";
-      copyText(root.document, quoted ? from.innerText.trim() : from.textContent).then((ok) => { btn.textContent = ok ? "Copied" : "Press Ctrl+C"; setTimeout(() => { btn.textContent = label; }, 1500); });
+      copyText(root.document, quoted ? from.innerText.trim() : from.textContent).then((ok) => {
+        if (ok && quoted) { btn.innerHTML = ICON_DONE; btn.title = "Copied"; btn.setAttribute("aria-label", "Copied"); }
+        else btn.textContent = ok ? "Copied" : "Press Ctrl+C";
+        setTimeout(() => { if (quoted) { btn.innerHTML = ICON_COPY; btn.title = "Copy text"; btn.setAttribute("aria-label", "Copy text"); } else btn.textContent = "Copy"; }, 1500);
+      });
     });
   }
 

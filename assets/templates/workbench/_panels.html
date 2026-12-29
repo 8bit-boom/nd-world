@@ -18,8 +18,14 @@
       <div id="wb-chat-ask" class="wb-chat-ask" role="status" aria-live="polite"></div>
       <div id="wb-chat-attach-list" class="ai-attach-list" style="display:none;flex-wrap:wrap;gap:.3rem;margin-top:.4rem"></div>
       <button type="button" class="wb-modes" id="wb-modes" hidden></button>
+      <div id="wb-tags" class="wb-tags" hidden></div>
+      <div id="wb-tag-pop" class="wb-tag-pop" hidden>
+        <input type="search" id="wb-tag-search" class="wb-input" autocomplete="off" placeholder="Search entries…" aria-label="Search entries…" aria-controls="wb-tag-list">
+        <ul id="wb-tag-list" role="listbox" aria-label="Entries"></ul>
+      </div>
       <div class="wb-chat-compose" id="wb-chat-compose">
         <button type="button" class="new-chat-btn" id="wb-chat-attach" title="Attach pictures, audio (transcribed) or documents: or paste / drop them here" aria-label="Attach files" style="margin:0">📎</button>
+        <button type="button" class="new-chat-btn" id="wb-tag-btn" title="Tag entries as primary sources: what they say is read first. You can also type @ and a name." aria-label="Tag entries" aria-expanded="false" aria-controls="wb-tag-pop" style="margin:0">@</button>
         <button type="button" class="new-chat-btn" id="wb-chat-mic" title="Dictate: click to talk hands-free, or hold to talk (Alt+M). The words are typed into the box; nothing is sent until you press Enter." aria-label="Dictate into the message box" aria-pressed="false" style="margin:0">🎤</button>
         <input type="file" id="wb-chat-file" multiple accept="image/*,audio/*,.txt,.md,.markdown,.pdf,.wav,.mp3,.m4a,.ogg,.flac" style="display:none">
         <textarea id="wb-chat-input" rows="3" class="wb-input" placeholder="Ask about your world… (Enter to send, Shift+Enter for a new line, ↑ last message, Esc stops; paste or drop pictures and audio)"></textarea>

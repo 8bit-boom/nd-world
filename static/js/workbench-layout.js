@@ -235,7 +235,8 @@
   document.addEventListener("pointerdown", (e) => {
     if (!slot("look").hidden && !slot("look").contains(e.target) && !$("wb-look-btn").contains(e.target)) closeLook();
     const c = $("wb-chat-compose");
-    if (c && !c.contains(e.target)) c.classList.remove("wb-typing");
+    // (the tag list and chips belong to the box: shrinking it under a tap would move the tapped row away)
+    if (c && !c.contains(e.target) && !(e.target.closest && e.target.closest("#wb-tag-pop, #wb-tags"))) c.classList.remove("wb-typing");
   });
   ["answer", "chat"].forEach((what) => $("wb-" + what + "-toggle").addEventListener("click", (e) => { setFold(what, e.currentTarget.getAttribute("aria-expanded") === "true", true); modes(); }));
   $("wb-modes").addEventListener("click", () => {

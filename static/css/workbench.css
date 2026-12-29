@@ -622,3 +622,19 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-ig-state,.wb-ig-msg{margin:0;font-size:.76rem;color:var(--text-dim)}
 .wb-ig-sources{font-size:.74rem;color:var(--text-dim);overflow-wrap:anywhere}
 .wb-ig-sources p{margin:.2rem 0}
+
+/* tagged entries (workbench-tags.js) */
+.wb-tags{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center;margin-top:.4rem;font-size:.78rem}
+.wb-tags[hidden],.wb-tag-pop[hidden],.wb-tag-pop input[hidden]{display:none}
+.wb-tags-label{color:var(--text-dim)}
+.wb-tag{display:inline-flex;align-items:center;gap:.2rem;max-width:100%;border:1px solid var(--neon-text,var(--neon));border-radius:999px;padding:0 .1rem 0 .6rem}
+.wb-tag a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:14rem;color:var(--text)}
+.wb-tag-x{background:none;border:0;color:var(--text-dim);cursor:pointer;min-width:2rem;min-height:2rem;font:inherit}
+.wb-tag-pop{margin-top:.4rem;border:1px solid var(--border);border-radius:6px;background:var(--bg);padding:.25rem}
+.wb-tag-pop input{width:100%;box-sizing:border-box;font-size:16px}
+.wb-tag-pop ul{list-style:none;margin:0;padding:0;max-height:min(14rem,35vh);overflow:auto}
+.wb-tag-row{display:flex;flex-wrap:wrap;gap:.4rem;align-items:baseline;padding:.45rem .5rem;cursor:pointer;border-radius:4px;overflow-wrap:anywhere}
+.wb-tag-row[aria-selected="true"],.wb-tag-row:hover{background:var(--border)}
+.wb-tag-kind,.wb-tag-none{color:var(--text-dim);font-size:.76rem}
+.wb-tag-none{padding:.4rem .5rem}
+.wb-msg-primary{margin:.2rem 0 0;font-size:.74rem;color:var(--text-dim);overflow-wrap:anywhere}
