@@ -919,5 +919,15 @@
  "Could not save the guide.": "Impossible d’enregistrer le guide.",
  "Could not reset the guide.": "Impossible de réinitialiser le guide.",
  "Delete this guide?": "Supprimer ce guide ?",
- "Put this guide back to the built-in text? Your changes to it are lost.": "Revenir au texte intégré de ce guide ? Vos modifications seront perdues."
+ "Put this guide back to the built-in text? Your changes to it are lost.": "Revenir au texte intégré de ce guide ? Vos modifications seront perdues.",
+ "Tag entries as primary sources: what they say is read first. You can also type @ and a name.": "Marquer des fiches comme sources principales : elles sont lues en premier. Vous pouvez aussi taper @ et un nom.",
+ "Tag entries": "Marquer des fiches",
+ "Search entries…": "Chercher des fiches…",
+ "Entries": "Fiches",
+ "Primary sources": "Sources principales",
+ "No entry found": "Aucune fiche trouvée",
+ "Only the start fitted": "Seul le début tenait",
+ "Did not fit the model's window": "N’a pas tenu dans la fenêtre du modèle",
+ "Could not save the tags.": "Impossible d’enregistrer les marques.",
+ "No more entries can be tagged: remove one first.": "Impossible de marquer d’autres fiches : retirez-en une d’abord."
 }

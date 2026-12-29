@@ -1322,5 +1322,15 @@
  "Could not save the guide.": "Не удалось сохранить руководство.",
  "Could not reset the guide.": "Не удалось восстановить руководство.",
  "Delete this guide?": "Удалить это руководство?",
- "Put this guide back to the built-in text? Your changes to it are lost.": "Вернуть встроенный текст этого руководства? Ваши изменения пропадут."
+ "Put this guide back to the built-in text? Your changes to it are lost.": "Вернуть встроенный текст этого руководства? Ваши изменения пропадут.",
+ "Tag entries as primary sources: what they say is read first. You can also type @ and a name.": "Отметить записи как главные источники: они читаются первыми. Можно также набрать @ и имя.",
+ "Tag entries": "Отметить записи",
+ "Search entries…": "Поиск записей…",
+ "Entries": "Записи",
+ "Primary sources": "Главные источники",
+ "No entry found": "Записей не найдено",
+ "Only the start fitted": "Поместилось только начало",
+ "Did not fit the model's window": "Не поместилось в окно модели",
+ "Could not save the tags.": "Не удалось сохранить отметки.",
+ "No more entries can be tagged: remove one first.": "Больше отметить нельзя: сначала уберите одну."
 }

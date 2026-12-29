@@ -919,5 +919,15 @@
  "Could not save the guide.": "ガイドを保存できませんでした。",
  "Could not reset the guide.": "ガイドを元に戻せませんでした。",
  "Delete this guide?": "このガイドを削除しますか？",
- "Put this guide back to the built-in text? Your changes to it are lost.": "このガイドを内蔵の内容に戻しますか？変更は失われます。"
+ "Put this guide back to the built-in text? Your changes to it are lost.": "このガイドを内蔵の内容に戻しますか？変更は失われます。",
+ "Tag entries as primary sources: what they say is read first. You can also type @ and a name.": "項目を主要な情報源として指定します。内容が最初に読まれます。@ と名前を入力しても指定できます。",
+ "Tag entries": "項目を指定",
+ "Search entries…": "項目を検索…",
+ "Entries": "項目",
+ "Primary sources": "主要な情報源",
+ "No entry found": "項目が見つかりません",
+ "Only the start fitted": "冒頭だけ収まりました",
+ "Did not fit the model's window": "モデルのウィンドウに収まりませんでした",
+ "Could not save the tags.": "指定を保存できませんでした。",
+ "No more entries can be tagged: remove one first.": "これ以上指定できません。先にどれかを外してください。"
 }

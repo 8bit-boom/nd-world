@@ -919,5 +919,15 @@
  "Could not save the guide.": "无法保存指南。",
  "Could not reset the guide.": "无法恢复指南。",
  "Delete this guide?": "删除这个指南？",
- "Put this guide back to the built-in text? Your changes to it are lost.": "把这个指南恢复为内置文本？你的修改会丢失。"
+ "Put this guide back to the built-in text? Your changes to it are lost.": "把这个指南恢复为内置文本？你的修改会丢失。",
+ "Tag entries as primary sources: what they say is read first. You can also type @ and a name.": "把条目标记为主要来源：它们会最先被读取。也可以输入 @ 加名称。",
+ "Tag entries": "标记条目",
+ "Search entries…": "搜索条目…",
+ "Entries": "条目",
+ "Primary sources": "主要来源",
+ "No entry found": "没有找到条目",
+ "Only the start fitted": "只放得下开头",
+ "Did not fit the model's window": "超出了模型的上下文窗口",
+ "Could not save the tags.": "无法保存标记。",
+ "No more entries can be tagged: remove one first.": "不能再标记了：请先移除一个。"
 }

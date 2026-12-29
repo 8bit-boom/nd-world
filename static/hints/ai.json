@@ -92,6 +92,10 @@
           {"en": "Attach files or dictate with Alt+M. Chats can be renamed, searched and downloaded.", "ru": "Прикладывайте файлы, диктуйте (Alt+M), переименовывайте и скачивайте чаты."},
           {"warn": true, "en": "Delete chat removes it. Compact now replaces older messages with a summary, which can be undone.", "ru": "«Delete chat» удаляет чат. «Compact now» заменяет старое сводкой, это можно отменить."}
         ]},
+        {"title": {"en": "Primary sources", "ru": "Главные источники"}, "items": [
+          {"en": "Type a name after the at sign, or press its button, to tag entries. They are read whole, ahead of other passages.", "ru": "Наберите имя после «собаки» или нажмите её кнопку, чтобы отметить записи. Они читаются целиком и первыми."},
+          {"en": "Tags stay with the chat until you remove them. The answer says when an entry was cut or did not fit.", "ru": "Отметки остаются у чата, пока вы их не уберёте. Ответ сообщит, если запись обрезана или не поместилась."}
+        ]},
         {"title": {"en": "Image prompts", "ru": "Промпты для картинок"}, "items": [
           {"en": "Ask for an image prompt and name the image model, or choose it in Image model. The answer says which guide it used.", "ru": "Попросите промпт для картинки и назовите модель или выберите её в «Image model». Ответ покажет, какое руководство взято."},
           {"en": "Image prompt makes every message a picture to describe. Image prompt guides can be edited, added and reset.", "ru": "«Image prompt» делает из каждого сообщения описание картинки. Руководства в «Image prompt guides» можно менять."},

@@ -919,5 +919,15 @@
  "Could not save the guide.": "No se pudo guardar la guía.",
  "Could not reset the guide.": "No se pudo restablecer la guía.",
  "Delete this guide?": "¿Borrar esta guía?",
- "Put this guide back to the built-in text? Your changes to it are lost.": "¿Volver al texto incluido de esta guía? Se perderán tus cambios."
+ "Put this guide back to the built-in text? Your changes to it are lost.": "¿Volver al texto incluido de esta guía? Se perderán tus cambios.",
+ "Tag entries as primary sources: what they say is read first. You can also type @ and a name.": "Marcar entradas como fuentes principales: se leen primero. También puedes escribir @ y un nombre.",
+ "Tag entries": "Marcar entradas",
+ "Search entries…": "Buscar entradas…",
+ "Entries": "Entradas",
+ "Primary sources": "Fuentes principales",
+ "No entry found": "No se encontró ninguna entrada",
+ "Only the start fitted": "Solo cupo el principio",
+ "Did not fit the model's window": "No cupo en la ventana del modelo",
+ "Could not save the tags.": "No se pudieron guardar las marcas.",
+ "No more entries can be tagged: remove one first.": "No se pueden marcar más entradas: quita una primero."
 }

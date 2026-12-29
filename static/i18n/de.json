@@ -919,5 +919,15 @@
  "Could not save the guide.": "Die Anleitung konnte nicht gespeichert werden.",
  "Could not reset the guide.": "Die Anleitung konnte nicht zurückgesetzt werden.",
  "Delete this guide?": "Diese Anleitung löschen?",
- "Put this guide back to the built-in text? Your changes to it are lost.": "Diese Anleitung auf den eingebauten Text zurücksetzen? Deine Änderungen gehen verloren."
+ "Put this guide back to the built-in text? Your changes to it are lost.": "Diese Anleitung auf den eingebauten Text zurücksetzen? Deine Änderungen gehen verloren.",
+ "Tag entries as primary sources: what they say is read first. You can also type @ and a name.": "Einträge als Hauptquellen markieren: Ihr Inhalt wird zuerst gelesen. Du kannst auch @ und einen Namen tippen.",
+ "Tag entries": "Einträge markieren",
+ "Search entries…": "Einträge suchen…",
+ "Entries": "Einträge",
+ "Primary sources": "Hauptquellen",
+ "No entry found": "Kein Eintrag gefunden",
+ "Only the start fitted": "Nur der Anfang passte",
+ "Did not fit the model's window": "Passte nicht ins Fenster des Modells",
+ "Could not save the tags.": "Die Markierungen konnten nicht gespeichert werden.",
+ "No more entries can be tagged: remove one first.": "Mehr Einträge lassen sich nicht markieren: erst einen entfernen."
 }
