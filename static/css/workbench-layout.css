@@ -106,9 +106,6 @@ html[data-wb-fill][data-wb-at="chat"] .wb-main>#wb-work:not([style*="none"]){fle
 html[data-wb-fill][data-wb-at="chat"] #project-chat-editor:not([style*="display: none"]){flex:1;min-height:0;display:flex;flex-direction:column;margin-top:.3rem!important}
 html[data-wb-fill][data-wb-at="chat"] #project-chat-editor>*{flex:none}
 html[data-wb-fill][data-wb-at="chat"] #project-chat-editor>.wb-chat-log{flex:1 1 0;height:auto;min-height:9rem}
-html[data-wb-fill][data-wb-at="chat"] body{--nd-fab-bottom:var(--wb-fab,14px)}
-html[data-wb-fill][data-wb-at="chat"] .wb-chat-log{padding-bottom:3.4rem!important;scroll-padding-bottom:3.4rem}
-html[data-wb-fill] :is(#nd-stage-fab,#nd-logger-toggle){opacity:.6}
 
 /* ── computer: Compact (one dense column, a toolbar on top, sections that fold) ── */
 html[data-wb-mode="desktop"][data-wb-layout="compact"] .wb-page{grid-template-columns:minmax(0,1fr)}
