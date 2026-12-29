@@ -256,6 +256,14 @@ async fn gm_only_material_is_read_only_when_ticked_and_the_picture_part_then_sta
     assert_eq!(v["pending"]["report"]["hidden"], 0);
     let v = r.post("accept", json!({})).await;
     assert_eq!((v["writing_on"].as_bool(), v["image_on"].as_bool()), (Some(true), Some(false)), "{v}");
+    // switched on by hand, then another version with GM-only material is accepted: off again
+    r.post("save", json!({"image_on": true})).await;
+    r.scanned(true).await;
+    let v = r.post("accept", json!({"part": "writing"})).await;
+    assert_eq!(v["image_on"], true, "the pictures did not change: {v}");
+    r.scanned(true).await;
+    let v = r.post("accept", json!({})).await;
+    assert_eq!(v["image_on"], false, "{v}");
 }
 
 #[tokio::test]

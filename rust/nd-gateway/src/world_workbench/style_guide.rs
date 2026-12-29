@@ -776,6 +776,8 @@ pub(super) fn accept(db: &Connection, wid: i64, input: &Map<String, Value>) -> R
     if !["both", "writing", "image"].contains(&part) {
         return detail(StatusCode::UNPROCESSABLE_ENTITY, "part is both, writing or image");
     }
+    // a picture part made from GM-only material is never switched on by accepting it: players may see the pictures
+    let secret_pictures = part != "writing" && new.include_gm;
     match row.guide.take() {
         Some(old) if part != "both" => {
             let mut next = new.clone();
@@ -801,6 +803,9 @@ pub(super) fn accept(db: &Connection, wid: i64, input: &Map<String, Value>) -> R
             }
             row.guide = Some(next);
         }
+    }
+    if secret_pictures {
+        row.image_on = false;
     }
     if !store(db, wid, &row) {
         return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the guide");

@@ -22,7 +22,7 @@ quests, maps, rules and media are not read. The Campaign Summary (AI output) is 
 
 By default only what a player at the table can see is read: hidden entries, sections players cannot open, and every `[gmonly]`, `[for=]` and `[reveal=]`
 block (revealed ones too) are left out. **Include GM-only material** reads everything. Image guidelines end up in prompts, and so in pictures players may
-see; a first guide made with GM-only material therefore starts with *Use for pictures* off. Read it before you switch it on.
+see; accepting a picture part made with GM-only material therefore leaves *Use for pictures* off. Read it before you switch it on.
 
 ## Where it is used
 | Guide | Used in |
