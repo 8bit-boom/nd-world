@@ -679,6 +679,7 @@
  "Use": "采用",
  "Use instead": "改用此项",
  "Add below": "添加到下方",
+ "Copy text": "复制文本",
  "Dismiss": "忽略",
  "The hidden part was not found in the answer; it was added at the end.": "回答中没有隐藏部分，已添加到末尾。",
  "The model started repeating itself; the repeat was cut.": "模型开始重复，重复部分已删除。",

@@ -15,12 +15,12 @@ const panels = read('assets/templates/workbench/_panels.html');
 test('four layouts for a computer and four for a phone, Classic unless chosen otherwise', () => {
   assert.deepEqual(L.LAYOUTS.desktop, ['classic', 'focus', 'studio', 'compact']);
   assert.deepEqual(L.LAYOUTS.phone, ['classic', 'menu', 'bottom', 'reader']);
-  assert.deepEqual(L.DEFAULTS, { desktop: 'classic', phone: 'classic' });
+  assert.deepEqual(L.DEFAULTS, { desktop: 'classic', phone: 'menu' });
   assert.notEqual(L.KEYS.desktop, L.KEYS.phone, 'the two are remembered apart');
   assert.equal(L.pick('desktop', 'studio'), 'studio');
   assert.equal(L.pick('desktop', 'menu'), 'classic', 'a phone layout is not a computer layout');
-  assert.equal(L.pick('phone', 'nonsense'), 'classic');
-  assert.equal(L.pick('phone', ''), 'classic');
+  assert.equal(L.pick('phone', 'nonsense'), 'menu');
+  assert.equal(L.pick('phone', ''), 'menu');
 });
 
 test('every layout places every block, so nothing can be left unreachable', () => {

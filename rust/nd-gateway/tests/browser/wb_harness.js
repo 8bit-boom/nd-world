@@ -103,6 +103,8 @@ async function openLook(browser, gw, look, opts) {
     hasTouch: look.width < 600, isMobile: false,
   });
   await context.addInitScript((theme) => { try { localStorage.setItem('nd_theme', theme); } catch (e) { /* private window */ } }, look.scheme);
+  // phones start on the Menu layout; the other tests are written against Classic (a choice the page makes later is kept). `opts.freshLayout`: a new device
+  if (!opts.freshLayout) await context.addInitScript(() => { try { if (!localStorage.getItem('nd-wb-layout-phone')) localStorage.setItem('nd-wb-layout-phone', 'classic'); } catch (e) { /* private window */ } });
   const page = await context.newPage();
   page.__problems = [];
   page.on('pageerror', (e) => page.__problems.push('pageerror: ' + e));

@@ -63,3 +63,8 @@
 .wb-code pre code { white-space: inherit; background: none; padding: 0; }
 .wb-code-copy { position: absolute; top: .3rem; right: .3rem; min-height: 1.8rem; padding: .15rem .7rem; font-size: .74rem; cursor: pointer; color: var(--text); background: var(--bg3, var(--bg2)); border: 1px solid var(--border); border-radius: 5px; }
 .wb-code-copy:hover, .wb-code-copy:focus-visible { border-color: var(--neon); }
+/* a quoted block (an image prompt, a read-aloud text) with its own copy button above it; long lines wrap */
+.wb-quote { margin: .4rem 0; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; }
+.wb-quote blockquote { align-self: stretch; margin-top: .2rem; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.wb-quote-copy { min-height: 1.8rem; padding: .15rem .7rem; font-size: .74rem; cursor: pointer; color: var(--text); background: var(--bg3, var(--bg2)); border: 1px solid var(--border); border-radius: 5px; }
+.wb-quote-copy:hover, .wb-quote-copy:focus-visible { border-color: var(--neon); }

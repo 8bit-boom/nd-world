@@ -679,6 +679,7 @@
  "Use": "使う",
  "Use instead": "これに置き換える",
  "Add below": "下に追加",
+ "Copy text": "テキストをコピー",
  "Dismiss": "却下",
  "The hidden part was not found in the answer; it was added at the end.": "非表示部分が回答になかったため、末尾に追加しました。",
  "The model started repeating itself; the repeat was cut.": "モデルが繰り返し始めたため、繰り返し部分を削除しました。",

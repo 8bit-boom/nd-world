@@ -189,7 +189,9 @@
         while (j < lines.length && /^\s{0,3}>/.test(lines[j])) { q.push(lines[j].replace(/^\s{0,3}>\s?/, "")); j++; }
         let inner = depth < 6 ? blocks(q, ctx, depth + 1) : "<p>" + esc(q.join(" ")) + "</p>";
         const one = /^<p>((?:(?!<\/?p>)[\s\S])*)<\/p>$/.exec(inner);
-        out.push("<blockquote>" + (one ? one[1] : inner) + "</blockquote>");
+        const quote = "<blockquote>" + (one ? one[1] : inner) + "</blockquote>";
+        // a prompt or a read-aloud text often arrives as a quote: one button copies it (the outermost quote only)
+        out.push(depth ? quote : '<div class="wb-quote"><button type="button" class="wb-quote-copy" data-code="copy">Copy text</button>' + quote + "</div>");
         i = j; continue;
       }
       if (LIST.test(line) && depth < 8) { flush(); const r = list(lines, i, ctx, depth); out.push(r.html); i = r.end; continue; }
@@ -314,10 +316,13 @@
   }
   if (root.document && root.document.addEventListener) {
     root.document.addEventListener("click", (e) => {
-      const btn = e.target && e.target.closest && e.target.closest(".wb-code-copy");
-      const code = btn && btn.parentNode.querySelector("pre code");
-      if (!code) return;
-      copyText(root.document, code.textContent).then((ok) => { btn.textContent = ok ? "Copied" : "Press Ctrl+C"; setTimeout(() => { btn.textContent = "Copy"; }, 1500); });
+      const btn = e.target && e.target.closest && e.target.closest(".wb-code-copy, .wb-quote-copy");
+      const quoted = btn && btn.classList.contains("wb-quote-copy");
+      const from = btn && btn.parentNode.querySelector(quoted ? "blockquote" : "pre code");
+      if (!from) return;
+      // innerText keeps the line breaks of a quote's paragraphs
+      const label = quoted ? "Copy text" : "Copy";
+      copyText(root.document, quoted ? from.innerText.trim() : from.textContent).then((ok) => { btn.textContent = ok ? "Copied" : "Press Ctrl+C"; setTimeout(() => { btn.textContent = label; }, 1500); });
     });
   }
 

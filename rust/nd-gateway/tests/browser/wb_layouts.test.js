@@ -336,7 +336,7 @@ test('a themed world in light and dark: every layout stays on the screen', { ski
   }
 });
 
-test('phone: the floating buttons do not follow the screen over the content', { skip }, async () => {
+test('phone: the floating buttons do not follow the screen over the content', { skip: pre.skip }, async () => {
   const { page } = await open(W.LOOKS.find((l) => modeOf(l) === 'phone'), 'fabs');
   const tops = () => page.evaluate(() => ['nd-stage-fab', 'nd-logger-toggle'].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().top + scrollY)));
   // on a page that scrolls they stand at its end
@@ -356,5 +356,15 @@ test('phone: the floating buttons do not follow the screen over the content', { 
       return ['nd-stage-fab', 'nd-logger-toggle'].every((id) => document.getElementById(id).getBoundingClientRect().bottom <= log.top + 1);
     });
     assert.ok(clear, name + ': the buttons lie on the conversation');
+  }
+});
+
+test('a new phone starts on Menu, a new computer on Classic', { skip: pre.skip }, async () => {
+  for (const [width, height, want] of [[390, 844, 'menu'], [1440, 900, 'classic']]) {
+    const page = await W.openLook(browser, gw, { width, height, scheme: 'dark' }, { freshLayout: true });
+    const pid = await W.makeProject(page, gw.base, 'default ' + want);
+    await W.openWorkbench(page, pid);
+    await page.waitForSelector('html[data-wb-layout="' + want + '"]');
+    await page.context().close();
   }
 });

@@ -7,7 +7,7 @@
 (function (root) {
   const PHONE = "(max-width: 760px)";
   const LAYOUTS = { desktop: ["classic", "focus", "studio", "compact"], phone: ["classic", "menu", "bottom", "reader"] };
-  const DEFAULTS = { desktop: "classic", phone: "classic" };
+  const DEFAULTS = { desktop: "classic", phone: "menu" };
   const KEYS = { desktop: "nd-wb-layout-desktop", phone: "nd-wb-layout-phone" };
   const BLOCKS = ["tabs", "projects", "chatbar", "answer", "look"];
   const CLASSIC = { projects: "side", tabs: "top", answer: "top", chatbar: "chathome", look: "look" };
