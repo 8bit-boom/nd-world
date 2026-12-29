@@ -401,7 +401,13 @@ async fn stop_ends_a_scan_and_one_runs_at_a_time() {
     assert_eq!(r.requests(MAP).len(), asked, "nothing is asked after Stop");
     assert!(r.call("GET", BASE, None).await["pending"].is_null());
     r.mock.delay_ms.store(0, Ordering::SeqCst);
-    r.post("resume", json!({})).await;
+    // the stopped task may still be winding down: it is never run twice side by side
+    for _ in 0..100 {
+        if r.status("POST", &format!("{BASE}/resume"), &gm).await == 200 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(r.settled().await["job"]["status"], "done");
 }
 

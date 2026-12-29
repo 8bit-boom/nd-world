@@ -436,9 +436,29 @@ fn last_job(db: &Connection, wid: i64) -> Option<(i64, i64, String, Value, Strin
     }).optional().ok().flatten()
 }
 
+/// The scans whose task has not ended yet (database file, job id): a stopped one is not started again beside itself
+fn active() -> &'static std::sync::Mutex<std::collections::HashSet<(String, i64)>> {
+    static R: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<(String, i64)>>> = std::sync::OnceLock::new();
+    R.get_or_init(Default::default)
+}
+
+fn key_of(cfg: &Config, jid: i64) -> (String, i64) {
+    (cfg.db_path.to_string_lossy().into_owned(), jid)
+}
+
 fn spawn(cfg: Config, wid: i64, pid: i64, jid: i64, st: State) {
     let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
-    handle.spawn(async move { crate::ai::call::in_job(agent::still_running(&cfg, jid), run(cfg, wid, pid, jid, st)).await });
+    let key = key_of(&cfg, jid);
+    if let Ok(mut a) = active().lock() {
+        a.insert(key.clone());
+    }
+    handle.spawn(async move {
+        // (in its own task, so that the mark goes even if the scan panics)
+        let _ = tokio::spawn(crate::ai::call::in_job(agent::still_running(&cfg, jid), run(cfg, wid, pid, jid, st))).await;
+        if let Ok(mut a) = active().lock() {
+            a.remove(&key);
+        }
+    });
 }
 
 /// One request: the model's text, or why there is none
@@ -688,16 +708,18 @@ fn changes(db: &Connection, wid: i64, g: &Guide) -> Value {
     json!({"added": added, "changed": changed, "removed": removed})
 }
 
-fn view(db: &Connection, wid: i64, g: &Guide) -> Value {
+/// `count`: whether to look through the world for what changed (not while a scan is being polled)
+fn view(db: &Connection, wid: i64, g: &Guide, count: bool) -> Value {
     json!({"writing": g.writing, "image": g.image, "writing_short": short_of(&g.writing), "image_short": short_of(&g.image), "made_at": g.made_at, "edited_at": g.edited_at,
-        "include_gm": g.include_gm, "model": g.model, "report": g.report, "changes": changes(db, wid, g)})
+        "include_gm": g.include_gm, "model": g.model, "report": g.report, "changes": if count { changes(db, wid, g) } else { Value::Null }})
 }
 
 /// `GET /api/ai/projects/{pid}/style-guide`
 pub(super) fn status(db: &Connection, wid: i64) -> Response<Body> {
     let row = load(db, wid);
+    let idle = !busy(db, wid);
     let job = last_job(db, wid).map(|(id, _, status, r, error)| json!({"id": id, "status": status, "error": error, "phase": r["phase"], "done": r["done"], "total": r["total"], "include_gm": r["include_gm"], "report": r["report"]}));
-    reply(StatusCode::OK, &json!({"ok": true, "guide": row.guide.as_ref().map(|g| view(db, wid, g)), "pending": row.pending.as_ref().map(|g| view(db, wid, g)),
+    reply(StatusCode::OK, &json!({"ok": true, "guide": row.guide.as_ref().map(|g| view(db, wid, g, idle)), "pending": row.pending.as_ref().map(|g| view(db, wid, g, false)),
         "writing_on": row.writing_on, "image_on": row.image_on, "job": job, "limits": {"full": MAX_GUIDE_CHARS, "short": SHORT_GUIDE_CHARS}}))
 }
 
@@ -732,6 +754,9 @@ pub(super) fn resume(cfg: &Config, db: &Connection, wid: i64, pid: i64) -> Respo
     let Some((jid, _, status, result, _)) = last_job(db, wid) else { return detail(StatusCode::NOT_FOUND, "There is no scan to continue") };
     if !["cancelled", "interrupted", "error"].contains(&status.as_str()) {
         return detail(StatusCode::CONFLICT, "This scan cannot be continued");
+    }
+    if active().lock().is_ok_and(|a| a.contains(&key_of(cfg, jid))) {
+        return detail(StatusCode::CONFLICT, "The scan is still stopping: try again in a moment");
     }
     let st: State = serde_json::from_value(result["state"].clone()).unwrap_or_default();
     if db.execute("UPDATE ai_project_jobs SET status='running', error='', project_id=?1, updated_at=?2 WHERE id=?3 AND world_id=?4", params![pid, now_secs(), jid, wid]).unwrap_or(0) == 0 {
