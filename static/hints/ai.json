@@ -66,6 +66,13 @@
       "title": {"en": "World Workbench", "ru": "Мастерская мира"},
       "about": {"en": "The AI works with sources you choose; nothing changes until you apply it.", "ru": "ИИ работает с выбранными источниками; без вашего согласия ничего не меняется."},
       "sections": [
+    {
+     "title": {"en": "Layout", "ru": "Оформление"},
+     "items": [
+      {"en": "Layout chooses how this page is arranged, one choice for a computer and one for a phone. It is kept in this browser.", "ru": "«Layout» задаёт расположение страницы: отдельно для компьютера и телефона. Выбор хранится в этом браузере."},
+      {"en": "Some layouts tuck panels and settings away: open them with the Menu, Panels, More or Answer settings button.", "ru": "Некоторые варианты прячут панели и настройки: они открываются кнопками «Menu», «Panels», «More» или «Answer settings»."}
+     ]
+    },
         {"title": {"en": "Entities", "ru": "Записи"}, "open": "#wb-ent:not([style*=\"none\"])", "items": [
           {"en": "One draft makes one entity. Give a name and a kind, fill the rest by hand, and press Create.", "ru": "Один черновик — одна запись. Укажите имя и тип, заполните остальное и нажмите «Create»."},
           {"en": "“Edit an existing entity” loads it here. It changes only when you tick fields in the review and save.", "ru": "«Edit an existing entity» загружает запись. Меняются только поля, отмеченные в проверке, после сохранения."},
