@@ -716,9 +716,11 @@ fn view(db: &Connection, wid: i64, g: &Guide, count: bool) -> Value {
 
 /// `GET /api/ai/projects/{pid}/style-guide`
 pub(super) fn status(db: &Connection, wid: i64) -> Response<Body> {
+    // the job first: a scan stores its result before it says "done", so a row read afterwards always has it
+    let job = last_job(db, wid);
+    let idle = !job.as_ref().is_some_and(|j| j.2 == "running");
+    let job = job.map(|(id, _, status, r, error)| json!({"id": id, "status": status, "error": error, "phase": r["phase"], "done": r["done"], "total": r["total"], "include_gm": r["include_gm"], "report": r["report"]}));
     let row = load(db, wid);
-    let idle = !busy(db, wid);
-    let job = last_job(db, wid).map(|(id, _, status, r, error)| json!({"id": id, "status": status, "error": error, "phase": r["phase"], "done": r["done"], "total": r["total"], "include_gm": r["include_gm"], "report": r["report"]}));
     reply(StatusCode::OK, &json!({"ok": true, "guide": row.guide.as_ref().map(|g| view(db, wid, g, idle)), "pending": row.pending.as_ref().map(|g| view(db, wid, g, false)),
         "writing_on": row.writing_on, "image_on": row.image_on, "job": job, "limits": {"full": MAX_GUIDE_CHARS, "short": SHORT_GUIDE_CHARS}}))
 }

@@ -85,7 +85,9 @@ for (const [look, layouts] of LAYOUTS) {
       await page.click('#wb-sg-save');
       await page.waitForFunction(() => document.getElementById('wb-sg-made').textContent.includes('edited by hand'));
       await page.click('#wb-sg-scan');
-      await page.waitForSelector('#wb-sg-accept', { state: 'visible' });
+      await page.waitForSelector('#wb-sg-accept', { state: 'visible' }).catch(async (e) => {
+        throw new Error(e.message + ' | progress: ' + await page.textContent('#wb-sg-progress') + ' | msg: ' + await page.textContent('#wb-sg-msg'));
+      });
       assert.equal(await page.inputValue('#wb-sg-writing'), 'Tone: mine');
       page.once('dialog', (d) => d.dismiss());
       await page.click('#wb-sg-accept');
