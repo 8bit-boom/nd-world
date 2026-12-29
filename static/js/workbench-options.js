@@ -4,7 +4,7 @@
 (function (root) {
   const MIN_WORDS = 10, MAX_WORDS = 10000;
   const DEFAULTS = { paste: false, ask_first: false, create: false, format: "structured", kind: "", creativity: "gaps", length_words: 0, length_mode: "auto", variants: 1, takes: 3, hints: "", light: "auto", image_mode: false, image_model: "auto" };
-  const FORMATS = ["structured", "plain", "short"], LEVELS = ["lore", "gaps", "inventive", "wild"], MODES = ["auto", "one", "sections"], LIGHT = ["auto", "on", "off"];
+  const FORMATS = ["structured", "plain", "short"], LEVELS = ["lore", "gaps", "inventive", "wild"], MODES = ["auto", "one", "sections"], LIGHT = ["auto", "on", "compact", "off"];
   const PRESET_WORDS = [0, 25, 100, 250, 600, 1500, 4000, 10000];
   const LENGTH_TOLERANCE = 0.35;
 

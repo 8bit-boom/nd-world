@@ -30,3 +30,11 @@ test("the Image prompt switch and the chosen model are saved options; rubbish fa
   assert.deepStrictEqual([s.image_mode, s.image_model], [true, "krea-2"]);
   assert.deepStrictEqual([O.normalize({ image_model: "../x" }).image_model, O.normalize({}).image_mode], ["auto", false]);
 });
+
+test("every choice of the Small model list is kept", () => {
+  const page = require("node:fs").readFileSync(path.join(__dirname, "../../../assets/templates/workbench.html"), "utf8");
+  const list = page.slice(page.indexOf('id="wb-light"'), page.indexOf("</select>", page.indexOf('id="wb-light"')));
+  const values = [...list.matchAll(/value="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(values.includes("compact"), values.join());
+  for (const v of values) assert.strictEqual(O.normalize({ light: v }).light, v);
+});
