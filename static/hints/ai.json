@@ -85,6 +85,11 @@
           {"warn": true, "en": "Deleting a draft cannot be undone. Entities already made are not touched.", "ru": "Удаление черновика не отменить. Уже созданные записи не меняются."},
           {"warn": true, "en": "Undo after Create deletes the new entity. It works until something is changed or linked to it.", "ru": "«Undo» удаляет новую запись. Работает, пока её не изменили и не связали с другими."}
         ]},
+        {"title": {"en": "Web search", "ru": "Поиск в интернете"}, "items": [
+          {"en": "Off until you turn it on under Answer settings. Then the Web button searches and reads allowed sites only.", "ru": "Выключен, пока не включите в настройках ответа. Затем кнопка «Web» ищет и читает только разрешённые сайты."},
+          {"en": "Some sites cannot be searched without an engine such as your own SearXNG: paste a link to read it.", "ru": "Некоторые сайты без поисковика вроде вашего SearXNG не искать: вставьте ссылку, и страница прочитается."},
+          {"warn": true, "en": "Your search words leave the server. Web pages can be wrong and are not part of your world.", "ru": "Ваши поисковые слова уходят с сервера. Страницы могут ошибаться и не являются частью мира."}
+        ]},
         {"title": {"en": "Projects and chat", "ru": "Проекты и чат"}, "items": [
           {"en": "Make a project, then ask. Answers cite their sources. Enter sends, Esc stops.", "ru": "Создайте проект и спрашивайте. Ответы ссылаются на источники. Enter, Esc."},
           {"en": "Effort, Deep read, Create and variants change how it answers.", "ru": "«Effort», «Deep read», «Create» и варианты меняют стиль ответа."},
