@@ -3,23 +3,69 @@
 {% block content %}
 <link rel="stylesheet" href="/static/css/ai-chat.css">
 <link rel="stylesheet" href="/static/css/workbench.css?v={{ asset_v('css/workbench.css') }}">
+<link rel="stylesheet" href="/static/css/workbench-layout.css?v={{ asset_v('css/workbench-layout.css') }}">
 <link rel="stylesheet" href="/static/css/md-viz.css?v={{ asset_v('css/md-viz.css') }}">
 <div class="wb-page">
-  <aside class="wb-side" aria-label="Workbench projects">
+  <aside class="wb-side" id="wb-slot-side" aria-label="Workbench projects">
+    <div id="wb-projects">
     <h2>Projects</h2>
     <div id="wb-project-list"></div>
     <button type="button" class="new-chat-btn" style="margin-top:.6rem;width:100%" onclick="wbNewProject()">+ New project</button>
     <div style="margin-top:.9rem;font-size:.78rem"><a id="wb-chat-link" href="/ai" style="color:var(--neon-ink, var(--neon))">💬 Back to AI Chat</a></div>
+    </div>
   </aside>
   <main class="wb-main">
-    <div class="wb-head"><h1>🧭 World Workbench</h1><span class="wb-sub" id="wb-title"></span><span class="wb-sub">{{ world.name if world else '' }}</span></div>
-    <div class="wb-sub" style="margin:.3rem 0 .6rem">Work on {{ world.name if world else 'your world' }} with sources you choose: the AI reads cited evidence, an agent can look things up and stage drafts, and nothing changes until you apply it.</div>
+    <div class="wb-head">
+      <button type="button" class="wb-hbtn wb-menu-btn" id="wb-menu-btn" aria-expanded="false" aria-controls="wb-nav" hidden><span aria-hidden="true">☰</span> <span id="wb-menu-label">Menu</span></button>
+      <h1>🧭 World Workbench</h1><span class="wb-sub" id="wb-title"></span><span class="wb-sub wb-world">{{ world.name if world else '' }}</span>
+      <span class="wb-panel-name" id="wb-panel-name" hidden></span>
+      <button type="button" class="wb-hbtn" id="wb-back-chat" hidden><span aria-hidden="true">←</span> <span>Chat</span></button>
+      <span class="wb-headbtns" id="wb-slot-head">
+        <button type="button" class="wb-hbtn" id="wb-set-btn" aria-expanded="false" aria-controls="wb-set" hidden><span aria-hidden="true">⚙</span> <span>Answer settings</span></button>
+        <button type="button" class="wb-hbtn" id="wb-look-btn" aria-expanded="false" aria-controls="wb-slot-look" title="Choose how this page is arranged"><span aria-hidden="true">▦</span> <span>Layout</span></button>
+      </span>
+      <div class="wb-look-pop" id="wb-slot-look" hidden>
+        <div id="wb-look" role="group" aria-label="Layout">
+          <label class="wb-look-row"><span>Computer layout</span>
+            <select id="wb-look-desktop">
+              <option value="classic">Classic</option>
+              <option value="focus">Focus</option>
+              <option value="studio">Studio</option>
+              <option value="compact">Compact</option>
+            </select></label>
+          <label class="wb-look-row"><span>Phone layout</span>
+            <select id="wb-look-phone">
+              <option value="classic">Classic</option>
+              <option value="menu">Menu</option>
+              <option value="bottom">Bottom bar</option>
+              <option value="reader">Reader</option>
+            </select></label>
+        </div>
+      </div>
+    </div>
+    <div class="wb-sub wb-intro" style="margin:.3rem 0 .6rem">Work on {{ world.name if world else 'your world' }} with sources you choose: the AI reads cited evidence, an agent can look things up and stage drafts, and nothing changes until you apply it.</div>
     <div id="wb-empty" class="wb-empty" style="display:none">
       <p>A project is a workspace: its sources, drafts, audits and reports.</p>
       <button type="button" class="save-chat-btn" onclick="wbNewProject()">Create your first project</button>
     </div>
     <div id="wb-work" style="display:none">
     <div id="wb-ask-strip" class="wb-ask-strip" style="display:none" role="status" aria-label="Waiting for your answer"></div>
+    <div id="wb-slot-top">
+    <div id="project-workbench-tabs" style="display:none;gap:.35rem;flex-wrap:wrap;margin:.75rem 0" role="tablist" aria-label="World Workbench panels">
+      <button type="button" class="new-chat-btn" data-wb-panel="chat" onclick="showProjectWorkbenchPanel('chat')">Chat</button>
+      <button type="button" class="new-chat-btn" data-wb-panel="entities" onclick="showProjectWorkbenchPanel('entities')">Entities</button>
+      <button type="button" class="new-chat-btn" data-wb-panel="sources" onclick="showProjectWorkbenchPanel('sources')">Sources</button>
+      <button type="button" class="new-chat-btn" data-wb-panel="agent" onclick="showProjectWorkbenchPanel('agent')">Agent</button>
+      <button type="button" class="new-chat-btn" data-wb-panel="plan" onclick="showProjectWorkbenchPanel('plan')">Plan & Jobs</button>
+      <button type="button" class="new-chat-btn" data-wb-panel="changes" onclick="showProjectWorkbenchPanel('changes')">Drafts & Changes</button>
+      <button type="button" class="new-chat-btn" data-wb-panel="media" onclick="showProjectWorkbenchPanel('media')">Media</button>
+      <button type="button" class="new-chat-btn" data-wb-panel="audit" onclick="showProjectWorkbenchPanel('audit')">Audit</button>
+      <button type="button" class="new-chat-btn" data-wb-panel="reports" onclick="showProjectWorkbenchPanel('reports')">Reports</button>
+      <button type="button" class="new-chat-btn" data-wb-panel="project" onclick="showProjectWorkbenchPanel('project')">Project</button>
+    </div>
+    <div id="wb-answer">
+    <button type="button" class="wb-hbtn wb-fold" id="wb-answer-toggle" aria-expanded="true" aria-controls="wb-answer-body"><span aria-hidden="true">⚙</span> <span>Answer settings</span></button>
+    <div id="wb-answer-body">
     <div class="wb-think" role="group" aria-label="Effort: how hard the AI thinks">
       <span class="wb-think-label">🧠 Effort</span>
       <div class="wb-think-seg" id="wb-think-seg">
@@ -165,12 +211,28 @@
         <span id="wb-ask-msg" class="wb-sub"></span>
       </div>
     </details>
+    </div>
+    </div>
+    </div>
 {% include "workbench/_panels.html" %}
     </div>
   </main>
+  <aside class="wb-inspector" id="wb-slot-inspector" aria-label="Answer settings"></aside>
+  <div class="wb-backdrop" id="wb-backdrop" hidden></div>
+  <div class="wb-drawer" id="wb-nav" role="dialog" aria-modal="true" aria-labelledby="wb-nav-title" hidden>
+    <div class="wb-drawer-head"><strong id="wb-nav-title">Workbench menu</strong><button type="button" class="wb-hbtn wb-drawer-close" data-wb-close aria-label="Close">✕</button></div>
+    <div class="wb-drawer-body" id="wb-slot-nav"></div>
+  </div>
+  <div class="wb-drawer" id="wb-set" role="dialog" aria-modal="true" aria-labelledby="wb-set-title" hidden>
+    <div class="wb-drawer-head"><strong id="wb-set-title">Answer settings</strong><button type="button" class="wb-hbtn wb-drawer-close" data-wb-close aria-label="Close">✕</button></div>
+    <div class="wb-drawer-body" id="wb-slot-set"></div>
+  </div>
+  <nav class="wb-botbar" id="wb-slot-botbar" aria-label="Workbench bar" hidden></nav>
 </div>
 <script>const WB_WORLD = {{ (world.name if world else "") | tojson }};
 const WB_WORLD_ID = {{ (world.id if world else 0) | tojson }};</script>
+<script src="/static/js/keyboard-inset.js?v={{ asset_v('js/keyboard-inset.js') }}"></script>
+<script src="/static/js/workbench-layout.js?v={{ asset_v('js/workbench-layout.js') }}"></script>
 <script src="/static/js/workbench-input-memory.js?v={{ asset_v('js/workbench-input-memory.js') }}"></script>
 <script src="/static/js/composer-memory.js?v={{ asset_v('js/composer-memory.js') }}"></script>
 <script src="/static/js/chunked-upload.js?v={{ asset_v('js/chunked-upload.js') }}"></script>

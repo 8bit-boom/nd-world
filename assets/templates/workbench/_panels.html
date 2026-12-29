@@ -1,18 +1,8 @@
-    <div id="project-workbench-tabs" style="display:none;gap:.35rem;flex-wrap:wrap;margin:.75rem 0" role="tablist" aria-label="World Workbench panels">
-      <button type="button" class="new-chat-btn" data-wb-panel="chat" onclick="showProjectWorkbenchPanel('chat')">Chat</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="entities" onclick="showProjectWorkbenchPanel('entities')">Entities</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="sources" onclick="showProjectWorkbenchPanel('sources')">Sources</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="agent" onclick="showProjectWorkbenchPanel('agent')">Agent</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="plan" onclick="showProjectWorkbenchPanel('plan')">Plan & Jobs</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="changes" onclick="showProjectWorkbenchPanel('changes')">Drafts & Changes</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="media" onclick="showProjectWorkbenchPanel('media')">Media</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="audit" onclick="showProjectWorkbenchPanel('audit')">Audit</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="reports" onclick="showProjectWorkbenchPanel('reports')">Reports</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="project" onclick="showProjectWorkbenchPanel('project')">Project</button>
-    </div>
 {% include "workbench/_entities.html" %}
     <div id="project-chat-editor" data-wb-section="chat" style="display:none;margin-top:.75rem">
-      <div class="wb-chat-bar">
+      <button type="button" class="wb-hbtn wb-fold" id="wb-chat-toggle" aria-expanded="false" aria-controls="wb-chat-bar" hidden><span aria-hidden="true">💬</span> <span>Chat actions</span></button>
+      <div id="wb-slot-chathome">
+      <div class="wb-chat-bar" id="wb-chat-bar">
         <input type="search" id="wb-chat-search" class="wb-input" placeholder="Search chats…" aria-label="Search the chats of this project" maxlength="80" style="max-width:11rem">
         <select id="wb-chat-list" class="wb-input" aria-label="Chats of this project"></select>
         <button type="button" class="new-chat-btn" id="wb-chat-new" style="margin:0">New chat</button>
@@ -22,10 +12,12 @@
         <button type="button" class="new-chat-btn" id="wb-chat-undo-compact" style="margin:0" title="Put back the messages the last summary replaced" disabled>Undo last compaction</button>
         <button type="button" class="new-chat-btn" id="wb-chat-delete" style="margin:0">Delete chat</button>
       </div>
+      </div>
       <div id="wb-chat-log" class="wb-chat-log" aria-live="polite"></div>
       <div id="wb-chat-note" class="wb-chat-note"></div>
       <div id="wb-chat-ask" class="wb-chat-ask" role="status" aria-live="polite"></div>
       <div id="wb-chat-attach-list" class="ai-attach-list" style="display:none;flex-wrap:wrap;gap:.3rem;margin-top:.4rem"></div>
+      <button type="button" class="wb-modes" id="wb-modes" hidden></button>
       <div class="wb-chat-compose" id="wb-chat-compose">
         <button type="button" class="new-chat-btn" id="wb-chat-attach" title="Attach pictures, audio (transcribed) or documents: or paste / drop them here" aria-label="Attach files" style="margin:0">📎</button>
         <button type="button" class="new-chat-btn" id="wb-chat-mic" title="Dictate: click to talk hands-free, or hold to talk (Alt+M). The words are typed into the box; nothing is sent until you press Enter." aria-label="Dictate into the message box" aria-pressed="false" style="margin:0">🎤</button>
