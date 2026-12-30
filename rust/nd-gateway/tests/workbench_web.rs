@@ -230,6 +230,64 @@ async fn searching_reads_only_allowed_results_and_engines_are_only_asked() {
     assert_eq!(read(&t, "http://brave.engine.test/guilds").await["ok"], false);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn serper_exa_and_yandex_are_asked_their_way_and_only_allowed_results_are_read() {
+    use base64::Engine as _;
+    let seen: Arc<Mutex<Vec<(String, String, Value)>>> = Default::default();
+    let inner = seen.clone();
+    let router = axum::Router::new().fallback(axum::routing::any(move |req: axum::extract::Request| {
+        let seen = inner.clone();
+        async move {
+            let host = req.headers().get("host").and_then(|h| h.to_str().ok()).unwrap_or("").split(':').next().unwrap_or("").to_string();
+            let key = ["x-api-key", "authorization"].iter().filter_map(|h| req.headers().get(*h).and_then(|v| v.to_str().ok())).collect::<String>();
+            let body: Value = serde_json::from_slice(&axum::body::to_bytes(req.into_body(), 1 << 20).await.unwrap()).unwrap_or(Value::Null);
+            seen.lock().unwrap().push((host.clone(), key, body));
+            let reply = match host.as_str() {
+                "serper.engine.test" => json!({"organic": [{"title": "Serper guild", "link": "http://page.test/serper", "snippet": "guild"}, {"title": "Away", "link": "http://elsewhere.test/a"}]}),
+                "exa.engine.test" => json!({"results": [{"title": "Exa guild", "url": "http://page.test/exa", "text": "guild"}]}),
+                _ => {
+                    let xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><yandexsearch><response><results><grouping><group><doc><url>http://page.test/yandex</url><title>The <hlword>guild</hlword> hall</title><passages><passage>A <hlword>guild</hlword> charter</passage></passages></doc></group></grouping></results></response></yandexsearch>";
+                    json!({"rawData": base64::engine::general_purpose::STANDARD.encode(xml)})
+                }
+            };
+            axum::response::Response::builder().header("content-type", "application/json").body(Body::from(reply.to_string())).unwrap()
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let t = common::start("web_more_engines.db").await;
+    for name in ["page.test", "serper.engine.test", "exa.engine.test", "yandex.engine.test"] {
+        test_dns::set(name, vec![vec![addr]]);
+    }
+    ok(&t, "POST", "/api/ai/web", Some(json!({"enabled": true}))).await;
+    for s in ok(&t, "GET", "/api/ai/web", None).await["sites"].as_array().unwrap() {
+        ok(&t, "POST", &format!("/api/ai/web/sites/{}/delete", s["id"]), Some(json!({}))).await;
+    }
+    ok(&t, "POST", "/api/ai/web/sites", Some(json!({"domain": "page.test"}))).await;
+    let v = ok(&t, "POST", "/api/ai/web", Some(json!({"engines": {"serper": {"on": true, "key": "serper-key"}, "exa": {"on": true, "key": "exa-key"}, "yandex": {"on": true, "key": "ya-key"}}}))).await;
+    let engine = |v: &Value, k: &str| v["engines"].as_array().unwrap().iter().find(|e| e["key"] == k).unwrap().clone();
+    assert_eq!(engine(&v, "yandex")["ready"], false, "no folder yet");
+    let v = ok(&t, "POST", "/api/ai/web", Some(json!({"engines": {"yandex": {"folder": "b1gfolder"}}}))).await;
+    assert_eq!((engine(&v, "yandex")["ready"].as_bool(), engine(&v, "yandex")["folder"].as_str()), (Some(true), Some("b1gfolder")));
+    assert!(!v.to_string().contains("ya-key"));
+
+    let found = ok(&t, "POST", "/api/ai/web/try", Some(json!({"query": "гильдия guild"}))).await;
+    let urls = found["results"].to_string();
+    for page in ["page.test/serper", "page.test/exa", "page.test/yandex", "The guild hall"] {
+        assert!(urls.contains(page), "{page}: {found}");
+    }
+    assert!(!urls.contains("elsewhere"), "{found}");
+    let seen = seen.lock().unwrap().clone();
+    let of = |host: &str| seen.iter().find(|s| s.0 == host).unwrap_or_else(|| panic!("{host} not asked: {seen:?}")).clone();
+    let (_, key, body) = of("serper.engine.test");
+    assert_eq!((key.as_str(), body["q"].as_str()), ("serper-key", Some("гильдия guild")));
+    let (_, key, body) = of("exa.engine.test");
+    assert_eq!((key.as_str(), body["includeDomains"].clone()), ("exa-key", json!(["page.test"])));
+    let (_, key, body) = of("yandex.engine.test");
+    assert_eq!((key.as_str(), body["folderId"].as_str(), body["query"]["searchType"].as_str()), ("Api-Key ya-key", Some("b1gfolder"), Some("SEARCH_TYPE_RU")));
+}
+
 /// The model server: query writing gets `queries`, everything else takes the next of `replies`
 async fn studio(queries: &'static str, replies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>) {
     let seen: Arc<Mutex<Vec<Value>>> = Default::default();

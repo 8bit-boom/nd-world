@@ -40,6 +40,9 @@ with an **Allow this site** button. API keys are stored in the server's database
 | Brave Search | key | `GET api.search.brave.com/res/v1/web/search?q=` |
 | Mojeek | key | `GET api.mojeek.com/search?q=&api_key=&fmt=json` |
 | Tavily | key | `POST api.tavily.com/search` |
+| Serper (Google results) | key | `POST google.serper.dev/search` |
+| Exa | key | `POST api.exa.ai/search` |
+| Yandex | API key and folder id | `POST searchapi.api.cloud.yandex.net/v2/web/search` |
 
 Not offered: **Bing** (Microsoft retired the Bing Search APIs in August 2025; its replacement returns written answers, not results. Use Bing through
 SearXNG), **Google** (the Custom Search JSON API is closed to new customers and ends in January 2027), **DuckDuckGo** (no official results API).
@@ -47,7 +50,9 @@ SearXNG), **Google** (the Custom Search JSON API is closed to new customers and 
 ### What was checked, and what was not (2026-12-29)
 
 Called live: the Hugging Face, DEV and GitHub APIs. From source code or published descriptions only, **never called**: SearXNG (its documentation and code),
-MediaWiki (its API code), Marginalia (SearXNG's engine for it), Brave, Mojeek and Tavily (open-source clients; not the vendors' own documentation).
+MediaWiki (its API code), Marginalia (SearXNG's engine for it), Brave, Mojeek and Tavily (open-source clients; not the vendors' own documentation). Serper (crewai-tools),
+Exa (exa-py) and Yandex (yandex-ai-studio-sdk) were written from those client libraries; none was called live, and Yandex's host name is not confirmed by them.
+Yandex needs a service account's API key allowed to use Search API, and the id of its folder.
 Prices and limits of the paid engines were not checked against the vendors.
 
 ## SearXNG on TrueNAS

@@ -3,7 +3,8 @@
 //!
 //! Formats (checked 2026-12-29, see docs/WORKBENCH_WEB.md for what could and could not be verified): MediaWiki `list=search` (formatversion 2), Hugging Face
 //! `/api/models` and `/api/docs/search`, DEV `/api/articles/search`, GitHub `/search/repositories`, SearXNG `/search?format=json`, Marginalia `/search`,
-//! Brave `/res/v1/web/search`, Mojeek `/search?fmt=json`, Tavily `POST /search`.
+//! Brave `/res/v1/web/search`, Mojeek `/search?fmt=json`, Tavily `POST /search`. Added 2026-12-30 from client libraries, not the vendors' documentation: Serper `POST /search`
+//! (crewai-tools), Exa `POST /search` (exa-py), Yandex `POST /v2/web/search` with XML in `rawData` (yandex-ai-studio-sdk; its host name is not confirmed).
 
 use futures_util::StreamExt;
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
@@ -69,7 +70,7 @@ pub(crate) fn language_of<'a>(query: &str, ui: &'a str) -> &'a str {
 fn jobs(policy: &Policy, queries: &[String]) -> Vec<Job> {
     let sites: Vec<&Site> = policy.sites.iter().filter(|s| s.enabled).collect();
     // sites that only an engine can search, asked about one by one where the engine knows `site:`
-    let targeted = ["searxng", "brave"].into_iter().find(|e| policy.engine(e).is_some());
+    let targeted = ["searxng", "serper", "brave", "yandex"].into_iter().find(|e| policy.engine(e).is_some());
     let mut out = Vec::new();
     for (i, query) in queries.iter().enumerate() {
         for (engine, ..) in ENGINES.iter() {
@@ -256,8 +257,55 @@ async fn engine_search(policy: &Policy, engine: &'static str, query: &str) -> Re
             let v = get_json(policy, Purpose::Engine(host), &format!("{}/search", base()), vec![json_accept(), ("authorization", format!("Bearer {key}"))], Some(&body)).await.map_err(fail)?;
             Ok(hits(v.get("results"), name, "url", "title", "content"))
         }
+        "serper" => {
+            let body = json!({"q": query, "num": 10});
+            let v = get_json(policy, Purpose::Engine(host), &format!("{}/search", base()), vec![json_accept(), ("x-api-key", key)], Some(&body)).await.map_err(fail)?;
+            Ok(hits(v.get("organic"), name, "link", "title", "snippet"))
+        }
+        "exa" => {
+            let domains: Vec<&str> = policy.sites.iter().filter(|s| s.enabled).map(|s| s.domain.as_str()).collect();
+            let mut body = json!({"query": query, "numResults": 10, "contents": {"text": {"maxCharacters": 300}}});
+            if !policy.show_other && !domains.is_empty() {
+                body["includeDomains"] = json!(domains);
+            }
+            let v = get_json(policy, Purpose::Engine(host), &format!("{}/search", base()), vec![json_accept(), ("x-api-key", key)], Some(&body)).await.map_err(fail)?;
+            Ok(hits(v.get("results"), name, "url", "title", "text"))
+        }
+        "yandex" => {
+            let russian = language_of(query, "en") == "ru";
+            let body = json!({"query": {"searchType": if russian { "SEARCH_TYPE_RU" } else { "SEARCH_TYPE_COM" }, "queryText": query}, "folderId": policy.yandex_folder,
+                "groupSpec": {"groupMode": "GROUP_MODE_FLAT", "groupsOnPage": "10"}, "responseFormat": "FORMAT_XML"});
+            let v = get_json(policy, Purpose::Engine(host), &format!("{}/v2/web/search", base()), vec![json_accept(), ("authorization", format!("Api-Key {key}"))], Some(&body)).await.map_err(fail)?;
+            yandex_hits(v["rawData"].as_str().unwrap_or(""), name).map_err(|e| format!("{name} {e}"))
+        }
         _ => Ok(vec![]),
     }
+}
+
+/// Yandex answers with XML, base64 encoded: `<doc><url/><title/><passages><passage/>` (words that matched are wrapped in tags of their own)
+fn yandex_hits(raw: &str, by: &str) -> Result<Vec<Hit>, String> {
+    use base64::Engine as _;
+    const BAD: &str = "answered with something that could not be read";
+    let bytes = base64::engine::general_purpose::STANDARD.decode(raw.trim()).map_err(|_| BAD)?;
+    let text = String::from_utf8(bytes).map_err(|_| BAD)?;
+    let doc = roxmltree::Document::parse(&text).map_err(|_| BAD)?;
+    if let Some(e) = doc.descendants().find(|n| n.has_tag_name("error")) {
+        // 15: nothing was found
+        return if e.attribute("code") == Some("15") { Ok(vec![]) } else { Err(format!("answered with an error (code {})", e.attribute("code").unwrap_or("unknown"))) };
+    }
+    let all = |n: roxmltree::Node| n.descendants().filter(|c| c.is_text()).filter_map(|c| c.text()).collect::<String>();
+    Ok(doc
+        .descendants()
+        .filter(|n| n.has_tag_name("doc"))
+        .take(10)
+        .filter_map(|d| {
+            let of = |tag: &str| d.descendants().find(|n| n.has_tag_name(tag)).map(all).unwrap_or_default();
+            let url = of("url").trim().to_string();
+            let title = extract::tidy(&of("title")).replace('\n', " ");
+            let snippet: String = extract::tidy(&of("passage")).replace('\n', " ").chars().take(300).collect();
+            (!url.is_empty()).then(|| Hit { title: if title.is_empty() { url.clone() } else { title }, url, snippet, by: by.to_string() })
+        })
+        .collect())
 }
 
 /// Every query to every source, allowed results ranked by how many of the query's words they show (sources take turns among equals)

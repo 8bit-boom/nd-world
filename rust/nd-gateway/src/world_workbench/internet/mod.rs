@@ -51,12 +51,16 @@ const DEFAULTS: [Default_; 13] = [
 pub(super) const SEARCH_KINDS: [&str; 6] = ["auto", "mediawiki", "huggingface", "devto", "github", "none"];
 
 /// (key, name, needs a key, the fixed host)
-pub(super) const ENGINES: [(&str, &str, &str, &str); 5] = [
+pub(super) const ENGINES: [(&str, &str, &str, &str); 8] = [
     ("searxng", "SearXNG", "url", ""),
     ("marginalia", "Marginalia", "optional", "api2.marginalia-search.com"),
     ("brave", "Brave Search", "key", "api.search.brave.com"),
     ("mojeek", "Mojeek", "key", "api.mojeek.com"),
     ("tavily", "Tavily", "key", "api.tavily.com"),
+    ("serper", "Serper (Google results)", "key", "google.serper.dev"),
+    ("exa", "Exa", "key", "api.exa.ai"),
+    // "key+folder": also the id of the Yandex Cloud folder the key belongs to
+    ("yandex", "Yandex", "key+folder", "searchapi.api.cloud.yandex.net"),
 ];
 
 #[derive(Clone, Debug)]
@@ -101,6 +105,7 @@ pub(crate) struct Policy {
     pub searxng: Option<String>,
     /// the engines switched on, with their keys (the key stays on the server)
     pub engines: Vec<(&'static str, String)>,
+    pub yandex_folder: String,
 }
 
 impl Policy {
@@ -183,11 +188,12 @@ pub(crate) fn policy(db: &Connection) -> Policy {
             match *needs {
                 "url" => searxng.is_some().then(|| (*key, String::new())),
                 "optional" => Some((*key, if secret.is_empty() { "public".to_string() } else { secret })),
+                "key+folder" => (!secret.is_empty() && !setting(db, "yandex_folder").is_empty()).then_some((*key, secret)),
                 _ => (!secret.is_empty()).then_some((*key, secret)),
             }
         })
         .collect();
-    Policy { enabled: setting(db, "enabled") == "1", show_other: setting(db, "show_other") == "1", sites: sites(db), searxng, engines }
+    Policy { enabled: setting(db, "enabled") == "1", show_other: setting(db, "show_other") == "1", sites: sites(db), searxng, engines, yandex_folder: setting(db, "yandex_folder") }
 }
 
 /// Is the feature on? (cheap: for offering the toggle and the agent's tools)
@@ -241,7 +247,7 @@ pub(super) fn view(db: &Connection) -> Value {
     let p = policy(db);
     let engines: Vec<Value> = ENGINES
         .iter()
-        .map(|(key, name, needs, host)| json!({"key": key, "name": name, "needs": needs, "host": host, "on": setting(db, &format!("engine_{key}")) == "1", "has_key": !setting(db, &format!("key_{key}")).is_empty(), "ready": p.engine(key).is_some()}))
+        .map(|(key, name, needs, host)| json!({"key": key, "name": name, "needs": needs, "host": host, "on": setting(db, &format!("engine_{key}")) == "1", "has_key": !setting(db, &format!("key_{key}")).is_empty(), "ready": p.engine(key).is_some(), "folder": if *needs == "key+folder" { setting(db, "yandex_folder") } else { String::new() }}))
         .collect();
     let ready: Vec<&str> = ENGINES.iter().filter(|e| p.engine(e.0).is_some()).map(|e| e.1).collect();
     let sites: Vec<Value> = p
@@ -285,6 +291,13 @@ pub(super) fn save_settings(db: &Connection, input: &Map<String, Value>) -> Resp
             }
             if let Some(on) = v.get("on").and_then(Value::as_bool) {
                 set(db, &format!("engine_{key}"), if on { "1" } else { "0" });
+            }
+            if let Some(f) = v.get("folder").and_then(Value::as_str).filter(|_| key == "yandex") {
+                let f = f.trim();
+                if f.len() > 60 || !f.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                    return detail(StatusCode::UNPROCESSABLE_ENTITY, "That does not look like a folder id");
+                }
+                set(db, "yandex_folder", f);
             }
             // a key is only ever replaced or removed; it is never read back
             if let Some(k) = v.get("key").and_then(Value::as_str) {

@@ -54,6 +54,9 @@
       brave: "Needs an API key from Brave. Paid, with some free credit.",
       mojeek: "Needs an API key from Mojeek.",
       tavily: "Needs an API key from Tavily.",
+      serper: "Google results. Needs an API key from serper.dev; the first searches are free.",
+      exa: "Needs an API key from Exa. Paid, with some free credit.",
+      yandex: "Good for Russian. Needs an API key and a folder id from Yandex Cloud. Paid.",
     };
     box.appendChild(check(own(el("strong", "", e.name)), e.on, (on) => change("", { engines: { [e.key]: { on } } })));
     box.appendChild(el("p", "wb-web-note", notes[e.key] || ""));
@@ -69,8 +72,13 @@
       row.appendChild(button("Save key", () => { if (i.value.trim()) change("", { engines: { [e.key]: { key: i.value.trim(), on: true } } }); }));
       if (e.has_key) row.appendChild(button("Remove key", () => change("", { engines: { [e.key]: { key: "" } } })));
       box.append(l, row);
+      if (e.needs === "key+folder") {
+        const f = el("label", "wb-ig-field", "Folder id"); const fi = el("input"); fi.type = "text"; fi.autocomplete = "off"; fi.id = "wb-web-folder"; fi.value = e.folder || "";
+        f.appendChild(fi);
+        box.append(f, button("Save folder id", () => change("", { engines: { [e.key]: { folder: fi.value.trim() } } })));
+      }
     }
-    if (e.on && !e.ready) box.appendChild(el("p", "wb-web-note wb-web-warn", e.needs === "url" ? "Not used yet: write its address." : "Not used yet: it needs a key."));
+    if (e.on && !e.ready) box.appendChild(el("p", "wb-web-note wb-web-warn", e.needs === "url" ? "Not used yet: write its address." : e.needs === "key+folder" ? "Not used yet: it needs a key and a folder id." : "Not used yet: it needs a key."));
     return box;
   }
 
