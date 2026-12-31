@@ -6,13 +6,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{clean, detail, media, now_secs, reply};
+use super::{detail, now_secs, reply};
 
 pub(super) const MAX_TAGS: usize = 8;
 const RESULTS: usize = 20;
-/// A cut entry shorter than this says too little to be worth sending
-const MIN_CUT_TOKENS: i64 = 200;
-const CUT_NOTE: &str = "\n[Cut here: the rest of this entry did not fit]";
 
 /// What became of the tagged entities in one answer
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -24,6 +21,20 @@ pub(super) struct Report {
     pub cut: Vec<(String, u32)>,
     /// did not fit at all
     pub left: Vec<String>,
+    /// every tagged and mentioned entry, as the card shows it (focus.rs)
+    pub entries: Vec<Read>,
+}
+
+/// One entry that was to be read
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Read {
+    pub id: i64,
+    pub name: String,
+    /// "tagged" or "mentioned"
+    pub how: String,
+    /// how much of it was read, in percent: 100 all of it, 0 nothing
+    pub pct: u32,
 }
 
 impl Report {
@@ -49,7 +60,7 @@ pub(super) fn ids_of(v: Option<&Value>) -> Option<Vec<i64>> {
     Some(out)
 }
 
-fn head(db: &Connection, wid: i64, id: i64) -> Option<(String, String, String)> {
+pub(super) fn head(db: &Connection, wid: i64, id: i64) -> Option<(String, String, String)> {
     db.query_row(&format!("SELECT name, kind, COALESCE(aliases,'') FROM entities WHERE id=?1 AND world_id=?2 AND {}", crate::campaign_summary::NOT_SUMMARY_SQL), params![id, wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok().flatten()
 }
 
@@ -75,6 +86,13 @@ pub(super) fn save(db: &Connection, wid: i64, pid: i64, cid: i64, ids: &[i64]) -
 
 /// `POST /api/ai/projects/{pid}/chats/{cid}/primary` `{ids: [...]}`
 pub(super) fn save_route(db: &Connection, wid: i64, pid: i64, cid: i64, input: &serde_json::Map<String, Value>) -> Response<Body> {
+    // `not`: a mentioned entry the GM does not want read ("Not this one"), kept with the chat
+    if let Some(not) = input.get("not").and_then(Value::as_i64) {
+        let mut skip = super::focus::chat_skips(db, wid, pid, cid);
+        if !skip.contains(&not) { skip.push(not); }
+        if !super::focus::save_chat_skips(db, wid, pid, cid, &skip) { return detail(StatusCode::NOT_FOUND, "No such chat"); }
+        if input.get("ids").is_none() { return reply(StatusCode::OK, &json!({"ok": true, "not": skip})); }
+    }
     let Some(ids) = ids_of(input.get("ids")) else { return detail(StatusCode::UNPROCESSABLE_ENTITY, "ids must be a list") };
     if !all_here(db, wid, &ids) { return detail(StatusCode::NOT_FOUND, "No such entry in this world"); }
     if !save(db, wid, pid, cid, &ids) { return detail(StatusCode::NOT_FOUND, "No such chat"); }
@@ -98,80 +116,4 @@ pub(super) fn search(db: &Connection, wid: i64, q: &str) -> Response<Body> {
     }).collect();
     found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     reply(StatusCode::OK, &json!({"ok": true, "entities": found.into_iter().take(RESULTS).map(|x| x.2).collect::<Vec<_>>()}))
-}
-
-/// What the chat reads of one entity, whole: names, summary, description, media texts, the stat block and what it is directly connected to
-fn full_text(db: &Connection, wid: i64, id: i64, open_only: bool, media_text: &std::collections::HashMap<i64, String>, stats: &mut crate::entity_fields::Cache) -> Option<(String, String)> {
-    let (name, kind, subtype, aliases, summary, body, tpl, cf): (String, String, String, String, String, String, i64, String) = db.query_row(
-        "SELECT name, kind, COALESCE(subtype,''), COALESCE(aliases,''), COALESCE(summary,''), COALESCE(body,''), COALESCE(template_id,0), COALESCE(custom_fields_json,'{}') FROM entities WHERE id=?1 AND world_id=?2",
-        params![id, wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))).optional().ok().flatten()?;
-    let open = |t: String| if open_only { super::without_hidden(&t) } else { t };
-    let mut parts = vec![format!("Name: {name}\nKind: {kind}{}", if subtype.is_empty() { String::new() } else { format!(" / {subtype}") })];
-    if !aliases.trim().is_empty() { parts.push(format!("Other names: {aliases}")); }
-    for (label, text) in [("Summary", open(summary)), ("Description", open(body))] {
-        if !text.trim().is_empty() { parts.push(format!("{label}:\n{}", text.trim())); }
-    }
-    if let Some(m) = media_text.get(&id) { parts.push(open(m.clone())); }
-    let fields = stats.text(db, tpl, &cf);
-    if !fields.is_empty() { parts.push(format!("Stat block{}:\n{}", stats.name(db, tpl).map(|t| format!(" ({t})")).unwrap_or_default(), open(fields))); }
-    let list = |sql: &str| -> Vec<String> {
-        db.prepare(sql).and_then(|mut s| s.query_map(params![id, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map(|it| it.flatten()
-            .map(|(rel, n, k)| if rel.trim().is_empty() { format!("- {n} ({k})") } else { format!("- {}: {n} ({k})", rel.trim()) }).collect())).unwrap_or_default()
-    };
-    let mut links = list("SELECT COALESCE(r.relation,''), e.name, e.kind FROM entity_relations r JOIN entities e ON e.id=r.target_id AND e.world_id=?2 WHERE r.source_id=?1 AND r.world_id=?2 ORDER BY r.id LIMIT 40");
-    links.extend(list("SELECT COALESCE(r.relation,'') || ' (from them)', e.name, e.kind FROM entity_relations r JOIN entities e ON e.id=r.source_id AND e.world_id=?2 WHERE r.target_id=?1 AND r.world_id=?2 ORDER BY r.id LIMIT 40"));
-    links.extend(list("SELECT '', e.name, e.kind FROM entities e WHERE e.world_id=?2 AND e.id IN (SELECT target_id FROM entity_links WHERE source_id=?1 UNION SELECT source_id FROM entity_links WHERE target_id=?1) ORDER BY e.name LIMIT 40"));
-    links.dedup();
-    if !links.is_empty() { parts.push(format!("Connections:\n{}", links.join("\n"))); }
-    Some((format!("{name} ({kind})"), clean(&parts.join("\n\n"), 200_000)))
-}
-
-fn tokens_of(text: &str) -> i64 {
-    (text.chars().count() as f64 / crate::ai::chars_per_token(text) as f64).ceil() as i64
-}
-
-/// The primary passages (`S1`…, in the order tagged) that fit `room` tokens, and what became of each tagged entity
-pub(super) fn gather(db: &Connection, wid: i64, ids: &[i64], open_only: bool, room: i64) -> (Vec<Value>, Report, i64) {
-    let (mut cites, mut report, mut spent) = (vec![], Report::default(), 0i64);
-    if ids.is_empty() { return (cites, report, spent); }
-    let media_text = media::corpus_texts(db, wid);
-    let mut stats = crate::entity_fields::Cache::default();
-    for id in ids {
-        let Some((title, text)) = full_text(db, wid, *id, open_only, &media_text, &mut stats) else { continue };
-        let name = head(db, wid, *id).map(|h| h.0).unwrap_or_else(|| title.clone());
-        let need = tokens_of(&text);
-        let excerpt = if need <= room - spent {
-            report.used.push(name);
-            text
-        } else if room - spent >= MIN_CUT_TOKENS {
-            let total = text.chars().count();
-            let keep = (total as i64 * (room - spent - tokens_of(CUT_NOTE)).max(0) / need.max(1)) as usize;
-            let start: String = text.chars().take(keep).collect();
-            // end at a line when one is near
-            let start = match start.rfind('\n') { Some(i) if i > start.len() * 3 / 4 => start[..i].to_string(), _ => start };
-            report.cut.push((name, (start.chars().count() * 100 / total.max(1)) as u32));
-            format!("{start}{CUT_NOTE}")
-        } else {
-            report.left.push(name);
-            continue;
-        };
-        spent += tokens_of(&excerpt);
-        cites.push(json!({"id": format!("S{}", cites.len() + 1), "title": title, "kind": "entity", "ref": id.to_string(), "excerpt": excerpt, "url": format!("/entity/{id}"), "primary": true}));
-    }
-    (cites, report, spent)
-}
-
-/// What the model is told about them
-pub(super) fn instructions(count: usize, report: &Report) -> String {
-    let mut out = String::new();
-    if count > 0 {
-        let labels: Vec<String> = (1..=count).map(|i| format!("[S{i}]")).collect();
-        out = format!("\n\nPRIMARY SOURCES: {} are the entries the GM tagged. Base the answer on them and cite them; use the other passages only to fill what they lack, and where those disagree, the primary ones are right.", labels.join(", "));
-    }
-    if !report.cut.is_empty() || !report.left.is_empty() {
-        let mut gone: Vec<String> = report.cut.iter().map(|(n, p)| format!("{n} (only the first {p}%)")).collect();
-        gone.extend(report.left.iter().map(|n| format!("{n} (not at all)")));
-        out.push_str(&format!(" Not all of the tagged entries fitted: {}. Do not guess what is missing; say so if it matters.", gone.join(", ")));
-    }
-    out
 }

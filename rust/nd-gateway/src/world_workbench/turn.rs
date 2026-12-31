@@ -161,6 +161,9 @@ struct Req {
     image: Option<super::image_guides::Pick>,
     /// the entities tagged as primary sources of the chat (primary.rs)
     primary: Vec<i64>,
+    /// the entries the message names (focus.rs), and the ones the GM said not to read
+    mentioned: Vec<i64>,
+    not_these: Vec<i64>,
     /// the language of this answer (language.rs): kept by everything that continues it
     out_lang: Option<super::language::OutLang>,
 }
@@ -368,7 +371,7 @@ fn passages(db: &Connection, wid: i64, cites: &[Value]) -> String {
             Some((id, (name, kind))) => format!("{name} ({kind}, id {id})"),
             None => format!("{}{}", g("title"), if g("kind").is_empty() { String::new() } else { format!(" ({})", g("kind")) }),
         };
-        let mark = if c.get("primary").and_then(Value::as_bool) == Some(true) { " - PRIMARY" } else { "" };
+        let mark = if c.get("primary").and_then(Value::as_bool) == Some(true) { " - PRIMARY" } else if c.get("mentioned").and_then(Value::as_bool) == Some(true) { " - MENTIONED" } else { "" };
         format!("[{}] {head}{mark}:\n{}", g("id"), g("excerpt"))
     }).collect::<Vec<_>>().join("\n\n")
 }
@@ -949,6 +952,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     // (an answer that also holds an entry reads everything the entry needs; the rules then keep what is GM-only out of the picture prompt)
     let with_entry = matches!(req.output(), Output::Draft | Output::EntityText);
     let open_only = req.image.is_some() && !with_entry && !super::image_guides::wants_secrets(&req.question);
+    // a picture prompt never gets what players cannot see of a picture, unless the GM asks for secrets in this message
+    let open_pictures = req.image.is_some() && !super::image_guides::wants_secrets(&req.question);
     // the passages for this question (and the one before it: a follow-up like "and his brother?" has no names); what was attached counts too
     let users: Vec<&Value> = req.messages.iter().filter(|m| m.get("role").and_then(Value::as_str) == Some("user")).collect();
     let prev_user = users[users.len().saturating_sub(2)..].iter().map(|m| {
@@ -961,8 +966,11 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let (budget, per_source) = evidence_budget_of(&caps, pl.dynamic.then_some(pl.evidence_tokens), &req.tier, pl.per_source, crate::speed::current_prompt_speed(), req.deep);
     // the tagged entities come first and may take the whole share; the other passages get what is left of it
     let room = match (caps.evidence_cap, budget) { (Some(_), Some(b)) => b, _ if pl.dynamic => pl.evidence_tokens, _ => PRIMARY_ROOM };
-    let (primary, report, primary_tokens) = super::primary::gather(&db.c(), wid, &req.primary, open_only, room);
-    let tagged_read = primary.len();
+    let want = super::focus::Want { tagged: &req.primary, mentioned: &req.mentioned, open_only, open_pictures };
+    let (primary, report, primary_tokens) = super::focus::gather(&db.c(), wid, &want, room);
+    let entries_read = primary.len();
+    // what is read whole or in part is not found a second time by the search
+    let read_ids: Vec<i64> = req.primary.iter().chain(&req.mentioned).copied().collect();
     p.primary = report.clone();
     let budget = budget.map(|t| (t - primary_tokens).max(t / 8));
     // the web pages get their own share of the window, taken from the passages'
@@ -971,14 +979,14 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let budget = budget.map(|t| (t - web_tokens).max(t / 3));
     let page = budget.map(|t| (t.clamp(20, 200_000) as usize, per_source as usize));
     let limit = if pl.dynamic { 60 } else { match req.tier.as_str() { "medium" => 12, "high" => 16, "low" => 8, _ => 6 } };
-    let ev = evidence_page(&db.c(), wid, pid, &query, limit, page, 0, tagged_read, open_only, &req.primary);
+    let ev = evidence_page(&db.c(), wid, pid, &query, limit, page, 0, entries_read, open_only, open_pictures, &read_ids);
     let mut cites = primary;
     cites.extend(cites_of(&ev));
     p.cites = cites.clone();
     p.cites_dirty = true;
     let n = cites.len();
     // "12 of 41" when a budget left matching sources unread
-    let total = ev.get("total").and_then(Value::as_u64).map_or(n, |t| t as usize + tagged_read);
+    let total = ev.get("total").and_then(Value::as_u64).map_or(n, |t| t as usize + entries_read);
     let of = if budget.is_some() && total > n { format!(" of {total}") } else { String::new() };
     let read = |n: usize| format!("Read {n}{of} passage{}", if n == 1 && of.is_empty() { "" } else { "s" });
     if !of.is_empty() {
@@ -1085,7 +1093,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         format!("{} {files}", req.question)
     };
     if small { contract.push_str(&super::light::tool_text(&asked, cites.iter().any(|c| entity_id_of(c).is_some()))); } else { system.push_str(super::tools::CHAT_TEXT); }
-    let primary_text = super::primary::instructions(tagged_read, &report);
+    let primary_text = super::focus::instructions(&cites[..entries_read.min(cites.len())], &report);
     contract.push_str(&primary_text);
     // whether the model may stop and ask the GM questions (the project's setting, the rounds left, "Ask me first"), and whether it may offer inline variants
     // a turn that will write several complete answers does not ask on the way (D4)
@@ -1179,7 +1187,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         let room = crate::long_io::input_budget(window, num_predict, req.level != "off");
         let size = |l: &super::compose::Layout| l.texts().iter().map(|t| crate::long_io::est(t) + 8).sum::<i64>();
         let before = cites.len();
-        while cites.len() > tagged_read.max(1) && size(&prompt) > room {
+        while cites.len() > entries_read.max(1) && size(&prompt) > room {
             cites.pop();
             prompt.material = passages(&db.c(), wid, &cites);
         }
@@ -1188,19 +1196,17 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             p.cites_dirty = true;
             p.tier_note.push_str(&format!("; {} of {before} passages left out to fit the model's window", before - cites.len()));
         }
-        // still too long (a long chat, a long brief): tagged entries go too, from the last one, and are named
-        let (mut kept, mut said) = (tagged_read.min(cites.len()), primary_text.clone());
-        let mut fit = report.clone();
-        while kept > 0 && size(&prompt) > room {
-            kept -= 1;
-            cites.truncate(kept);
-            let name = if fit.cut.len() + fit.used.len() > kept { fit.cut.pop().map(|c| c.0).or_else(|| fit.used.pop()) } else { None };
-            fit.left.extend(name);
+        // still too long (a long chat, a long brief): the entries get less each, and the report says what was really sent
+        let (mut share, mut said) = (primary_tokens, primary_text.clone());
+        while entries_read > 0 && share > 0 && size(&prompt) > room {
+            share = (share - (size(&prompt) - room).max(share / 8).max(1)).max(0);
+            let (again, fit, _) = super::focus::gather(&db.c(), wid, &want, share);
+            cites = again;
             prompt.material = passages(&db.c(), wid, &cites);
-            let now = super::primary::instructions(kept, &fit);
+            let now = super::focus::instructions(&cites, &fit);
             prompt.contract = prompt.contract.replace(&said, &now);
             said = now;
-            p.primary = fit.clone();
+            p.primary = fit;
             p.cites = cites.clone();
             p.cites_dirty = true;
         }
@@ -1223,7 +1229,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             p.note = format!("Deep read: part {} of up to {}…", page + 2, pages + 1);
             p.phase = "deep".into();
             sync(p, true)?;
-            let r = evidence_page(&db.c(), wid, pid, &q600, 60, page_budget, offset, base, open_only, &req.primary);
+            let r = evidence_page(&db.c(), wid, pid, &q600, 60, page_budget, offset, base, open_only, open_pictures, &read_ids);
             let cs = cites_of(&r);
             if cs.is_empty() { break; }
             let sys = format!("{EXTRACT}\n\nQUESTION: {q800}\n\nPASSAGES:\n{}", passages(&db.c(), wid, &cs));
@@ -2342,7 +2348,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             creativity: super::tune::creativity_of(input.get("creativity").and_then(Value::as_str)).to_string(),
                 light: input.get("light").and_then(Value::as_str).unwrap_or("auto").to_string(),
             length_words: super::tune::clamp_words(input.get("length_words").and_then(Value::as_i64).unwrap_or(0)),
-            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, mode_only, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new(), image, primary: vec![], out_lang: None } };
+            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, mode_only, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new(), image, primary: vec![], mentioned: vec![], not_these: vec![], out_lang: None } };
         let mut req = req;
         // (Pass 1b) a new answer (and a regenerated one) takes the current choice; one that continues an answer keeps that answer's language
         if base.is_none() {
@@ -2369,6 +2375,17 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             }
             None => super::primary::saved(db, wid, pid, cid),
         };
+        // the entries the message names are read as well; an answer that continues one keeps those it had
+        req.not_these = super::focus::chat_skips(db, wid, pid, cid);
+        let mut skip = req.not_these.clone();
+        skip.extend(&req.primary);
+        let mut named = std::mem::take(&mut req.mentioned);
+        named.extend(super::focus::named(db, wid, &req.question, &skip));
+        for id in named {
+            if !skip.contains(&id) && !req.mentioned.contains(&id) && req.mentioned.len() < super::focus::MAX_NAMED {
+                req.mentioned.push(id);
+            }
+        }
         // (WB-42) the creativity level nudges the temperature, below what the GM set (an explicit temperature is never changed); a length target sets the output budget
         if base.is_none() && (req.paste_ready || req.create) {
             if !req.sampling.contains_key("temperature") {

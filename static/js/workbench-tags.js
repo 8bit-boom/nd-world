@@ -62,9 +62,44 @@
   api.forget = function () { known = false; tags = []; close(); paint(); };
   // what a send carries; nothing when the chat's tags were never read (they must not be wiped)
   api.ids = () => (known ? tags.map((t) => t.id) : undefined);
+  // "Read: Mara Voss (tagged), Iron Guild (mentioned, first 40%). Did not fit: Karlund." for the entries a request read. `asking`: on a question card.
+  // `onNot(id, button)`: offered after each entry that was read because the message names it.
+  api.readLine = function (entries, opts) {
+    const o = opts || {};
+    if (!entries || !entries.length) return null;
+    const out = el("p", "wb-msg-primary");
+    const read = entries.filter((e) => e.pct > 0), left = entries.filter((e) => !(e.pct > 0));
+    const name = (e) => own(el("b", "", e.name));
+    if (read.length) {
+      out.append(el("span", "", o.asking ? "Read before asking" : "Read"), el("span", "", ": "));
+      read.forEach((e, i) => {
+        if (i) out.append(el("span", "", ", "));
+        out.append(name(e), el("span", "", " ("), el("span", "", e.how === "tagged" ? "tagged" : "mentioned"));
+        if (e.pct < 100) out.append(el("span", "", ", "), el("span", "", "first"), el("span", "", " " + e.pct + "%"));
+        out.append(el("span", "", ")"));
+        if (e.how !== "tagged" && o.onNot) {
+          const b = el("button", "wb-not-this", "Not this one"); b.type = "button"; b.onclick = () => o.onNot(e.id, b);
+          out.append(el("span", "", " "), b);
+        }
+      });
+    }
+    if (left.length) {
+      if (read.length) out.append(el("span", "", " · "));
+      out.append(el("span", "", "Did not fit"), el("span", "", ": "), own(el("b", "", left.map((e) => e.name).join(", "))));
+    }
+    return out;
+  };
+  async function notThis(id, button) {
+    if (!chat) return;
+    button.disabled = true;
+    const r = await call("POST", "/chats/" + chat + "/primary", { not: id }).catch(() => null);
+    if (r && r.ok) button.textContent = "Will not be read here";
+    else { button.disabled = false; say("Could not save the tags."); }
+  }
   // the line under an answer
-  api.note = function (p) {
+  api.note = function (p, asking) {
     if (!p) return null;
+    if (p.entries && p.entries.length) return api.readLine(p.entries, { asking, onNot: notThis });
     const out = el("p", "wb-msg-primary");
     const part = (label, names) => {
       if (!names.length) return;

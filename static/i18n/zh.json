@@ -1081,5 +1081,15 @@
  "This entry is in {lang}, so it stays in {lang}.": "此条目使用{lang}，因此保持{lang}。",
  "This entry is in {lang}; the new text is in another language.": "此条目使用{lang}；新文本使用另一种语言。",
  "Write it in {lang} instead": "改用{lang}撰写",
- "The next answer is a prompt for an image model, written by its guide. Stays on until you turn it off. A message that asks for an image prompt does this by itself. The prompt itself stays in English unless the image guide says otherwise.": "下一条回答是按指南为图像模型编写的提示词。关闭前一直有效。要求图像提示词的消息会自动这样做。除非图像指南另有说明，提示词保持英文。"
+ "The next answer is a prompt for an image model, written by its guide. Stays on until you turn it off. A message that asks for an image prompt does this by itself. The prompt itself stays in English unless the image guide says otherwise.": "下一条回答是按指南为图像模型编写的提示词。关闭前一直有效。要求图像提示词的消息会自动这样做。除非图像指南另有说明，提示词保持英文。",
+ "Read before asking": "提问前已阅读",
+ "Read": "已阅读",
+ "tagged": "已标记",
+ "mentioned": "文中提及",
+ "first": "前",
+ "Did not fit": "放不下",
+ "Not this one": "不读这个",
+ "Will not be read here": "此处不再阅读",
+ "@ Tag entries": "@ 标记条目",
+ "Tagged entries are read before anything is asked or written. You can also type @ and a name.": "标记的条目会在提问或撰写之前阅读。也可以输入 @ 和名称。"
 }

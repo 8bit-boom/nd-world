@@ -29,12 +29,12 @@ const SYSTEM: &str = "You help a game master with ideas for one entry of their w
 
 // ── mentions ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-fn words(s: &str) -> Vec<String> {
+pub(super) fn words(s: &str) -> Vec<String> {
     s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
 }
 
 /// The same word, allowing another ending (a Russian case, a plural)
-fn same_word(a: &str, b: &str) -> bool {
+pub(super) fn same_word(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
@@ -423,10 +423,11 @@ struct Parts {
 }
 
 fn parts(cfg: &Config, q: &Request, m: &Model) -> Option<Parts> {
+    let entries = run::read_entries(cfg, q, m.window, true).1;
     let (db, d, style) = run::draft_and_style(cfg, q)?;
     let kind = run::kind_of(&db, q.wid, &d);
     let query = format!("{} {}", d.idea, d.text("name"));
-    let world = steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window);
+    let world = steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window) + entries.as_str();
     let seen: Vec<String> = d.ideas.get("names_seen").and_then(Value::as_array).into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)).collect();
     Some(Parts {
         about: about(&db, q.wid, &d, &kind, &world),
@@ -557,6 +558,7 @@ fn url_of(kind: &str, reference: &str) -> String {
 
 /// Step "check": the draft against the project's evidence. Only quotes found in a source are kept; it never blocks Create.
 pub(super) async fn check(cfg: &Config, q: &Request, m: &Model) {
+    let read = run::read_entries(cfg, q, m.window, true).0;
     let (passages, checked, of, lang) = {
         let Some((db, d, style)) = run::draft_and_style(cfg, q) else { return };
         let query: String = format!("{} {} {}", d.text("name"), d.text("summary"), d.text("body")).chars().take(400).collect();
@@ -564,7 +566,12 @@ pub(super) async fn check(cfg: &Config, q: &Request, m: &Model) {
         let of = super::put::hash_of(&checked);
         // an entity being edited is not a source against itself
         let own = d.target.to_string();
-        (lore::passages_for(&db, q.wid, q.pid, &query, m.wide, &|kind, reference| d.target > 0 && kind == "entity" && reference == own), checked, of, style.language)
+        // the tagged and named entries are checked against first, whole; the search does not bring them again
+        let mut passages: Vec<lore::Passage> = read.iter().enumerate().map(|(i, c)| lore::Passage { label: format!("T{}", i + 1), title: c["title"].as_str().unwrap_or("").into(),
+            text: c["excerpt"].as_str().unwrap_or("").into(), kind: "entity".into(), reference: c["ref"].as_str().unwrap_or("").into() }).collect();
+        let known: Vec<String> = passages.iter().map(|p| p.reference.clone()).collect();
+        passages.extend(lore::passages_for(&db, q.wid, q.pid, &query, m.wide, &|kind, reference| kind == "entity" && (d.target > 0 && reference == own || known.iter().any(|k| k == reference))));
+        (passages, checked, of, style.language)
     };
     let (conflicts, note) = if passages.is_empty() {
         (vec![], lore::NO_SOURCES)

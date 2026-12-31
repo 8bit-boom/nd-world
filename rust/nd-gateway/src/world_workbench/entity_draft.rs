@@ -48,6 +48,10 @@ pub(super) struct Draft {
     pub target: i64,
     /// an edit's memory: the entity's text it started from, and its saves (see `entity_edit`)
     pub edit: Map<String, Value>,
+    /// the entries the GM tagged and the ones they said not to read: `{ids, not}` (focus.rs)
+    pub primary: Map<String, Value>,
+    /// "Look at pictures" for this draft; "" = the project's setting
+    pub look: String,
 }
 
 impl Draft {
@@ -57,12 +61,21 @@ impl Draft {
     pub(super) fn text(&self, key: &str) -> String {
         self.value(key).as_str().unwrap_or("").to_string()
     }
+    fn ids(&self, key: &str) -> Vec<i64> {
+        self.primary.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default()
+    }
+    pub(super) fn tagged(&self) -> Vec<i64> {
+        self.ids("ids")
+    }
+    pub(super) fn not_these(&self) -> Vec<i64> {
+        self.ids("not")
+    }
     pub(super) fn rev(&self, key: &str) -> i64 {
         self.fields.get(key).and_then(|f| f.get("rev")).and_then(Value::as_i64).unwrap_or(0)
     }
 }
 
-const COLUMNS: &str = "id, status, step, idea, fields_json, change_id, entity_id, creates, updated_at, offers_json, undo_json, run_json, ask_json, ideas_json, target_id, edit_json";
+const COLUMNS: &str = "id, status, step, idea, fields_json, change_id, entity_id, creates, updated_at, offers_json, undo_json, run_json, ask_json, ideas_json, target_id, edit_json, primary_json, look";
 
 fn object_at(r: &rusqlite::Row, i: usize) -> rusqlite::Result<Map<String, Value>> {
     Ok(serde_json::from_str::<Value>(&r.get::<_, String>(i)?).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default())
@@ -86,6 +99,8 @@ fn row_of(r: &rusqlite::Row) -> rusqlite::Result<Draft> {
         updated_at: r.get(8)?,
         target: r.get(14)?,
         edit: object_at(r, 15)?,
+        primary: object_at(r, 16)?,
+        look: r.get(17)?,
     })
 }
 
@@ -248,6 +263,7 @@ pub(super) fn draft_json(cfg: &Config, db: &Connection, wid: i64, pid: i64, d: &
     json!({"id": d.id, "status": d.status, "step": d.step, "idea": d.idea, "fields": d.fields, "change_id": d.change_id, "entity": entity, "updated_at": d.updated_at,
            "offers": d.offers, "undo": d.undo.keys().collect::<Vec<_>>(), "run": entity_run::run_view(cfg, db, d, &job), "ask": super::entity_ask::view(d), "ideas": super::entity_ideas::view(db, wid, pid, d),
            "target_id": d.target, "edit": (d.target > 0).then(|| super::entity_edit::view(db, wid, d)),
+           "primary": super::primary::chips(db, wid, &d.tagged()), "look": d.look,
            "checks": checks(db, wid, pid, d)})
 }
 
@@ -396,6 +412,23 @@ pub(super) fn save(db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<St
     if load(db, wid, pid, did).is_none() {
         return missing_draft();
     }
+    // the entries tagged on the draft, the ones not to read, and its own "Look at pictures"
+    let tagged = match input.get("primary") {
+        None => None,
+        Some(v) => match super::primary::ids_of(Some(v)) {
+            Some(ids) if super::primary::all_here(db, wid, &ids) => Some(ids),
+            Some(_) => return super::detail(StatusCode::NOT_FOUND, "No such entry in this world"),
+            None => return super::detail(StatusCode::UNPROCESSABLE_ENTITY, "primary must be a list"),
+        },
+    };
+    let not = input.get("not").and_then(Value::as_i64);
+    let look = match input.get("look") {
+        None => None,
+        Some(v) => match v.as_str().filter(|l| ["", "auto", "tagged", "off"].contains(l)) {
+            Some(l) => Some(l.to_string()),
+            None => return super::detail(StatusCode::UNPROCESSABLE_ENTITY, "look must be auto, tagged or off"),
+        },
+    };
     if db.execute_batch("BEGIN IMMEDIATE").is_err() {
         return super::detail(StatusCode::SERVICE_UNAVAILABLE, "The database is busy; try again");
     }
@@ -441,6 +474,14 @@ pub(super) fn save(db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<St
             undo.remove(&key);
             saved.insert(key, json!(rev + 1));
         }
+        if tagged.is_some() || not.is_some() || look.is_some() {
+            let ids = tagged.clone().unwrap_or_else(|| d.tagged());
+            let mut skip = d.not_these();
+            skip.extend(not.filter(|n| !skip.contains(n)));
+            // tagging an entry again takes back "Not this one"
+            skip.retain(|s| !ids.contains(s));
+            db.execute("UPDATE ai_entity_drafts SET primary_json=?1, look=?2 WHERE id=?3", params![json!({"ids": ids, "not": skip}).to_string(), look.clone().unwrap_or_else(|| d.look.clone()), did]).ok()?;
+        }
         db.execute(
             "UPDATE ai_entity_drafts SET fields_json=?1, step=?2, idea=?3, updated_at=?4, offers_json=?5, undo_json=?6 WHERE id=?7",
             params![Value::Object(fields).to_string(), step.unwrap_or(&d.step), idea.unwrap_or(&d.idea), super::now_secs(), Value::Object(offers).to_string(), Value::Object(undo).to_string(), did],
@@ -454,7 +495,8 @@ pub(super) fn save(db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<St
             let offers = now.as_ref().map(|d| d.offers.clone());
             let edit = now.as_ref().filter(|d| d.target > 0).map(|d| super::entity_edit::view(db, wid, d));
             let undo = now.map(|d| d.undo.keys().cloned().collect::<Vec<_>>());
-            super::reply(StatusCode::OK, &json!({"ok": true, "saved": saved, "conflicts": conflicts, "errors": errors, "checks": checks, "offers": offers, "undo": undo, "edit": edit}))
+            let primary = fetch(db, wid, pid, did).map(|d| super::primary::chips(db, wid, &d.tagged())).unwrap_or_default();
+            super::reply(StatusCode::OK, &json!({"ok": true, "saved": saved, "conflicts": conflicts, "errors": errors, "checks": checks, "offers": offers, "undo": undo, "edit": edit, "primary": primary}))
         }
         other => {
             let _ = db.execute_batch("ROLLBACK");

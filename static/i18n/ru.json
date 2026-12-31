@@ -1483,5 +1483,15 @@
  "This entry is in {lang}, so it stays in {lang}.": "Статья написана на языке {lang} и остаётся на нём.",
  "This entry is in {lang}; the new text is in another language.": "Статья на языке {lang}, а новый текст на другом.",
  "Write it in {lang} instead": "Написать на языке {lang}",
- "The next answer is a prompt for an image model, written by its guide. Stays on until you turn it off. A message that asks for an image prompt does this by itself. The prompt itself stays in English unless the image guide says otherwise.": "Следующий ответ — промпт для модели изображений по её руководству. Действует, пока не выключите. Сообщение с просьбой о промпте включает это само. Сам промпт остаётся на английском, если руководство по изображениям не требует другого."
+ "The next answer is a prompt for an image model, written by its guide. Stays on until you turn it off. A message that asks for an image prompt does this by itself. The prompt itself stays in English unless the image guide says otherwise.": "Следующий ответ — промпт для модели изображений по её руководству. Действует, пока не выключите. Сообщение с просьбой о промпте включает это само. Сам промпт остаётся на английском, если руководство по изображениям не требует другого.",
+ "Read before asking": "Прочитано перед вопросами",
+ "Read": "Прочитано",
+ "tagged": "отмечено",
+ "mentioned": "названо в тексте",
+ "first": "первые",
+ "Did not fit": "Не поместилось",
+ "Not this one": "Не эту",
+ "Will not be read here": "Здесь не будет читаться",
+ "@ Tag entries": "@ Отметить записи",
+ "Tagged entries are read before anything is asked or written. You can also type @ and a name.": "Отмеченные записи читаются до любых вопросов и текста. Можно также набрать @ и имя."
 }

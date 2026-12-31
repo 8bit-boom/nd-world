@@ -191,7 +191,7 @@
       if (guideNote) wrap.appendChild(guideNote);
       const styleNote = m.style_guide && root.wbStyle ? root.wbStyle.note(m.style_guide) : null;
       if (styleNote) wrap.appendChild(styleNote);
-      const primaryNote = m.primary && root.wbTags ? root.wbTags.note(m.primary) : null;
+      const primaryNote = m.primary && root.wbTags ? root.wbTags.note(m.primary, !!m.ask) : null;
       if (primaryNote) wrap.appendChild(primaryNote);
       const nomore = Array.isArray(m.ask_diag) ? m.ask_diag.find((x) => /^No more questions needed/.test(x)) : "";
       if (nomore) { const n = document.createElement("p"); n.className = "wb-ask-nomore"; n.textContent = String(nomore); wrap.appendChild(n); }

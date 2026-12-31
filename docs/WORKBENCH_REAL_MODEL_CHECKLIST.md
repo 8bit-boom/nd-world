@@ -124,3 +124,11 @@ Run each with Qwen3.5 9B and with Inkling 2 Mini.
 | L5 | "Ask me first" in Japanese: questions and options Japanese | | | |
 | L6 | Image prompt while "Answer in: Russian": the prompt block is English | | | |
 | L7 | Continue after a French answer stays French | | | |
+
+## Entries read first (docs/WORKBENCH_PRIMARY.md)
+
+| # | Check | Qwen3.5 9B | Inkling 2 Mini | Note |
+|---|---|---|---|---|
+| E1 | Name an entry in an inflected Russian form: it is read and the answer keeps its facts | | | |
+| E2 | Tag two long entries on an 8K window: both are used, nothing is invented about the cut part | | | |
+| E3 | Entities "Write it now" from "the old friend of <name>": agrees with that entry, no `[S1]` labels in the text | | | |

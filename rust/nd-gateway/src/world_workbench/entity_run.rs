@@ -471,6 +471,18 @@ async fn run(cfg: Config, q: Request) {
     }
 }
 
+/// The entries a step reads, noted on its run so the tab can say what was read
+pub(super) fn read_entries(cfg: &Config, q: &Request, window: i64, open_only: bool) -> (Vec<Value>, String) {
+    let Some((db, d, _)) = draft_and_style(cfg, q) else { return (vec![], String::new()) };
+    let (cites, report) = super::focus::for_draft(&db, q.wid, &d, &q.wish, window, open_only);
+    drop(db);
+    let block = super::focus::block(&cites, &report);
+    commit(cfg, q, |_, d| {
+        d.run.insert("read".into(), json!(report.entries));
+    });
+    (cites, block)
+}
+
 pub(super) fn draft_and_style(cfg: &Config, q: &Request) -> Option<(crate::writes::Pooled, Draft, Style)> {
     let db = super::writes::open(cfg)?;
     let d = entity_draft::fetch(&db, q.wid, q.pid, q.did)?;
@@ -490,13 +502,14 @@ pub(super) fn kind_of(db: &Connection, wid: i64, d: &Draft) -> String {
 /// Step "questions" (4.1): the model's questions, or the built-in ones; it never fails for what the model said
 async fn questions(cfg: &Config, q: &Request, m: Option<&Model>) {
     let tier = m.map_or(light::Tier::Large, |m| m.tier);
+    let entries = read_entries(cfg, q, m.map_or(0, |m| m.window), false).1;
     let (user, kind, names, style) = {
         let Some((db, d, style)) = draft_and_style(cfg, q) else { return };
         let kind = kind_of(&db, q.wid, &d);
         let query = format!("{} {}", d.idea, d.text("name"));
         let ru = style.lang.russian();
         let names = super::language::known_names(&db, q.wid);
-        let world = m.map(|m| steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window)).unwrap_or_default();
+        let world = m.map(|m| steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window)).unwrap_or_default() + entries.as_str();
         (entity_ask::request(&d, &kind, &world, tier, &style, ru), kind, names, style)
     };
     let model = entity_ask::Model { backend: m.map(|m| &m.backend), name: m.map_or("", |m| &m.name), window: m.map_or(0, |m| m.window) };
@@ -509,11 +522,12 @@ async fn questions(cfg: &Config, q: &Request, m: Option<&Model>) {
 
 /// Step "write" (4.3): the text first, saved as soon as it is there; then one request that reads tags, connections and the template's fields out of it
 async fn write(cfg: &Config, q: &Request, m: &Model) {
+    let entries = read_entries(cfg, q, m.window, false).1;
     let (user, temperature, budget, kind) = {
         let Some((db, d, style)) = draft_and_style(cfg, q) else { return };
         let kind = kind_of(&db, q.wid, &d);
         let query = format!("{} {}", d.idea, d.text("name"));
-        let world = steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window);
+        let world = steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window) + entries.as_str();
         (steps::write_request(&db, q.wid, &d, &kind, &world, &style), steps::temperature(&style), steps::write_budget(&style), kind)
     };
     let (text, cut, looped) = match ask_text(cfg, q, m, steps::write_system(), &user, temperature, budget).await {
@@ -653,12 +667,14 @@ async fn continue_writing(cfg: &Config, q: &Request, m: &Model) {
 
 /// Step "field" (4.4): one field, on the GM's wish
 async fn field(cfg: &Config, q: &Request, m: &Model) {
+    // a public field is never written from the secrets
+    let entries = read_entries(cfg, q, m.window, q.field != "gm_note").1;
     let (target, user, before, kind, temperature, budget) = {
         let Some((db, d, style)) = draft_and_style(cfg, q) else { return };
         let Some(target) = steps::target(&db, q.wid, &d, &q.field) else { return fail(cfg, q, "There is no AI help for this field") };
         let kind = kind_of(&db, q.wid, &d);
         let query = format!("{} {}", d.idea, d.text("name"));
-        let world = steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window);
+        let world = steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window) + entries.as_str();
         let before = steps::current(&d, &q.field);
         let user = steps::field_request(&db, q.wid, &d, &target, &q.how, &q.wish, &world, &style);
         let budget = steps::field_budget(&target, &q.how, &before, &style);
@@ -816,7 +832,7 @@ mod tests {
     #[test]
     fn a_step_that_ends_while_the_draft_is_read_is_not_called_interrupted() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE ai_entity_drafts (id INTEGER PRIMARY KEY, world_id INTEGER, project_id INTEGER, status TEXT DEFAULT 'open', step TEXT DEFAULT 'form', idea TEXT DEFAULT '',
+        db.execute_batch("CREATE TABLE ai_entity_drafts (id INTEGER PRIMARY KEY, world_id INTEGER, project_id INTEGER, status TEXT DEFAULT 'open', step TEXT DEFAULT 'form', idea TEXT DEFAULT '', primary_json TEXT DEFAULT '', look TEXT DEFAULT '',
                 fields_json TEXT DEFAULT '{}', change_id INTEGER DEFAULT 0, entity_id INTEGER DEFAULT 0, creates INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0,
                 offers_json TEXT DEFAULT '{}', undo_json TEXT DEFAULT '{}', run_json TEXT DEFAULT '{}', ask_json TEXT DEFAULT '{}', ideas_json TEXT DEFAULT '{}', target_id INTEGER DEFAULT 0, edit_json TEXT DEFAULT '{}');
             CREATE TABLE ai_project_jobs (id INTEGER PRIMARY KEY, status TEXT, error TEXT DEFAULT '');

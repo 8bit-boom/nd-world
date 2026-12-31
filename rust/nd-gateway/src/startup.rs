@@ -632,7 +632,9 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
             created_at INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL DEFAULT 0,
             target_id INTEGER NOT NULL DEFAULT 0,
-            edit_json TEXT NOT NULL DEFAULT '{}'
+            edit_json TEXT NOT NULL DEFAULT '{}',
+            primary_json TEXT NOT NULL DEFAULT '',
+            look TEXT NOT NULL DEFAULT ''
         );
         CREATE INDEX IF NOT EXISTS ix_ai_entity_drafts_project ON ai_entity_drafts(project_id, status, updated_at);
         CREATE TABLE IF NOT EXISTS ai_project_jobs (
@@ -783,7 +785,8 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
         db.execute_batch("ALTER TABLE ai_project_chats ADD COLUMN primary_json TEXT NOT NULL DEFAULT '[]'").map_err(|e| e.to_string())?;
     }
     // the Entities tab edits existing entities too: drafts made before that say "a new one"
-    for (column, definition) in [("target_id", "INTEGER NOT NULL DEFAULT 0"), ("edit_json", "TEXT NOT NULL DEFAULT '{}'")] {
+    // (and, since pass 2, the entries tagged on a draft and its own "Look at pictures")
+    for (column, definition) in [("target_id", "INTEGER NOT NULL DEFAULT 0"), ("edit_json", "TEXT NOT NULL DEFAULT '{}'"), ("primary_json", "TEXT NOT NULL DEFAULT ''"), ("look", "TEXT NOT NULL DEFAULT ''")] {
         let exists: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_entity_drafts') WHERE name=?1", [column], |r| r.get(0)).unwrap_or(1);
         if exists == 0 {
             db.execute_batch(&format!("ALTER TABLE ai_entity_drafts ADD COLUMN {column} {definition}")).map_err(|e| e.to_string())?;
@@ -2249,6 +2252,8 @@ mod tests {
         ensure_world_workbench(&db).unwrap();
         let row: (i64, String) = db.query_row("SELECT target_id, edit_json FROM ai_entity_drafts", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(row, (0, "{}".to_string()));
+        let row: (String, String) = db.query_row("SELECT primary_json, look FROM ai_entity_drafts", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(row, (String::new(), String::new()));
     }
 
     #[test]

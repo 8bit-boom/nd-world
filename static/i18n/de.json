@@ -1081,5 +1081,15 @@
  "This entry is in {lang}, so it stays in {lang}.": "Dieser Eintrag ist auf {lang} und bleibt so.",
  "This entry is in {lang}; the new text is in another language.": "Dieser Eintrag ist auf {lang}; der neue Text ist in einer anderen Sprache.",
  "Write it in {lang} instead": "Stattdessen auf {lang} schreiben",
- "The next answer is a prompt for an image model, written by its guide. Stays on until you turn it off. A message that asks for an image prompt does this by itself. The prompt itself stays in English unless the image guide says otherwise.": "Die nächste Antwort ist ein Prompt für ein Bildmodell nach dessen Anleitung. Bleibt an, bis du es ausschaltest. Eine Nachricht, die um einen Bildprompt bittet, tut das von selbst. Der Prompt selbst bleibt englisch, sofern die Bildanleitung nichts anderes sagt."
+ "The next answer is a prompt for an image model, written by its guide. Stays on until you turn it off. A message that asks for an image prompt does this by itself. The prompt itself stays in English unless the image guide says otherwise.": "Die nächste Antwort ist ein Prompt für ein Bildmodell nach dessen Anleitung. Bleibt an, bis du es ausschaltest. Eine Nachricht, die um einen Bildprompt bittet, tut das von selbst. Der Prompt selbst bleibt englisch, sofern die Bildanleitung nichts anderes sagt.",
+ "Read before asking": "Vor den Fragen gelesen",
+ "Read": "Gelesen",
+ "tagged": "markiert",
+ "mentioned": "erwähnt",
+ "first": "die ersten",
+ "Did not fit": "Passte nicht",
+ "Not this one": "Diese nicht",
+ "Will not be read here": "Wird hier nicht gelesen",
+ "@ Tag entries": "@ Einträge markieren",
+ "Tagged entries are read before anything is asked or written. You can also type @ and a name.": "Markierte Einträge werden gelesen, bevor gefragt oder geschrieben wird. Du kannst auch @ und einen Namen tippen."
 }

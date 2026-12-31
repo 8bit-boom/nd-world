@@ -62,6 +62,7 @@ pub(crate) mod think;
 mod web;
 mod image_guides;
 pub(crate) mod style_guide;
+mod focus;
 mod primary;
 pub mod internet;
 
@@ -1986,7 +1987,7 @@ fn ensure_world_groups(db: &Connection, wid: i64, pid: i64) {
 }
 
 /// What a built-in group holds, as (kind, id, title, text) items for ranking.
-fn world_corpus(db: &Connection, wid: i64, pid: i64, group: &str) -> Vec<(&'static str, String, String, String)> {
+fn world_corpus(db: &Connection, wid: i64, pid: i64, group: &str, open_pictures: bool) -> Vec<(&'static str, String, String, String)> {
     let mut out: Vec<(&'static str, String, String, String)> = Vec::new();
     match group {
         "rules" => {
@@ -1996,7 +1997,7 @@ fn world_corpus(db: &Connection, wid: i64, pid: i64, group: &str) -> Vec<(&'stat
         }
         "entities" => {
             // what was read from the entities' pictures and clips (the cache and stored transcripts only: building the corpus never calls a model)
-            let media_text = media::corpus_texts(db, wid);
+            let media_text = media::corpus_texts(db, wid, open_pictures);
             // the Campaign Room's generated summary is never a source on its own (it is made from the pins; it would be read back into itself)
             let mut stat_cache = crate::entity_fields::Cache::default();
             if let Ok(mut st) = db.prepare(&format!("SELECT id, name, kind, COALESCE(summary,''), COALESCE(body,''), COALESCE(template_id,0), COALESCE(custom_fields_json,'{{}}') FROM entities WHERE world_id=?1 AND {}", crate::campaign_summary::NOT_SUMMARY_SQL)) {
@@ -2441,13 +2442,14 @@ fn evidence(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize) -> V
 /// `evidence` filled to a TOKEN budget instead of a fixed count: `budget` = (max tokens, passages kept per source). Passages that repeat one already
 /// included (the same text in two sources, e.g. a note quoted in a recap) are dropped, and the list stops when the budget is spent.
 fn evidence_budget(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize, budget: Option<(usize, usize)>) -> Value {
-    evidence_page(db, wid, pid, query, limit, budget, 0, 0, false, &[])
+    evidence_page(db, wid, pid, query, limit, budget, 0, 0, false, false, &[])
 }
 
 /// The same, starting `offset` ranked sources down and numbering the citations from `label_base` + 1: a long question is read in pages ("deep read"), each page
 /// fitting the window, until `more` says the ranked sources are used up.
 /// `open_only`: `[gmonly]`, `[for=]` and `[reveal=]` blocks are left out of what is read (an image prompt, whose picture players may see)
-fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize, budget: Option<(usize, usize)>, offset: usize, label_base: usize, open_only: bool, skip: &[i64]) -> Value {
+#[allow(clippy::too_many_arguments)]
+fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize, budget: Option<(usize, usize)>, offset: usize, label_base: usize, open_only: bool, open_pictures: bool, skip: &[i64]) -> Value {
     let per_source = budget.map(|b| b.1.clamp(1, 4)).unwrap_or(2);
     ensure_world_groups(db, wid, pid);
     let mut st = match db.prepare(
@@ -2516,7 +2518,7 @@ fn evidence_page(db: &Connection, wid: i64, pid: i64, query: &str, limit: usize,
     // the whole world, ranked by passage like any source (only when the question has words: with none there is nothing to rank by)
     if !terms.is_empty() {
         for group in groups_on.iter().filter(|g| policy_allows(db, wid, pid, g)) {
-            for (kind, id, title, text) in world_corpus(db, wid, pid, group) {
+            for (kind, id, title, text) in world_corpus(db, wid, pid, group, open_pictures) {
                 let text = if open_only { without_hidden(&text) } else { text };
                 if explicit.contains(&(kind.to_string(), id.clone())) || skipped(kind, &id) {
                     continue;
@@ -2667,7 +2669,7 @@ pub(crate) fn sweep_turns(db: &Connection) -> usize {
 
 /// The cached readings of each entity's pictures and clips, as one text per entity id (cache and stored transcripts only; never a model call)
 pub(crate) fn media_texts(db: &Connection, wid: i64) -> std::collections::HashMap<i64, String> {
-    media::corpus_texts(db, wid)
+    media::corpus_texts(db, wid, false)
 }
 
 /// What the cache holds for one file of this world (a picture, clip or page), by its url
@@ -3061,7 +3063,7 @@ fn blocking(
                 .clamp(1, if budget.is_some() { 60 } else { 20 }) as usize;
             let offset = input.get("offset").and_then(Value::as_i64).unwrap_or(0).clamp(0, 10_000) as usize;
             let label_base = input.get("label_base").and_then(Value::as_i64).unwrap_or(0).clamp(0, 10_000) as usize;
-            reply(StatusCode::OK, &evidence_page(&db, wid, pid, &query, limit, budget, offset, label_base, false, &[]))
+            reply(StatusCode::OK, &evidence_page(&db, wid, pid, &query, limit, budget, offset, label_base, false, false, &[]))
         }
         Route::Files(pid) => {
             if !project_exists(&db, wid, pid) {

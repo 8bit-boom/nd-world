@@ -964,3 +964,42 @@ async fn writing_does_not_wait_for_the_ideas() {
     tokio::time::sleep(Duration::from_millis(2000)).await;
     assert_eq!(r.draft(did).await["ideas"]["names"], json!([]), "the stopped step's late answer is dropped");
 }
+
+#[tokio::test]
+async fn every_step_reads_the_tagged_entries_and_the_ones_the_idea_names() {
+    let r = rig("step_read", vec![json!(ASKED), json!(GOOD), json!(FACTS), json!("A shorter summary.")]).await;
+    let db = r.db();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (902, 1, 'character', 'Мара Восс', 'Паромщица', ?1, 1, '2026-12-01 10:00:00', '2026-12-01 10:00:00')",
+        [format!("{}\n\nМара помнит каждый прилив.\n\n[gmonly]\nОна служит глубине.\n[/gmonly]", "Она держит переправу. ".repeat(60))]).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (903, 1, 'location', 'Karlund', 'A drowned port', 'Karlund has no lamps.', 1, '2026-12-01 10:00:00', '2026-12-01 10:00:00')", []).unwrap();
+    drop(db);
+    let did = r.new_draft("Напиши о друге Мары Восс из порта").await;
+    assert_eq!(r.call("POST", &format!("{P}/{did}"), Some(json!({"primary": [4242]}))).await.0, 404);
+    let (st, saved) = r.call("POST", &format!("{P}/{did}"), Some(json!({"primary": [903]}))).await;
+    assert_eq!((st, saved["primary"][0]["name"].as_str()), (200, Some("Karlund")), "{saved}");
+    assert_eq!(r.draft(did).await["primary"], saved["primary"]);
+
+    let d = r.step(did, json!({"step": "questions"})).await;
+    let asked = r.sent(0);
+    assert!(asked.contains("Karlund has no lamps.") && asked.contains("### Karlund (location) - tagged"), "{asked}");
+    assert!(asked.contains("### Мара Восс (character) - named") && asked.contains("каждый прилив") && asked.contains("служит глубине"), "a fact past character 600 is read: {asked}");
+    let read: Vec<(&str, &str)> = d["run"]["read"].as_array().unwrap().iter().map(|e| (e["name"].as_str().unwrap(), e["how"].as_str().unwrap())).collect();
+    assert_eq!(read, [("Karlund", "tagged"), ("Мара Восс", "mentioned")], "{d}");
+
+    r.step(did, json!({"step": "write"})).await;
+    assert!(r.sent(1).contains("Karlund has no lamps.") && r.sent(1).contains("служит глубине") && r.sent(1).contains("[gmonly] blocks is secret"), "{}", r.sent(1));
+
+    // a public field is not written from the secrets
+    let d = r.step(did, json!({"step": "field", "field": "summary", "how": "shorter"})).await;
+    let n = r.requests().len() - 1;
+    assert!(r.sent(n).contains("Karlund has no lamps.") && !r.sent(n).contains("служит глубине"), "{d}: {}", r.sent(n));
+
+    // "Not this one" leaves a named entry out
+    let (st, _) = r.call("POST", &format!("{P}/{did}"), Some(json!({"not": 902}))).await;
+    assert_eq!(st, 200);
+    r.push(json!("Another summary."));
+    let d = r.step(did, json!({"step": "field", "field": "summary", "how": "shorter"})).await;
+    let n = r.requests().len() - 1;
+    assert!(!r.sent(n).contains("### Мара Восс"), "{}", r.sent(n));
+    assert_eq!(d["run"]["read"].as_array().unwrap().len(), 1, "{d}");
+}

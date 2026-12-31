@@ -40,6 +40,8 @@ pub(crate) struct Medium {
     pub poster: String,
     /// a transcript that is already stored on the clip
     pub stored: String,
+    /// players cannot see it: a hidden entry, a hidden kept picture or note, a picture inside a hidden block
+    pub hidden: bool,
 }
 
 impl Medium {
@@ -139,7 +141,7 @@ pub(super) fn collect(entity: &Map<String, Value>, body: &str, notes: &[String],
             return;
         }
         seen.push(url.to_string());
-        out.push(Medium { entity_id, entity: name.clone(), kind: kind_of(url), place: place.to_string(), url: url.to_string(), name: String::new(), caption: caption.to_string(), poster: String::new(), stored: String::new() });
+        out.push(Medium { entity_id, entity: name.clone(), kind: kind_of(url), place: place.to_string(), url: url.to_string(), name: String::new(), caption: caption.to_string(), poster: String::new(), stored: String::new(), hidden: false });
     };
     for p in crate::entity_media::page_pictures(entity, body, notes, true).unwrap_or_default() {
         let place = match p.get("where").and_then(Value::as_str).unwrap_or("") {
@@ -165,7 +167,7 @@ pub(super) fn collect(entity: &Map<String, Value>, body: &str, notes: &[String],
                 continue;
             }
             out.push(Medium { entity_id, entity: name.clone(), kind: if kind == "audio" { "audio" } else { "video" }, place: if kind == "audio" { "Audio".into() } else { "Video".into() },
-                url, name: s(c, "name"), caption: String::new(), poster: s(c, "poster_url"), stored: s(c, "transcript") });
+                url, name: s(c, "name"), caption: String::new(), poster: s(c, "poster_url"), stored: s(c, "transcript"), hidden: c.get("visible_to_players").and_then(Value::as_i64) == Some(0) });
         }
     }
     out
@@ -190,6 +192,9 @@ pub(super) struct World {
     audio: HashMap<i64, Vec<Map<String, Value>>>,
     video: HashMap<i64, Vec<Map<String, Value>>>,
     cache: HashMap<(String, String), CacheRow>,
+    /// entries players cannot see, and the texts of the notes they can
+    hidden_entries: std::collections::HashSet<i64>,
+    open_notes: HashMap<i64, Vec<String>>,
 }
 
 fn clip_rows(db: &Connection, table: &str, wid: i64) -> HashMap<i64, Vec<Map<String, Value>>> {
@@ -218,6 +223,10 @@ fn cache_rows(db: &Connection, wid: i64) -> HashMap<(String, String), CacheRow> 
 /// The world's entities with their notes, clips and the cache. `only` limits it to those entity ids.
 pub(super) fn load(db: &Connection, wid: i64, only: Option<&[i64]>) -> World {
     let mut ents = vec![];
+    let mut hidden_entries = std::collections::HashSet::new();
+    if let Ok(mut st) = db.prepare("SELECT id FROM entities WHERE world_id=?1 AND COALESCE(visible_to_players,1)=0") {
+        hidden_entries = st.query_map(params![wid], |r| r.get::<_, i64>(0)).map(|it| it.flatten().collect()).unwrap_or_default();
+    }
     if let Ok(mut st) = db.prepare("SELECT id, name, image_url, media_images_json, COALESCE(body,'') FROM entities WHERE world_id=?1 ORDER BY id") {
         let rows = st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, String>(4)?)))
             .map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default();
@@ -235,12 +244,18 @@ pub(super) fn load(db: &Connection, wid: i64, only: Option<&[i64]>) -> World {
         }
     }
     let mut notes: HashMap<i64, Vec<String>> = HashMap::new();
-    if let Ok(mut st) = db.prepare("SELECT n.entity_id, COALESCE(n.content,'') FROM entity_notes n JOIN entities e ON e.id=n.entity_id WHERE e.world_id=?1 ORDER BY n.id") {
-        for (id, text) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+    let mut open_notes: HashMap<i64, Vec<String>> = HashMap::new();
+    // an older table without the column has no hidden notes
+    let visible = if db.prepare("SELECT visible_to_players FROM entity_notes LIMIT 0").is_ok() { "COALESCE(n.visible_to_players,1)" } else { "1" };
+    if let Ok(mut st) = db.prepare(&format!("SELECT n.entity_id, COALESCE(n.content,''), {visible} FROM entity_notes n JOIN entities e ON e.id=n.entity_id WHERE e.world_id=?1 ORDER BY n.id")) {
+        for (id, text, open) in st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+            if open != 0 {
+                open_notes.entry(id).or_default().push(text.clone());
+            }
             notes.entry(id).or_default().push(text);
         }
     }
-    World { uploads: uploads_of(db), ents, notes, audio: clip_rows(db, "audio_clips", wid), video: clip_rows(db, "video_clips", wid), cache: cache_rows(db, wid) }
+    World { uploads: uploads_of(db), ents, notes, audio: clip_rows(db, "audio_clips", wid), video: clip_rows(db, "video_clips", wid), cache: cache_rows(db, wid), hidden_entries, open_notes }
 }
 
 impl World {
@@ -290,7 +305,37 @@ impl World {
         let none: Vec<String> = vec![];
         let none_c: Vec<Map<String, Value>> = vec![];
         let items = collect(e, body, self.notes.get(&id).unwrap_or(&none), self.audio.get(&id).unwrap_or(&none_c), self.video.get(&id).unwrap_or(&none_c));
-        items.into_iter().map(|m| { let st = self.state(&m); (m, st) }).collect()
+        let public_body = super::without_hidden(body);
+        let portrait = e.get("image_url").and_then(Value::as_str).unwrap_or("").to_string();
+        let kept_hidden: Vec<String> = e.get("media_images_json").and_then(Value::as_str).and_then(|j| serde_json::from_str::<Value>(j).ok()).and_then(|v| v.as_array().cloned()).unwrap_or_default()
+            .iter().filter(|k| k["visible"].as_bool() != Some(true)).filter_map(|k| k["url"].as_str().map(str::to_string)).collect();
+        let entry_hidden = self.hidden_entries.contains(&id);
+        items.into_iter().map(|mut m| {
+            m.hidden |= entry_hidden || match m.place.as_str() {
+                _ if m.url == portrait => false,
+                "Kept picture" => kept_hidden.contains(&m.url),
+                "In the text" => !public_body.contains(&m.url),
+                "In a note" => !self.open_notes.get(&id).is_some_and(|n| n.iter().any(|t| t.contains(&m.url))),
+                _ => false,
+            };
+            let st = self.state(&m);
+            (m, st)
+        }).collect()
+    }
+
+    /// The "Media" text of one entry: what was read of its pictures and clips. `open_pictures`: hidden ones are left out; else they are marked GM-only.
+    pub fn text_of(&self, id: i64, open_pictures: bool) -> Option<String> {
+        media_lines(self.entity(id), open_pictures)
+    }
+
+    /// The pictures of an entry with no description yet, by label (and caption)
+    pub fn unread_of(&self, id: i64, open_pictures: bool) -> Vec<String> {
+        self.entity(id).into_iter().filter(|(m, st)| m.kind == "image" && !(open_pictures && m.hidden) && !matches!(st, State::Read { .. }))
+            .map(|(m, _)| match m.caption.trim() {
+                "" => m.label(),
+                c if m.place == "Kept picture" => format!("{} (caption: {})", m.place, clean(c, 80)),
+                c => format!("{} (caption: {})", m.label(), clean(c, 80)),
+            }).collect()
     }
 
     pub fn entity(&self, id: i64) -> Vec<(Medium, State)> {
@@ -298,8 +343,18 @@ impl World {
     }
 }
 
-/// "Media" section text for each entity that has read media (cache and stored transcripts only; never a model call).
-pub(super) fn corpus_texts(db: &Connection, wid: i64) -> HashMap<i64, String> {
+fn media_lines(items: Vec<(Medium, State)>, open_pictures: bool) -> Option<String> {
+    let lines: Vec<String> = items.into_iter().filter_map(|(m, st)| match st {
+        State::Read { .. } if open_pictures && m.hidden => None,
+        State::Read { text, .. } => Some(format!("[{}{}] {}", m.label(), if m.hidden && m.kind == "image" { ", GM-only" } else { "" }, clean(&text, CORPUS_CHARS))),
+        _ => None,
+    }).collect();
+    (!lines.is_empty()).then(|| format!("Media\n{}", lines.join("\n")))
+}
+
+/// "Media" section text for each entity that has read media (cache and stored transcripts only; never a model call). `open_pictures`: what players cannot
+/// see is left out (an image prompt).
+pub(super) fn corpus_texts(db: &Connection, wid: i64, open_pictures: bool) -> HashMap<i64, String> {
     let has = |sql: &str| db.query_row(sql, params![wid], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0;
     let any = has("SELECT EXISTS(SELECT 1 FROM ai_media_reads WHERE world_id=?1)")
         || has("SELECT EXISTS(SELECT 1 FROM audio_clips WHERE world_id=?1 AND entity_id IS NOT NULL AND trim(COALESCE(transcript,''))<>'')")
@@ -310,12 +365,8 @@ pub(super) fn corpus_texts(db: &Connection, wid: i64) -> HashMap<i64, String> {
     }
     let world = load(db, wid, None);
     for (e, body) in &world.ents {
-        let lines: Vec<String> = world.of_entity(e, body).into_iter().filter_map(|(m, st)| match st {
-            State::Read { text, .. } => Some(format!("[{}] {}", m.label(), clean(&text, CORPUS_CHARS))),
-            _ => None,
-        }).collect();
-        if !lines.is_empty() {
-            out.insert(e.get("id").and_then(Value::as_i64).unwrap_or(0), format!("Media\n{}", lines.join("\n")));
+        if let Some(text) = media_lines(world.of_entity(e, body), open_pictures) {
+            out.insert(e.get("id").and_then(Value::as_i64).unwrap_or(0), text);
         }
     }
     out
@@ -383,7 +434,7 @@ pub(super) fn pending_count(db: &Connection, wid: i64, only: Option<&[i64]>) -> 
     load(db, wid, only).all().iter().filter(|(_, st)| matches!(st, State::Pending)).count()
 }
 
-fn store(db: &Connection, wid: i64, url: &str, kind: &str, size: i64, mtime: i64, text: &str, model: &str) {
+pub(super) fn store(db: &Connection, wid: i64, url: &str, kind: &str, size: i64, mtime: i64, text: &str, model: &str) {
     let _ = db.execute(
         "INSERT INTO ai_media_reads (world_id,url,kind,size,mtime,text,model,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
          ON CONFLICT(world_id,url,kind) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,text=excluded.text,model=excluded.model,created_at=excluded.created_at",
@@ -618,8 +669,8 @@ mod tests {
         let file = uploads.join("a.png");
         std::fs::write(&file, b"12345").unwrap();
         let (size, mtime) = stat(&file).unwrap();
-        let m = Medium { entity_id: 1, entity: "E".into(), kind: "image", place: "Portrait".into(), url: "/uploads/a.png".into(), name: String::new(), caption: String::new(), poster: String::new(), stored: String::new() };
-        let mut w = World { uploads: uploads.clone(), ents: vec![], notes: HashMap::new(), audio: HashMap::new(), video: HashMap::new(), cache: HashMap::new() };
+        let m = Medium { entity_id: 1, entity: "E".into(), kind: "image", place: "Portrait".into(), url: "/uploads/a.png".into(), name: String::new(), caption: String::new(), poster: String::new(), stored: String::new(), hidden: false };
+        let mut w = World { uploads: uploads.clone(), ents: vec![], notes: HashMap::new(), audio: HashMap::new(), video: HashMap::new(), cache: HashMap::new(), hidden_entries: Default::default(), open_notes: HashMap::new() };
         assert!(matches!(w.state(&m), State::Pending));
         w.cache.insert(("/uploads/a.png".into(), "image".into()), (size, mtime, "a door".into()));
         assert!(matches!(w.state(&m), State::Read { ref text, .. } if text == "a door"));

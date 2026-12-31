@@ -53,11 +53,21 @@
         <span class="wb-ent-run-buttons" id="wb-ent-run-buttons"></span>
       </div>
 
+      <div id="wb-ent-read" hidden></div>
+
       <section id="wb-ent-idea" aria-label="Idea">
         <div class="wb-ent-field" data-field="idea">
           <label for="wb-ent-idea-box" id="wb-ent-idea-label">What do you want to make? A few words are enough.</label>
           <textarea id="wb-ent-idea-box" class="wb-input" rows="4" maxlength="4000"></textarea>
           <button type="button" class="new-chat-btn" id="wb-ent-mic" aria-label="Dictate the idea">🎤</button>
+        </div>
+        <div class="wb-ent-field" id="wb-ent-tags-box">
+          <button type="button" class="new-chat-btn" id="wb-ent-tag-btn" title="Tagged entries are read before anything is asked or written. You can also type @ and a name." aria-expanded="false" aria-controls="wb-ent-tag-pop">@ Tag entries</button>
+          <div id="wb-ent-tagged" class="wb-tags" hidden></div>
+          <div id="wb-ent-tag-pop" class="wb-tag-pop" hidden>
+            <input type="search" id="wb-ent-tag-search" class="wb-input" autocomplete="off" placeholder="Search entries…" aria-label="Search entries…" aria-controls="wb-ent-tag-list">
+            <ul id="wb-ent-tag-list" role="listbox" aria-label="Entries"></ul>
+          </div>
         </div>
         <div class="wb-ent-field" id="wb-ent-idea-kind-box">
           <label for="wb-ent-idea-kind">Kind</label>

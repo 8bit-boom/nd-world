@@ -1081,5 +1081,15 @@
  "This entry is in {lang}, so it stays in {lang}.": "この項目は{lang}なので、{lang}のままにします。",
  "This entry is in {lang}; the new text is in another language.": "この項目は{lang}ですが、新しい文章は別の言語です。",
  "Write it in {lang} instead": "{lang}で書く",
- "The next answer is a prompt for an image model, written by its guide. Stays on until you turn it off. A message that asks for an image prompt does this by itself. The prompt itself stays in English unless the image guide says otherwise.": "次の回答は画像モデル向けのプロンプトで、そのガイドに従って書かれます。オフにするまで有効です。画像プロンプトを頼むメッセージでは自動で行われます。ガイドに指定がなければプロンプトは英語のままです。"
+ "The next answer is a prompt for an image model, written by its guide. Stays on until you turn it off. A message that asks for an image prompt does this by itself. The prompt itself stays in English unless the image guide says otherwise.": "次の回答は画像モデル向けのプロンプトで、そのガイドに従って書かれます。オフにするまで有効です。画像プロンプトを頼むメッセージでは自動で行われます。ガイドに指定がなければプロンプトは英語のままです。",
+ "Read before asking": "質問の前に読んだもの",
+ "Read": "読んだもの",
+ "tagged": "タグ付け",
+ "mentioned": "名前の言及",
+ "first": "冒頭",
+ "Did not fit": "収まらなかった",
+ "Not this one": "これは読まない",
+ "Will not be read here": "ここでは読みません",
+ "@ Tag entries": "@ 項目をタグ付け",
+ "Tagged entries are read before anything is asked or written. You can also type @ and a name.": "タグ付けした項目は、質問や執筆の前に読み込まれます。@ と名前を入力してもかまいません。"
 }

@@ -100,17 +100,42 @@ async fn tagged_entries_come_first_and_whole_and_stay_with_the_chat() {
 }
 
 #[tokio::test]
-async fn what_does_not_fit_is_named() {
+async fn two_long_entries_each_get_a_share_and_what_is_missing_is_said() {
     let r = rig("primary_fit.db", 8192, None).await;
     add(&r, 999, 1, "Bigone", "", &"The big one remembers every tide of the harbour. ".repeat(900));
-    add(&r, 998, 1, "Second", "", &"The second remembers every rope of the harbour. ".repeat(900));
+    add(&r, 998, 1, "Second", "", &format!("{}\n\n## The drowned bell\nIt rang once.", "The second remembers every rope of the harbour. ".repeat(900)));
     let (sent, view) = r.turn(json!({"primary": [999, 998], "window": 8192})).await;
     let p = &view["message"]["primary"];
-    assert_eq!(p["cut"][0][0], "Bigone", "{view}");
-    assert!(p["cut"][0][1].as_u64().unwrap() < 100);
-    assert_eq!(p["left"], json!(["Second"]));
-    assert!(material(&sent[0]).contains("[Cut here: the rest of this entry did not fit]"));
+    assert_eq!((&p["cut"][0][0], &p["cut"][1][0]), (&json!("Bigone"), &json!("Second")), "{view}");
+    assert!(p["left"].as_array().unwrap().is_empty());
+    let read = p["entries"].as_array().unwrap();
+    assert!(read.iter().all(|e| e["how"] == "tagged" && (1..100).contains(&e["pct"].as_u64().unwrap())), "{view}");
+    let m = material(&sent[0]);
+    assert!(m.contains("every tide") && m.contains("every rope"), "{m}");
+    assert!(m.contains("[Cut here: the rest of this entry did not fit]") && m.contains("Not shown, under the headings: The drowned bell"), "{m}");
     let last = last_message(&sent[0]);
-    assert!(last.contains("Not all of the tagged entries fitted: Bigone (only the first") && last.contains("Second (not at all)"), "{last}");
-    assert!(view["message"]["model_tier"].as_str().unwrap().contains("Second did not fit"), "{view}");
+    assert!(last.contains("Not all of the tagged entries fitted: Bigone (only the first") && last.contains("Second (only the first"), "{last}");
+    assert!(view["message"]["model_tier"].as_str().unwrap().contains("of Second fitted"), "{view}");
+}
+
+#[tokio::test]
+async fn entries_named_in_the_message_are_read_after_the_tagged_ones() {
+    let r = rig("primary_named.db", 32768, None).await;
+    add(&r, 999, 1, "Zorblat", "Зорб", "Zorblat wears a red coat.");
+    add(&r, 998, 1, "Мара Восс", "", "Мара держит переправу.\n\n[gmonly]\nОна служит глубине.\n[/gmonly]");
+    let (sent, view) = r.turn(json!({"primary": [999], "text": "Расскажи о Маре Восс и о Zorblat"})).await;
+    let m = material(&sent[0]);
+    assert!(m.contains("Zorblat (character, id 999) - PRIMARY") && m.contains("Мара Восс (character, id 998) - MENTIONED") && m.contains("переправу"), "{m}");
+    assert_eq!(m.matches("id 998)").count(), 1);
+    assert!(last_message(&sent[0]).contains("NAMED IN THE MESSAGE: [S2]"), "{}", last_message(&sent[0]));
+    let how: Vec<(&str, &str)> = view["message"]["primary"]["entries"].as_array().unwrap().iter().map(|e| (e["name"].as_str().unwrap(), e["how"].as_str().unwrap())).collect();
+    assert_eq!(how, [("Zorblat", "tagged"), ("Мара Восс", "mentioned")]);
+
+    // "Not this one": the chat remembers it
+    let chat = view["chat_id"].as_i64().unwrap();
+    let saved = r.call("POST", &format!("/api/ai/projects/11/chats/{chat}/primary"), Some(json!({"not": 998}))).await;
+    assert_eq!(saved["not"], json!([998]));
+    let (sent, view) = r.turn(json!({"chat_id": chat, "text": "А Мара Восс?"})).await;
+    assert!(!material(&sent[0]).contains("- MENTIONED"), "{}", material(&sent[0]));
+    assert_eq!(view["message"]["primary"]["entries"].as_array().unwrap().len(), 1);
 }
