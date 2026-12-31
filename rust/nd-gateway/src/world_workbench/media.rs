@@ -11,7 +11,8 @@ use super::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-pub(super) const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+/// The largest picture file read: a large one is scaled in memory before it is sent
+pub(super) const MAX_IMAGE_BYTES: u64 = 40 * 1024 * 1024;
 pub(super) const MAX_AUDIO_BYTES: u64 = 200 * 1024 * 1024;
 pub(super) const MAX_AUDIO_SECONDS: f64 = 3600.0;
 pub(super) const DEFAULT_PER_RUN: usize = 25;
@@ -276,7 +277,7 @@ impl World {
                 return State::Unreadable("not a png, jpg, webp or gif picture".into());
             }
             if size as u64 > MAX_IMAGE_BYTES {
-                return State::Unreadable("the picture is over 8 MiB".into());
+                return State::Unreadable("the picture is over 40 MiB".into());
             }
         } else {
             if kind_of(url) != "audio" {
@@ -444,7 +445,9 @@ pub(super) fn store(db: &Connection, wid: i64, url: &str, kind: &str, size: i64,
 
 /// The description stored for a picture, when there is one
 pub(super) fn stored_description(db: &Connection, wid: i64, url: &str) -> Option<String> {
-    db.query_row("SELECT text FROM ai_media_reads WHERE world_id=?1 AND url=?2 AND kind='image'", params![wid, url], |r| r.get::<_, String>(0)).ok().filter(|t| !t.trim().is_empty())
+    // only the description of the file as it is now: a changed file has to be looked at again
+    let (size, mtime) = disk(&uploads_of(db), url).and_then(|p| stat(&p))?;
+    db.query_row("SELECT text FROM ai_media_reads WHERE world_id=?1 AND url=?2 AND kind='image' AND size=?3 AND mtime=?4", params![wid, url, size, mtime], |r| r.get::<_, String>(0)).ok().filter(|t| !t.trim().is_empty())
 }
 
 /// (LM-21) What stands for an attached picture the loaded model cannot read: a text attachment that says so, with what is known about the picture

@@ -1022,3 +1022,32 @@ async fn an_edit_sends_its_whole_text_and_unusable_questions_become_ones_about_t
     assert_eq!(d["ask"]["general"], "Questions about the entries read: the AI's answer could not be used.", "{d}");
     assert_eq!(card(&d)[0]["question"], "How is it connected to Karlund?", "{d}");
 }
+
+#[tokio::test]
+async fn a_draft_looks_at_the_pictures_of_what_it_reads_before_it_asks() {
+    let r = rig("step_look", vec![json!("A green hatch with a brass lamp."), json!(ASKED)]).await;
+    let uploads = r.t.dir.path().join("uploads");
+    std::fs::create_dir_all(&uploads).unwrap();
+    image::RgbImage::from_pixel(40, 40, image::Rgb([9, 9, 9])).save(uploads.join("hatch.png")).unwrap();
+    r.db().execute("UPDATE entities SET image_url='/uploads/hatch.png' WHERE id=901", []).unwrap();
+    let did = r.new_draft("a smuggler").await;
+    assert_eq!(r.call("POST", &format!("{P}/{did}"), Some(json!({"primary": [901], "look": "all"}))).await.0, 422);
+    assert_eq!(r.call("POST", &format!("{P}/{did}"), Some(json!({"primary": [901]}))).await.0, 200);
+    let d = r.step(did, json!({"step": "questions"})).await;
+    assert_eq!(r.requests().len(), 2, "{d}");
+    assert!(r.requests()[0].to_string().contains("data:image/png;base64,"), "the picture is described first");
+    assert!(r.sent(1).contains("A green hatch with a brass lamp."), "{}", r.sent(1));
+    assert_eq!((d["run"]["pictures"][0]["state"].as_str(), d["run"]["pictures"][0]["label"].as_str()), (Some("looked"), Some("portrait of Iron Guild")), "{d}");
+    // Skip is for this project's drafts only
+    assert_eq!(r.call("POST", &format!("{P}/{did}/skip-look"), Some(json!({}))).await.1["ok"], true);
+    assert_eq!(r.call("POST", &format!("{P}/4242/skip-look"), Some(json!({}))).await.1["ok"], false);
+    // the project's choice reaches the Entities tab, which shows it
+    assert_eq!(r.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"look_pictures": "tagged"}))).await.0, 200);
+    let drafts = r.call("GET", P, None).await.1;
+    assert_eq!(drafts["look_pictures"], "tagged", "{drafts}");
+    // "Look at pictures: Off" for this draft
+    assert_eq!(r.call("POST", &format!("{P}/{did}"), Some(json!({"look": "off"}))).await.0, 200);
+    r.push(json!(ASKED));
+    let d = r.step(did, json!({"step": "questions", "how": "others"})).await;
+    assert_eq!(d["run"]["pictures"], json!([]), "{d}");
+}

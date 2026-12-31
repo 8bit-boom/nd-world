@@ -133,3 +133,8 @@ Run each with Qwen3.5 9B and with Inkling 2 Mini.
 | E2 | Tag two long entries on an 8K window: both are used, nothing is invented about the cut part | | | |
 | E3 | Entities "Write it now" from "the old friend of <name>": agrees with that entry, no `[S1]` labels in the text | | | |
 | E4 | "Ask me first" with two tagged entries: no question is about something they already say; questions name them | | | |
+| P1 | Tag an entry with a portrait, ask a question about what it looks like: the description matches the picture | | | |
+| P2 | Same with a model loaded without its vision projector: the message says so, nothing is invented about the picture | | | |
+| P3 | A 12 MB photo of a handout: it is read; the file on disk is unchanged | | | |
+| P4 | Large model, 32k window: the answer uses a detail only visible in the picture | | | |
+| P5 | Skip while it looks: the answer comes without waiting | | | |

@@ -422,8 +422,8 @@ struct Parts {
     style: Style,
 }
 
-fn parts(cfg: &Config, q: &Request, m: &Model) -> Option<Parts> {
-    let entries = run::read_entries(cfg, q, m.window, true).1;
+async fn parts(cfg: &Config, q: &Request, m: &Model) -> Option<Parts> {
+    let entries = run::read_entries(cfg, q, Some(m), true).await.block;
     let (db, d, style) = run::draft_and_style(cfg, q)?;
     let kind = run::kind_of(&db, q.wid, &d);
     let query = format!("{} {}", d.idea, d.text("name"));
@@ -484,7 +484,7 @@ fn keep(cfg: &Config, q: &Request, key: &str, value: Value) -> bool {
 
 /// Step "ideas": each part is one small request, saved as soon as it is there; a part that fails leaves the others
 pub(super) async fn ideas(cfg: &Config, q: &Request, m: &Model) {
-    let Some(p) = parts(cfg, q, m) else { return };
+    let Some(p) = parts(cfg, q, m).await else { return };
     let (mut ok, mut bad) = (0, 0);
     let mut tally = |good: bool| if good { ok += 1 } else { bad += 1 };
     if q.how == "names" {
@@ -558,7 +558,7 @@ fn url_of(kind: &str, reference: &str) -> String {
 
 /// Step "check": the draft against the project's evidence. Only quotes found in a source are kept; it never blocks Create.
 pub(super) async fn check(cfg: &Config, q: &Request, m: &Model) {
-    let read = run::read_entries(cfg, q, m.window, true).0;
+    let read = run::read_entries(cfg, q, Some(m), true).await.cites;
     let (passages, checked, of, lang) = {
         let Some((db, d, style)) = run::draft_and_style(cfg, q) else { return };
         let query: String = format!("{} {} {}", d.text("name"), d.text("summary"), d.text("body")).chars().take(400).collect();

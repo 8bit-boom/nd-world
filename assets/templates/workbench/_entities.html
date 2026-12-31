@@ -64,6 +64,8 @@
         <div class="wb-ent-field" id="wb-ent-tags-box">
           <button type="button" class="new-chat-btn" id="wb-ent-tag-btn" title="Tagged entries are read before anything is asked or written. You can also type @ and a name." aria-expanded="false" aria-controls="wb-ent-tag-pop">@ Tag entries</button>
           <div id="wb-ent-tagged" class="wb-tags" hidden></div>
+          <label class="wb-variants-pick">Pictures, this draft
+            <select id="wb-ent-look" class="wb-input"><option value="">As above</option><option value="auto">Automatic</option><option value="tagged">Tagged only</option><option value="off">Off</option></select></label>
           <div id="wb-ent-tag-pop" class="wb-tag-pop" hidden>
             <input type="search" id="wb-ent-tag-search" class="wb-input" autocomplete="off" placeholder="Search entries…" aria-label="Search entries…" aria-controls="wb-ent-tag-list">
             <ul id="wb-ent-tag-list" role="listbox" aria-label="Entries"></ul>
@@ -96,6 +98,11 @@
           <div class="wb-ent-field">
             <label for="wb-ent-set-language">Answer in</label>
             <select id="wb-ent-set-language" class="wb-input"></select>
+          </div>
+          <div class="wb-ent-field">
+            <label for="wb-ent-set-look">Look at pictures</label>
+            <select id="wb-ent-set-look" class="wb-input"><option value="auto">Automatic</option><option value="tagged">Tagged only</option><option value="off">Off</option></select>
+            <p class="wb-sub">Copies are sent to the model server; if it is not on this computer, they leave it.</p>
           </div>
           <div class="wb-ent-field">
             <label for="wb-ent-set-questions">Ask me questions</label>

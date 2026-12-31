@@ -63,7 +63,7 @@ for (const [look, layouts] of LAYOUTS) {
       await page.keyboard.type('he wear?');
       await page.click('#wb-chat-send');
       await page.waitForSelector('.wb-msg-primary', { timeout: 20000 });
-      assert.match(await page.textContent('.wb-msg-primary'), /Primary sources: Zorblat Quill, Марфа/);
+      assert.match(await page.textContent('.wb-msg-primary'), /Read: Zorblat Quill \(tagged\), Марфа \(tagged\)/);
       assert.ok(JSON.stringify(studio.requests.at(-1)).includes('PRIMARY SOURCES: [S1], [S2]'));
       await page.waitForSelector('#wb-chat-send:not([disabled])');
       await W.shot(page, 'primary-' + look.name + '-' + layout);

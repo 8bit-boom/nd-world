@@ -43,3 +43,22 @@ With **Ask me first** on, the order is: find the entries, read them, ask, then w
 - When the model's questions are unusable the server writes some about the entries read ("How is it connected to …?", "Which should it follow most?"), filled up
   with the general ones; no connection question for what is connected already, no question about secrets the entry has. The card says which and why.
 - The card carries a "Read before asking" line. Answering it reads the same entries again.
+
+## Looking at pictures
+
+The pictures of tagged and named entries are looked at before anything is asked or written (`world_workbench/entity_pictures.rs`).
+
+- Order: the portrait, then pictures in the text, then kept ones, then those in notes. Tagged entries first, and every entry gets one before any gets a second.
+- New looks per message: a Large model with a window of 32k or more 4 (and the pictures also go with the request that writes), Large with less 3, Compact 2,
+  Small 1. A picture is described once and kept (`ai_media_reads`, by address, size and time): later messages, questions and the answer use the same text.
+- The model gets a smaller copy made in memory (1600 px, maps 2048 px); files up to 40 MiB. Stored pictures are never changed or recompressed, and the line
+  says when a smaller copy was used. Copies go to the model server: if it is not on this computer, they leave it.
+- A model loaded without its vision part is sent no picture and the line says so; stored descriptions, else captions, are used, and the model is told not to guess.
+- A picture players cannot see (hidden kept picture, hidden block, GM-only note, hidden entry) is marked GM-only, and never reaches an image prompt unless the
+  GM asks for secrets in that message.
+- **Look at pictures: Automatic / Tagged only / Off** is saved per project (`look_pictures`), with a choice for one message and one for a draft. While it
+  looks, **Skip** goes on without the rest. Under the answer each picture says what became of it, with **Look at this too** and **Look again** (which replaces
+  only the description).
+
+Routes: `POST …/turns/{tid}/skip-look`, `POST …/entity-drafts/{did}/skip-look`, `POST …/pictures/look {entity_id, url, again}` (GM only).
+Not tried with a real vision model yet: see `docs/WORKBENCH_REAL_MODEL_CHECKLIST.md`.

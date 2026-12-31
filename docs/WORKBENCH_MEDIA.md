@@ -14,11 +14,11 @@ For each entity (GM view, nothing filtered):
 | Audio | `audio_clips` attached to the entity | its stored transcript, else speech-to-text (`stt.rs`: same chunking, 25 MiB request limit and Opus/MP3 re-encode as session recordings) |
 | Video | `video_clips` attached to the entity | its stored transcript, else a description of its poster picture, else only its name |
 
-Only files of this app (`/uploads/...`) are read. A web address, a picture pasted into the text (`data:`), a missing file, a picture over 8 MiB, a non-picture file, a recording over 200 MiB or over 60 minutes is counted as unreadable, with the reason, and never sent anywhere.
+Only files of this app (`/uploads/...`) are read. A web address, a picture pasted into the text (`data:`), a missing file, a picture over 40 MiB (the model gets a smaller copy made in memory; the file is never changed), a non-picture file, a recording over 200 MiB or over 60 minutes is counted as unreadable, with the reason, and never sent anywhere.
 
 ## Cache
 
-`ai_media_reads(world_id, url, kind, size, mtime, text, model, created_at)`, one row per file and kind (`image` / `audio`; a video poster is an `image`). A row is used only while the file's size and modification time still match, so an edited file is read again and an unchanged one never is. The entity's own rows (transcripts, captions, pictures) are never changed.
+`ai_media_reads(world_id, url, kind, size, mtime, text, model, created_at)`, one row per file and kind (`image` / `audio`; a video poster is an `image`). A row is used only while the file's size and modification time still match (for stored picture descriptions too), so an edited file is read again and an unchanged one never is. The entity's own rows (transcripts, captions, pictures) are never changed.
 
 ## Routes (GM only, per project)
 

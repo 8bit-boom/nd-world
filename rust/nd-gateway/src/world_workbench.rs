@@ -62,6 +62,7 @@ pub(crate) mod think;
 mod web;
 mod image_guides;
 pub(crate) mod style_guide;
+mod entity_pictures;
 mod entry_questions;
 mod focus;
 mod primary;
@@ -156,6 +157,9 @@ enum Route {
     WbSettings(i64),
     TurnGet(i64, i64),
     TurnCancel(i64, i64),
+    TurnSkipLook(i64, i64),
+    EntityDraftSkipLook(i64, i64),
+    PictureLook(i64),
     TurnAnswer(i64, i64, bool),
     TurnAnswerChange(i64, i64),
     TurnChoose(i64, i64),
@@ -300,6 +304,9 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "turns"]) => Some(Route::TurnStart(num(pid)?)),
         ("GET", [pid, "turns", tid]) => Some(Route::TurnGet(num(pid)?, num(tid)?)),
         ("POST", [pid, "turns", tid, "cancel"]) => Some(Route::TurnCancel(num(pid)?, num(tid)?)),
+        ("POST", [pid, "turns", tid, "skip-look"]) => Some(Route::TurnSkipLook(num(pid)?, num(tid)?)),
+        ("POST", [pid, "entity-drafts", did, "skip-look"]) => Some(Route::EntityDraftSkipLook(num(pid)?, num(did)?)),
+        ("POST", [pid, "pictures", "look"]) => Some(Route::PictureLook(num(pid)?)),
         ("POST", [pid, "turns", tid, "answer"]) => Some(Route::TurnAnswer(num(pid)?, num(tid)?, false)),
         ("POST", [pid, "turns", tid, "answer", "change"]) => Some(Route::TurnAnswerChange(num(pid)?, num(tid)?)),
         ("POST", [pid, "turns", tid, "skip"]) => Some(Route::TurnAnswer(num(pid)?, num(tid)?, true)),
@@ -3918,7 +3925,32 @@ fn blocking(
         }
         Route::TurnStart(pid) => turn::start(cfg, &db, wid, pid, &input, &crate::i18n::page_code(headers)),
         Route::TurnGet(pid, tid) => turn::get(&db, wid, pid, tid, uri),
-        Route::TurnCancel(pid, tid) => turn::cancel(&db, wid, pid, tid),
+        Route::TurnCancel(pid, tid) => {
+            // pictures being looked at for it stop too
+            entity_pictures::request_skip(&cfg.db_path, &format!("turn:{tid}"));
+            turn::cancel(&db, wid, pid, tid)
+        }
+        Route::TurnSkipLook(pid, tid) => {
+            let here = db.query_row("SELECT 1 FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3 AND status='running'", params![tid, pid, wid], |_| Ok(())).is_ok();
+            if here { entity_pictures::request_skip(&cfg.db_path, &format!("turn:{tid}")); }
+            reply(StatusCode::OK, &json!({"ok": here}))
+        }
+        Route::EntityDraftSkipLook(pid, did) => {
+            let here = entity_draft::fetch(&db, wid, pid, did).is_some();
+            if here { entity_pictures::request_skip(&cfg.db_path, &format!("draft:{did}")); }
+            reply(StatusCode::OK, &json!({"ok": here}))
+        }
+        Route::PictureLook(pid) if !project_exists(&db, wid, pid) => detail(StatusCode::NOT_FOUND, "No such project in this world"),
+        Route::PictureLook(pid) => {
+            let entity = input.get("entity_id").and_then(Value::as_i64).unwrap_or(0);
+            let url = input.get("url").and_then(Value::as_str).unwrap_or("");
+            let again = input.get("again").and_then(Value::as_bool) == Some(true);
+            drop(db);
+            match tokio::runtime::Handle::current().block_on(entity_pictures::look_route(cfg, wid, pid, entity, url, again)) {
+                Ok(text) => reply(StatusCode::OK, &json!({"ok": true, "description": text})),
+                Err((status, why)) => detail(status, &why),
+            }
+        }
         Route::TurnAnswer(pid, tid, skip) => turn::answer(cfg, &db, wid, pid, tid, actor.user_id, &input, skip),
         Route::TurnAnswerChange(pid, tid) => turn::change_answer(cfg, &db, wid, pid, tid, actor.user_id, &input),
         Route::TurnChoose(pid, tid) => turn::choose(cfg, &db, wid, pid, tid, &input),

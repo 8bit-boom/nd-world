@@ -177,7 +177,7 @@ async fn a_model_that_cannot_see_is_skipped_with_a_clear_note() {
 #[tokio::test]
 async fn unreadable_media_is_counted_with_the_reason() {
     let r = rig("unreadable", Some(true), DESCRIPTION).await;
-    r.upload("big.png", &vec![0u8; 8 * 1024 * 1024 + 1]);
+    r.upload("big.png", &vec![0u8; 40 * 1024 * 1024 + 1]);
     r.upload("notes.txt", b"hello");
     let kept = json!([{"uid": "a1", "url": "https://example.test/x.png", "caption": "Web", "visible": true}, {"uid": "a2", "url": "/uploads/big.png", "caption": "Big", "visible": false},
         {"uid": "a3", "url": "/uploads/gone.png", "caption": "Gone", "visible": true}, {"uid": "a4", "url": "/uploads/notes.txt", "caption": "Text", "visible": true}]).to_string();
@@ -185,7 +185,7 @@ async fn unreadable_media_is_counted_with_the_reason() {
     let (_, cov) = r.call("GET", "/api/ai/projects/11/media/coverage", Value::Null).await;
     assert_eq!((cov["total"].as_i64(), cov["unreadable"].as_i64(), cov["pending"].as_i64()), (Some(4), Some(4), Some(0)), "{cov}");
     let why = cov["reasons"].to_string();
-    for needle in ["web address", "over 8 MiB", "missing", "not a png"] {
+    for needle in ["web address", "over 40 MiB", "missing", "not a png"] {
         assert!(why.contains(needle), "{needle} in {why}");
     }
     // nothing to read, so no job and no model call

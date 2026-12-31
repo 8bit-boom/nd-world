@@ -69,7 +69,7 @@ pub(crate) fn ensure_table(db: &Connection) -> bool {
         has > 0 || db.execute_batch("ALTER TABLE ai_chat_turns ADD COLUMN sampling_json TEXT NOT NULL DEFAULT ''").is_ok()
     })
     // what a continuation needs: the request options (req_json), the turn it continues (parent_id), the question the turn is waiting on (ask_id), and what kind of turn it is
-    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'"), ("variants_json", "TEXT NOT NULL DEFAULT ''"), ("diag_json", "TEXT NOT NULL DEFAULT ''"), ("tier_note", "TEXT NOT NULL DEFAULT ''"), ("speed_note", "TEXT NOT NULL DEFAULT ''"), ("primary_json", "TEXT NOT NULL DEFAULT ''"), ("style_note", "TEXT NOT NULL DEFAULT ''"), ("web_json", "TEXT NOT NULL DEFAULT ''"), ("lang_json", "TEXT NOT NULL DEFAULT ''")].iter().all(|(name, ty)| {
+    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'"), ("variants_json", "TEXT NOT NULL DEFAULT ''"), ("diag_json", "TEXT NOT NULL DEFAULT ''"), ("tier_note", "TEXT NOT NULL DEFAULT ''"), ("speed_note", "TEXT NOT NULL DEFAULT ''"), ("primary_json", "TEXT NOT NULL DEFAULT ''"), ("style_note", "TEXT NOT NULL DEFAULT ''"), ("web_json", "TEXT NOT NULL DEFAULT ''"), ("lang_json", "TEXT NOT NULL DEFAULT ''"), ("pictures_json", "TEXT NOT NULL DEFAULT ''")].iter().all(|(name, ty)| {
         let has: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_chat_turns') WHERE name=?1", [name], |r| r.get(0)).unwrap_or(1);
         has > 0 || db.execute_batch(&format!("ALTER TABLE ai_chat_turns ADD COLUMN {name} {ty}")).is_ok()
     })
@@ -164,6 +164,8 @@ struct Req {
     /// the entries the message names (focus.rs), and the ones the GM said not to read
     mentioned: Vec<i64>,
     not_these: Vec<i64>,
+    /// "Look at pictures" for this message; "" = the project's setting
+    look: String,
     /// the language of this answer (language.rs): kept by everything that continues it
     out_lang: Option<super::language::OutLang>,
 }
@@ -511,6 +513,8 @@ struct Progress {
     style: String,
     /// what became of the tagged entities
     primary: super::primary::Report,
+    /// the pictures of the entries read, and what was made of each
+    pictures: Vec<Value>,
     /// what was searched and read on the web for this answer (null: nothing)
     web: Value,
     /// the model's tier, and whether the output cap covers the answer alone: sent with every request of the turn
@@ -589,6 +593,9 @@ impl Progress {
         if !self.primary.is_empty() {
             m["primary"] = json!(self.primary);
         }
+        if !self.pictures.is_empty() {
+            m["pictures"] = json!(self.pictures);
+        }
         if !self.web.is_null() {
             m["web"] = self.web.clone();
         }
@@ -662,8 +669,8 @@ impl Progress {
         }
         let _ = db.execute_batch("BEGIN IMMEDIATE");
         let updated = db.execute(
-            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10, variants_json=?11, diag_json=?12, tier_note=?13, speed_note=?14, primary_json=?15, style_note=?16, web_json=?17, lang_json=?18 WHERE id=?9 AND status='running'",
-            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0), nd_render::py_dumps_compact(&Value::Array(self.variants.clone())), if self.diag.is_empty() { String::new() } else { json!(self.diag).to_string() }, self.tier_note, self.speed_line(), if self.primary.is_empty() { String::new() } else { json!(self.primary).to_string() }, self.style, if self.web.is_null() { String::new() } else { self.web.to_string() }, if self.lang.named() { json!({"out_lang": self.lang, "drift": self.drift}).to_string() } else { String::new() }],
+            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10, variants_json=?11, diag_json=?12, tier_note=?13, speed_note=?14, primary_json=?15, style_note=?16, web_json=?17, lang_json=?18, pictures_json=?19 WHERE id=?9 AND status='running'",
+            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0), nd_render::py_dumps_compact(&Value::Array(self.variants.clone())), if self.diag.is_empty() { String::new() } else { json!(self.diag).to_string() }, self.tier_note, self.speed_line(), if self.primary.is_empty() { String::new() } else { json!(self.primary).to_string() }, self.style, if self.web.is_null() { String::new() } else { self.web.to_string() }, if self.lang.named() { json!({"out_lang": self.lang, "drift": self.drift}).to_string() } else { String::new() }, if self.pictures.is_empty() { String::new() } else { json!(self.pictures).to_string() }],
         ).unwrap_or(0);
         if updated > 0 && !self.silent {
             put_message(db, self.cid, self.tid, Some(msg));
@@ -784,7 +791,7 @@ async fn collect_once(cfg: &Config, db: &Db, body: &Map<String, Value>, p: &mut 
 async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
     let Some(conn) = crate::writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let mut p = Progress { tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, web: Value::Null, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), image: None, style: String::new(), primary: Default::default(), tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None, lang: req.out_lang.clone().unwrap_or_else(|| super::language::resolve("auto", None, &req.question, "en", &[])), names: vec![], watch: false, drift: Value::Null };
+    let mut p = Progress { tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, web: Value::Null, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), image: None, style: String::new(), primary: Default::default(), pictures: vec![], tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None, lang: req.out_lang.clone().unwrap_or_else(|| super::language::resolve("auto", None, &req.question, "en", &[])), names: vec![], watch: false, drift: Value::Null };
     p.names = super::language::known_names(&db.c(), wid);
     let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
     match result {
@@ -960,6 +967,33 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let open_only = req.image.is_some() && !with_entry && !super::image_guides::wants_secrets(&req.question);
     // a picture prompt never gets what players cannot see of a picture, unless the GM asks for secrets in this message
     let open_pictures = req.image.is_some() && !super::image_guides::wants_secrets(&req.question);
+    // the pictures of those entries are described first, so that what is read, asked and written has the same words about them
+    let served = match crate::long_io::known_window() { w if w > 0 => w, _ => backend.as_ref().map_or(0, |b| b.context_tokens) };
+    let window_now = if req.window > 0 { req.window } else { served };
+    let look_setting = if req.look.is_empty() { super::settings::look_pictures(&db.c(), wid, pid) } else { req.look.clone() };
+    let mut pictures = super::entity_pictures::choose(&db.c(), wid, &req.primary, &req.mentioned, &look_setting, open_pictures);
+    let mut blind_model = false;
+    if pictures.iter().any(|x| matches!(x.state, "new" | "known")) {
+        if let Some((b, m)) = own_model(cfg, db, &p.profile).await {
+            let key = format!("turn:{}", p.tid);
+            let limit = super::entity_pictures::limit_of(caps.tier, window_now);
+            let mut say = |text: String| {
+                p.note = text;
+                p.phase = "looking".into();
+                p.dirty = true;
+                let _ = p.flush(&db.c(), true);
+            };
+            blind_model = super::entity_pictures::look(cfg, &b, &m, wid, &mut pictures, limit, &key, &mut say).await;
+        }
+        p.phase = "sources".into();
+        sync(p, true)?;
+        if pictures.iter().any(|x| x.state == "blind") {
+            p.tier_note.push_str(&format!("; {}", super::entity_pictures::BLIND));
+        }
+    }
+    p.pictures = super::entity_pictures::report(&pictures);
+    // a large model with room is also shown the pictures with the request it writes from
+    let shown = if !blind_model && super::entity_pictures::sends_pictures(caps.tier, window_now) { super::entity_pictures::to_send(&pictures, &look_setting) } else { vec![] };
     // the passages for this question (and the one before it: a follow-up like "and his brother?" has no names); what was attached counts too
     let users: Vec<&Value> = req.messages.iter().filter(|m| m.get("role").and_then(Value::as_str) == Some("user")).collect();
     let prev_user = users[users.len().saturating_sub(2)..].iter().map(|m| {
@@ -1042,6 +1076,12 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             None => json!({"role": role, "content": content}),
         }
     }).collect();
+    let mut history = history;
+    if let Some(last) = history.last_mut().filter(|_| !shown.is_empty()) {
+        let mut all = last["attachments"].as_array().cloned().unwrap_or_default();
+        all.extend(super::entity_pictures::attachments(&shown));
+        last["attachments"] = json!(all);
+    }
     if unseen > 0 {
         let said = format!("The loaded model cannot read pictures, so {unseen} attached picture{} not sent.", if unseen == 1 { " was" } else { "s were" });
         p.tier_note.push_str(&format!("; {said}"));
@@ -1060,7 +1100,6 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         };
         let (out_lang, names) = (p.lang.clone(), p.names.clone());
         // the questions request has its own room: the entries are read again to fit it, and the card says what was read for it
-        let served = match crate::long_io::known_window() { w if w > 0 => w, _ => backend.as_ref().map_or(0, |b| b.context_tokens) };
         let asked_room = question_room(req.window, served);
         let (mut sent_cites, mut fit, spent) = super::focus::gather(&db.c(), wid, &want, asked_room);
         let read = super::focus::read_texts(&sent_cites, &fit);
@@ -1119,6 +1158,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if small { contract.push_str(&super::light::tool_text(&asked, cites.iter().any(|c| entity_id_of(c).is_some()))); } else { system.push_str(super::tools::CHAT_TEXT); }
     let primary_text = super::focus::instructions(&cites[..entries_read.min(cites.len())], &report);
     contract.push_str(&primary_text);
+    contract.push_str(&super::entity_pictures::sent_note(&shown));
     // whether the model may stop and ask the GM questions (the project's setting, the rounds left, "Ask me first"), and whether it may offer inline variants
     // a turn that will write several complete answers does not ask on the way (D4)
     // (WB-01) unless the GM's own message asks for questions, or ticked "Ask me first": then each take may end with one small ask block
@@ -1208,7 +1248,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let window = crate::long_io::known_window();
     if window > 0 && crate::long_io::chunking_on(&Map::new()) {
         let num_predict = backend.as_ref().and_then(|b| b.options_for(&model).get("num_predict").and_then(Value::as_i64)).filter(|n| *n > 0).or_else(|| req.sampling.get("num_predict").and_then(Value::as_i64));
-        let room = crate::long_io::input_budget(window, num_predict, req.level != "off");
+        // (a picture takes about this much of the window)
+        let room = crate::long_io::input_budget(window, num_predict, req.level != "off") - 1_200 * shown.len() as i64;
         let size = |l: &super::compose::Layout| l.texts().iter().map(|t| crate::long_io::est(t) + 8).sum::<i64>();
         let before = cites.len();
         while cites.len() > entries_read.max(1) && size(&prompt) > room {
@@ -2194,6 +2235,10 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
     };
     let tier = match input.get("tier").and_then(Value::as_str) { Some(t @ ("off" | "low" | "medium" | "high")) => t.to_string(), _ => if level == "off" { "off".into() } else { "medium".into() } };
     let regenerate = input.get("regenerate").and_then(Value::as_bool).unwrap_or(false);
+    let look = input.get("look").and_then(Value::as_str).unwrap_or("").to_string();
+    if !look.is_empty() && !super::entity_pictures::SETTINGS.contains(&look.as_str()) {
+        return detail(StatusCode::UNPROCESSABLE_ENTITY, "look must be auto, tagged or off");
+    }
     let flag = |k: &str| input.get(k).and_then(Value::as_bool).unwrap_or(false);
     let mut text = a.text.clone().unwrap_or_else(|| clean(input.get("text").and_then(Value::as_str).unwrap_or(""), 60000));
     let attachments = kept_attachments(input.get("attachments"));
@@ -2372,7 +2417,7 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             creativity: super::tune::creativity_of(input.get("creativity").and_then(Value::as_str)).to_string(),
                 light: input.get("light").and_then(Value::as_str).unwrap_or("auto").to_string(),
             length_words: super::tune::clamp_words(input.get("length_words").and_then(Value::as_i64).unwrap_or(0)),
-            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, mode_only, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new(), image, primary: vec![], mentioned: vec![], not_these: vec![], out_lang: None } };
+            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, mode_only, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new(), image, primary: vec![], mentioned: vec![], not_these: vec![], look: look.clone(), out_lang: None } };
         let mut req = req;
         // (Pass 1b) a new answer (and a regenerated one) takes the current choice; one that continues an answer keeps that answer's language
         if base.is_none() {
@@ -2483,6 +2528,7 @@ struct Row {
     /// the request as it was saved: the image guide is read from it
     image: Option<super::image_guides::Pick>,
     primary: Value,
+    pictures: Value,
     web: Value,
     lang: Value,
 }
@@ -2511,9 +2557,9 @@ fn ask_value(db: &Connection, ask_id: i64) -> Option<Value> {
 
 fn load(db: &Connection, wid: i64, pid: i64, tid: i64) -> Option<Row> {
     db.query_row(
-        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json, diag_json, tier_note, speed_note, req_json, primary_json, style_note, web_json, lang_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
+        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json, diag_json, tier_note, speed_note, req_json, primary_json, style_note, web_json, lang_json, pictures_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
         params![tid, pid, wid],
-        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), diag: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(15)?).unwrap_or_default(), tier_note: r.get(16)?, speed_note: r.get(17)?, style_note: r.get(20)?, image: serde_json::from_str::<Value>(&r.get::<_, String>(18).unwrap_or_default()).ok().and_then(|v| serde_json::from_value(v["image"].clone()).ok()), primary: serde_json::from_str(&r.get::<_, String>(19).unwrap_or_default()).unwrap_or(Value::Null), web: serde_json::from_str(&r.get::<_, String>(21).unwrap_or_default()).unwrap_or(Value::Null), lang: serde_json::from_str(&r.get::<_, String>(22).unwrap_or_default()).unwrap_or(Value::Null) }),
+        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), diag: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(15)?).unwrap_or_default(), tier_note: r.get(16)?, speed_note: r.get(17)?, style_note: r.get(20)?, image: serde_json::from_str::<Value>(&r.get::<_, String>(18).unwrap_or_default()).ok().and_then(|v| serde_json::from_value(v["image"].clone()).ok()), primary: serde_json::from_str(&r.get::<_, String>(19).unwrap_or_default()).unwrap_or(Value::Null), web: serde_json::from_str(&r.get::<_, String>(21).unwrap_or_default()).unwrap_or(Value::Null), lang: serde_json::from_str(&r.get::<_, String>(22).unwrap_or_default()).unwrap_or(Value::Null), pictures: serde_json::from_str(&r.get::<_, String>(23).unwrap_or_default()).unwrap_or(Value::Null) }),
     ).optional().ok().flatten()
 }
 
@@ -2547,6 +2593,7 @@ fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize, known_va
         if let Some(pick) = &row.image { m["image_guide"] = json!(pick); }
         if !row.style_note.is_empty() { m["style_guide"] = json!(row.style_note); }
         if !row.primary.is_null() { m["primary"] = row.primary.clone(); }
+        if !row.pictures.is_null() { m["pictures"] = row.pictures.clone(); }
         if !row.web.is_null() { m["web"] = row.web.clone(); }
         if !row.lang["out_lang"].is_null() { m["out_lang"] = row.lang["out_lang"].clone(); }
         if !row.lang["drift"].is_null() { m["drift"] = row.lang["drift"].clone(); }

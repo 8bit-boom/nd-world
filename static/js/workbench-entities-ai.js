@@ -83,7 +83,7 @@
       if (holder.dataset.have === buttons.join()) return;
       holder.dataset.have = buttons.join();
       const make = {
-        stop: () => btn("Stop", stop), retry: () => btn("Try again", retry), close: () => btn("Close", dismiss),
+        stop: () => btn("Stop", stop), skip: () => btn("Skip", () => call("POST", "/entity-drafts/" + ui.draft().id + "/skip-look", {})), retry: () => btn("Try again", retry), close: () => btn("Close", dismiss),
         without: () => btn("Continue without AI", () => { dismiss(); ui.go("form"); }),
         continue: () => btn("Continue writing", () => start({ step: "write", how: "continue" })),
       };
@@ -236,6 +236,15 @@
       const w = ui.world();
       if (w && w.settings) { w.output_language = e.detail; language.set(e.detail); }
     });
+    // "Look at pictures": the project's, the same value as the composer's
+    $("wb-ent-set-look").addEventListener("change", async () => {
+      const value = $("wb-ent-set-look").value;
+      ui.world().look_pictures = value;
+      if (root.wbPictures) root.wbPictures.load(value);
+      drawSettings();
+      const r = await call("POST", "/wb-settings", { look_pictures: value });
+      if (!r.ok) { local = t(r.data.detail || "Could not save the settings"); draw(); }
+    });
     // ── the idea step: settings, and whether there is an AI at all ──
     function drawSettings() {
       const s = ui.world().settings || {};
@@ -250,6 +259,7 @@
         const chosen = select.options[select.selectedIndex];
         if (chosen) words.push(chosen.textContent);
       });
+      $("wb-ent-set-look").value = ui.world().look_pictures || "auto";
       $("wb-ent-settings-line").textContent = t("Settings") + ": " + words.join(" · ");
     }
     function drawAvailability() {

@@ -193,6 +193,8 @@
       if (styleNote) wrap.appendChild(styleNote);
       const primaryNote = m.primary && root.wbTags ? root.wbTags.note(m.primary, !!m.ask) : null;
       if (primaryNote) wrap.appendChild(primaryNote);
+      const pictureNote = m.pictures && root.wbPictures ? root.wbPictures.line(m.pictures, pid, say) : null;
+      if (pictureNote) wrap.appendChild(pictureNote);
       const nomore = Array.isArray(m.ask_diag) ? m.ask_diag.find((x) => /^No more questions needed/.test(x)) : "";
       if (nomore) { const n = document.createElement("p"); n.className = "wb-ask-nomore"; n.textContent = String(nomore); wrap.appendChild(n); }
       // (QC-1) why a question was not a card (what was filtered, what could not be read): readable, never hidden
@@ -1011,6 +1013,14 @@
     } else if (m && !m.ask) announce("");
     if (cid) loadList(cid);
   }
+  // "Skip" while the pictures of an entry are looked at
+  function skipLook(tid) {
+    const b = $("wb-skip-look");
+    if (!b) return;
+    b.hidden = !tid;
+    b.disabled = false;
+    b.onclick = () => { b.disabled = true; json("POST", API(pid, "/turns/" + tid + "/skip-look"), {}).catch(() => { b.disabled = false; }); };
+  }
   function followTurn(tid) {
     const msg = messages[messages.length - 1];
     mine = msg; turnNow = tid;
@@ -1025,9 +1035,10 @@
         if (d.variant_at != null) msg.variant_at = d.variant_at;
         if (typeof d.notes === "string") msg.notes = d.notes;
         if (d.note != null) say(d.note);
+        skipLook(d.phase === "looking" ? tid : 0);
         paint(msg, false);
       },
-      onDone: (d) => { if (mine === msg) finished(d); },
+      onDone: (d) => { if (mine === msg) { skipLook(0); finished(d); } },
       onLink: (ok) => { if (mine === msg) say(ok ? lastNote : "Reconnecting… the answer keeps being written on the server."); },
       onFatal: async (status) => {
         // the turn is gone (or this session is): what the server saved in the chat is what there is
@@ -1127,6 +1138,7 @@
       preserve: wbPreserve(), deep: !!($("wb-deep") && $("wb-deep").checked), add_files_to_sources: !!($("wb-add-files") && $("wb-add-files").checked), window: await windowTokens(), system_template: systemPrompt(null),
       ask_first: askFirst || undefined,
       primary: root.wbTags ? root.wbTags.ids() : undefined,
+      look: (!regen && root.wbPictures && root.wbPictures.once()) || undefined,
       image_mode: imageMode || undefined,
       image_model: root.wbImage ? root.wbImage.choice() : undefined,
       paste_ready: pasteReady || undefined,
@@ -1164,6 +1176,7 @@
     }
     clearBanner();
     if (!regen && root.ndWbLanguage) root.ndWbLanguage.spent();
+    if (!regen && root.wbPictures) root.wbPictures.spent();
     chatId = r.data.chat_id;
     if (root.wbTags) root.wbTags.chat(chatId);
     loadList(chatId);
@@ -1246,6 +1259,7 @@
     try {
       const r = await json("GET", API(pid, "/wb-settings"));
       if (r && r.ok && myPid === pid && root.ndWbLanguage) root.ndWbLanguage.load(r.data && r.data.settings && r.data.settings.output_language);
+      if (r && r.ok && myPid === pid && root.wbPictures) root.wbPictures.load(r.data && r.data.settings && r.data.settings.look_pictures);
       if (r && r.ok && myPid === pid && !saveTimer) applyOpts(O().choose(r.data && r.data.settings && r.data.settings.composer, local));
     } catch (e) { /* the browser copy stands */ }
   }
@@ -1358,6 +1372,9 @@
     if (!input) return;
     if (root.ndWbLanguage) root.ndWbLanguage.init((value) => {
       if (pid) json("POST", API(pid, "/wb-settings"), { output_language: value }).then((r) => { if (r && !r.ok) say((r.data && r.data.detail) || "Could not save the settings"); }).catch(() => {});
+    });
+    if (root.wbPictures) root.wbPictures.init((value) => {
+      if (pid) json("POST", API(pid, "/wb-settings"), { look_pictures: value }).then((r) => { if (r && !r.ok) say((r.data && r.data.detail) || "Could not save the settings"); }).catch(() => {});
     });
     // pictures, audio (transcribed by Studio) and documents: the same attachments the AI chat takes
     if (typeof ndAiAttachments === "function") {

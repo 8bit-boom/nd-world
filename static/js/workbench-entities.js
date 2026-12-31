@@ -17,6 +17,8 @@
   function runView(run, dismissed) {
     if (!run || !run.state || (dismissed && run.job_id === dismissed && run.state !== "running")) return null;
     if (run.state === "running") {
+      // pictures of the entries it reads are looked at first; the server says which
+      if (run.phase === "looking") return { kind: "running", text: run.looking || "Looking at pictures…", seconds: run.seconds || 0, buttons: ["skip", "stop"] };
       const phases = { kind: "Guessing the kind…", names: "Thinking of names…", links: "Looking for connections…", hooks: "Thinking of hooks…" };
       const text = run.waiting ? "Waiting for the chat" : run.step === "ideas" ? phases[run.phase] || "Looking for ideas…" : run.step === "check" ? "Checking against the sources…" : run.step === "questions" ? "Thinking of questions…" : run.step === "field" ? "Working on this field…" : run.phase === "facts" ? "Reading tags and fields…" : "Writing the text…";
       return { kind: "running", text, seconds: run.seconds || 0, buttons: ["stop"] };

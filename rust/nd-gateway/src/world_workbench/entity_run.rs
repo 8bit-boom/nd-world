@@ -2,6 +2,7 @@
 //! on its own thread, so Stop, "waiting for the chat" and the restart sweep work as for every other job and no request waits for the model. What a step brings
 //! back is written in one transaction: an empty field is filled, a field with text only gets a suggestion, and a result for a draft that was deleted, made or
 //! stopped meanwhile is dropped. The words and readers are in `entity_steps.rs`.
+use super::entity_pictures as pictures;
 use super::entity_draft::{self, Draft};
 use super::entity_steps::{self as steps, Style};
 use super::{agent, drafts, entity_ask, entity_ideas, light, prose};
@@ -111,6 +112,7 @@ pub(super) fn cancel(db: &Connection, d: &Draft) {
 /// `POST …/entity-drafts/{did}/stop`
 pub(super) fn stop(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64) -> Response<Body> {
     let Some(d) = entity_draft::load(db, wid, pid, did) else { return entity_draft::missing_draft() };
+    pictures::request_skip(&cfg.db_path, &format!("draft:{did}"));
     cancel(db, &d);
     match entity_draft::fetch(db, wid, pid, did) {
         Some(d) => entity_draft::answer(cfg, db, wid, pid, &d, StatusCode::OK),
@@ -218,6 +220,7 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64,
             return super::detail(status, why);
         }
     };
+    pictures::clear_skip(&cfg.db_path, &format!("draft:{did}"));
     spawn(cfg.clone(), Request { wid, pid, did, jid, step, field, how, wish, lang });
     match entity_draft::fetch(db, wid, pid, did) {
         Some(d) => entity_draft::answer(cfg, db, wid, pid, &d, StatusCode::ACCEPTED),
@@ -405,6 +408,17 @@ pub(super) fn wanted(cfg: &Config, jid: i64) -> bool {
 
 /// A plain text answer and whether the length limit cut it. An answer of nothing (or of thought only) is asked for again, three tries in all.
 pub(super) async fn ask_text(cfg: &Config, q: &Request, m: &Model, system: &str, user: &str, temperature: f64, budget: i64) -> Result<(String, bool, bool), String> {
+    ask_shown(cfg, q, m, system, user, &[], temperature, budget).await
+}
+
+/// `ask_text` with pictures after the words
+#[allow(clippy::too_many_arguments)]
+async fn ask_shown(cfg: &Config, q: &Request, m: &Model, system: &str, user: &str, shown: &[Value], temperature: f64, budget: i64) -> Result<(String, bool, bool), String> {
+    let content = if shown.is_empty() { json!(user) } else {
+        let mut parts = vec![json!({"type": "text", "text": user})];
+        parts.extend(shown.iter().cloned());
+        json!(parts)
+    };
     let mut extra = Map::new();
     extra.insert("temperature".into(), json!(temperature));
     extra.insert("num_predict".into(), json!(budget));
@@ -414,7 +428,7 @@ pub(super) async fn ask_text(cfg: &Config, q: &Request, m: &Model, system: &str,
         if !wanted(cfg, q.jid) {
             break;
         }
-        let out = crate::ai::chat_detail_unlooped(&m.backend, &m.name, system, &[json!({"role": "user", "content": user})], false, &extra, None).await;
+        let out = crate::ai::chat_detail_unlooped(&m.backend, &m.name, system, &[json!({"role": "user", "content": content.clone()})], false, &extra, None).await;
         if out.status == 0 || out.status >= 400 {
             return Err(format!("The model server failed: {}", out.error));
         }
@@ -471,16 +485,56 @@ async fn run(cfg: Config, q: Request) {
     }
 }
 
-/// The entries a step reads, noted on its run so the tab can say what was read
-pub(super) fn read_entries(cfg: &Config, q: &Request, window: i64, open_only: bool) -> (Vec<Value>, String, super::primary::Report) {
-    let Some((db, d, _)) = draft_and_style(cfg, q) else { return (vec![], String::new(), Default::default()) };
+/// What a step reads before it asks or writes
+#[derive(Default)]
+pub(super) struct Entries {
+    pub cites: Vec<Value>,
+    /// the entries as the request holds them
+    pub block: String,
+    pub report: super::primary::Report,
+    /// the pictures that go with a writing request, for a model large enough
+    pub shown: Vec<pictures::Picture>,
+}
+
+/// The entries a step reads, their pictures described first, all noted on its run so the tab can say what was read and looked at
+pub(super) async fn read_entries(cfg: &Config, q: &Request, m: Option<&Model>, open_only: bool) -> Entries {
+    let window = m.map_or(0, |m| m.window);
+    let (mut found, setting) = {
+        let Some((db, d, _)) = draft_and_style(cfg, q) else { return Entries::default() };
+        let (tagged, mentioned) = super::focus::draft_ids(&db, q.wid, &d, &q.wish, open_only);
+        let setting = if d.look.is_empty() { super::settings::look_pictures(&db, q.wid, q.pid) } else { d.look.clone() };
+        (pictures::choose(&db, q.wid, &tagged, &mentioned, &setting, open_only), setting)
+    };
+    let mut blind = false;
+    if let Some(m) = m.filter(|_| found.iter().any(|p| matches!(p.state, "new" | "known"))) {
+        let mut say = |text: String| {
+            commit(cfg, q, |_, d| {
+                d.run.insert("phase".into(), json!("looking"));
+                d.run.insert("looking".into(), json!(text));
+            });
+        };
+        blind = pictures::look(cfg, &m.backend, &m.name, q.wid, &mut found, pictures::limit_of(m.tier, window), &format!("draft:{}", q.did), &mut say).await;
+    }
+    let Some((db, d, _)) = draft_and_style(cfg, q) else { return Entries::default() };
     let (cites, report) = super::focus::for_draft(&db, q.wid, &d, &q.wish, window, open_only);
     drop(db);
     let block = super::focus::block(&cites, &report);
+    let shown = match m {
+        Some(m) if !blind && pictures::sends_pictures(m.tier, window) => pictures::to_send(&found, &setting),
+        _ => vec![],
+    };
+    let listed = pictures::report(&found);
+    let waiting = d.run.get("phase").and_then(Value::as_str) == Some("looking");
     commit(cfg, q, |_, d| {
         d.run.insert("read".into(), json!(&report.entries));
+        d.run.insert("pictures".into(), json!(listed));
+        d.run.insert("blind".into(), json!(blind && listed.iter().any(|p| p["state"] == "blind")));
+        if waiting || d.run.contains_key("looking") {
+            d.run.insert("phase".into(), json!("text"));
+            d.run.remove("looking");
+        }
     });
-    (cites, block, report)
+    Entries { cites, block, report, shown }
 }
 
 pub(super) fn draft_and_style(cfg: &Config, q: &Request) -> Option<(crate::writes::Pooled, Draft, Style)> {
@@ -503,8 +557,8 @@ pub(super) fn kind_of(db: &Connection, wid: i64, d: &Draft) -> String {
 async fn questions(cfg: &Config, q: &Request, m: Option<&Model>) {
     let tier = m.map_or(light::Tier::Large, |m| m.tier);
     let window = m.map_or(0, |m| m.window);
-    let (cites, entries, report) = read_entries(cfg, q, window, false);
-    let (read, missing) = (super::focus::read_texts(&cites, &report), super::focus::missing(&report));
+    let found = read_entries(cfg, q, m, false).await;
+    let (entries, read, missing) = (found.block.clone(), super::focus::read_texts(&found.cites, &found.report), super::focus::missing(&found.report));
     let (user, kind, names, style) = {
         let Some((db, d, style)) = draft_and_style(cfg, q) else { return };
         let kind = kind_of(&db, q.wid, &d);
@@ -530,7 +584,9 @@ async fn questions(cfg: &Config, q: &Request, m: Option<&Model>) {
 
 /// Step "write" (4.3): the text first, saved as soon as it is there; then one request that reads tags, connections and the template's fields out of it
 async fn write(cfg: &Config, q: &Request, m: &Model) {
-    let entries = read_entries(cfg, q, m.window, false).1;
+    let found = read_entries(cfg, q, Some(m), false).await;
+    let entries = found.block + pictures::sent_note(&found.shown).as_str();
+    let shown = pictures::parts(&found.shown);
     let (user, temperature, budget, kind) = {
         let Some((db, d, style)) = draft_and_style(cfg, q) else { return };
         let kind = kind_of(&db, q.wid, &d);
@@ -538,7 +594,7 @@ async fn write(cfg: &Config, q: &Request, m: &Model) {
         let world = steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window) + entries.as_str();
         (steps::write_request(&db, q.wid, &d, &kind, &world, &style), steps::temperature(&style), steps::write_budget(&style), kind)
     };
-    let (text, cut, looped) = match ask_text(cfg, q, m, steps::write_system(), &user, temperature, budget).await {
+    let (text, cut, looped) = match ask_shown(cfg, q, m, steps::write_system(), &user, &shown, temperature, budget).await {
         Ok(x) => x,
         Err(why) => return fail(cfg, q, &why),
     };
@@ -676,7 +732,7 @@ async fn continue_writing(cfg: &Config, q: &Request, m: &Model) {
 /// Step "field" (4.4): one field, on the GM's wish
 async fn field(cfg: &Config, q: &Request, m: &Model) {
     // a public field is never written from the secrets
-    let entries = read_entries(cfg, q, m.window, q.field != "gm_note").1;
+    let entries = read_entries(cfg, q, Some(m), q.field != "gm_note").await.block;
     let (target, user, before, kind, temperature, budget) = {
         let Some((db, d, style)) = draft_and_style(cfg, q) else { return };
         let Some(target) = steps::target(&db, q.wid, &d, &q.field) else { return fail(cfg, q, "There is no AI help for this field") };

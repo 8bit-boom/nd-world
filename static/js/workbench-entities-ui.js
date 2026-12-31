@@ -178,6 +178,7 @@
     draft.ideas = fresh.ideas;
     draft.edit = fresh.edit;
     draft.primary = fresh.primary;
+    draft.look = fresh.look;
     focus.draw();
     const changed = queue.merge(fresh);
     if (changed.length) { fill(changed); schedulePreview(0); }
@@ -515,7 +516,7 @@
     ai = root.wbEntAi({ $, t, el, btn, own, call, adopt, go, draft: () => draft, queue: () => queue, world: () => world, pid: () => pid, drawTemplate, drawQuestions: () => questions.draw(), drawIdeas: () => ideas.draw() });
     editor = root.wbEntEdit({ $, t, el, btn, own, call, adopt, go, openDraft, showStep, jumpTo, draft: () => draft, queue: () => queue, world: () => world, pid: () => pid, ai });
     ideas = root.wbEntIdeas({ $, t, el, btn, own, call, adopt, go, openField, draft: () => draft, queue: () => queue, world: () => world, pid: () => pid, template: templateNow, ai });
-    focus = root.wbEntFocus({ $, t, el, btn, own, call, draft: () => draft });
+    focus = root.wbEntFocus({ $, t, el, btn, own, call, draft: () => draft, pid: () => pid });
     questions = root.wbEntAsk({ $, t, el, btn, own, call, adopt, go, draft: () => draft, queue: () => queue, pid: () => pid, ai, answered: () => { if (editing()) { go("idea"); return; } ideas.suggestOnce(); go("ideas"); } });
     $("wb-ent-new").onclick = () => newDraft();
     $("wb-ent-another").onclick = () => newDraft();

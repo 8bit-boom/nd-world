@@ -294,6 +294,13 @@ pub(super) fn draft_room(window: i64) -> i64 {
 /// What an Entities step reads before it asks or writes: the draft's tagged entries, then the ones its idea, wish and answers name. Never the entry the draft
 /// edits or is about to make. `open_only`: hidden parts and pictures are left out (a step that writes a public field, ideas, the lore check).
 pub(super) fn for_draft(db: &Connection, wid: i64, d: &super::entity_draft::Draft, wish: &str, window: i64, open_only: bool) -> (Vec<Value>, Report) {
+    let (tagged, mentioned) = draft_ids(db, wid, d, wish, open_only);
+    let (cites, report, _) = gather(db, wid, &Want { tagged: &tagged, mentioned: &mentioned, open_only, open_pictures: open_only }, draft_room(window));
+    (cites, report)
+}
+
+/// The entries of `for_draft`: (tagged, named)
+pub(super) fn draft_ids(db: &Connection, wid: i64, d: &super::entity_draft::Draft, wish: &str, open_only: bool) -> (Vec<i64>, Vec<i64>) {
     let own = d.text("name").trim().to_lowercase();
     let mut skip = d.not_these();
     skip.extend([d.target, d.entity_id]);
@@ -309,8 +316,7 @@ pub(super) fn for_draft(db: &Connection, wid: i64, d: &super::entity_draft::Draf
     if open_only {
         mentioned.retain(|i| db.query_row("SELECT COALESCE(visible_to_players,1) FROM entities WHERE id=?1", params![i], |r| r.get::<_, i64>(0)).unwrap_or(0) != 0);
     }
-    let (cites, report, _) = gather(db, wid, &Want { tagged: &tagged, mentioned: &mentioned, open_only, open_pictures: open_only }, draft_room(window));
-    (cites, report)
+    (tagged, mentioned)
 }
 
 /// The entries as an Entities request holds them: no labels, because what is written there is the entry's own text

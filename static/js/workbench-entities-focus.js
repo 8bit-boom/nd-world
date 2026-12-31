@@ -23,6 +23,7 @@
       const r = await call("POST", "/entity-drafts/" + d.id, body);
       if (!r.ok || ui.draft() !== d) return false;
       d.primary = r.data.primary || [];
+      if (body.look != null) d.look = body.look;
       drawn = "";
       draw();
       return true;
@@ -46,15 +47,19 @@
         asking: run.step === "questions",
         onNot: async (id, b) => { b.disabled = true; if (await save({ not: id })) { b.textContent = t("Will not be read here"); } else { b.disabled = false; } },
       }) : null;
-      box.hidden = !line;
-      box.replaceChildren(...(line ? [line] : []));
+      const pictures = d && root.wbPictures ? root.wbPictures.line(run.pictures, ui.pid(), (text) => { b0.textContent = t(text); }) : null;
+      const b0 = el("p", "wb-msg-primary");
+      const all = [line, pictures, b0].filter(Boolean);
+      box.hidden = !line && !pictures;
+      box.replaceChildren(...all);
     }
     function draw() {
       const d = ui.draft();
       // drawn again only when something changed: a button being pressed must not be swapped under the finger
-      const sig = d ? JSON.stringify([d.id, d.primary, (d.run || {}).read, (d.run || {}).step]) : "";
+      const sig = d ? JSON.stringify([d.id, d.primary, d.look, (d.run || {}).read, (d.run || {}).step, (d.run || {}).pictures]) : "";
       if (sig === drawn) return;
       drawn = sig;
+      $("wb-ent-look").value = (d && d.look) || "";
       chips();
       readLine();
     }
@@ -111,6 +116,7 @@
       e.preventDefault(); e.stopPropagation();
     }
 
+    $("wb-ent-look").addEventListener("change", () => save({ look: $("wb-ent-look").value }));
     $("wb-ent-idea-box").addEventListener("input", typed);
     document.addEventListener("keydown", keys, true);
     $("wb-ent-tag-btn").onclick = () => {
