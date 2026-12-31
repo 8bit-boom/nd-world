@@ -235,6 +235,12 @@ Added functions: `d(sides)`, `roll("4d6kh3")` (a map with `total` and `detail`),
   model which entity exists, unless the payload says `allow_duplicate: true`.
 - **Undo (WB-05).** Undoing a created entity deletes it (no tombstone) only while nothing happened to it since; otherwise 409 with `reasons`. Undoing an entity update
   that drifted answers 409 with `current` and `fields`; `{"force": true}` puts the old text back anyway. The page asks before forcing.
+- **Updates (`world_workbench/update.rs`).** Applying an update to an entity writes its columns, fills template fields (matched against the entity's own
+  template), adds connections and a GM note. The kind and an existing template are never changed. Everything not taken is listed on the card as `checks.not_applied`
+  (`{code, name?, value?}`, worded by the page), before and after Apply. A draft is refused (409, `fields`) only when a field it writes was changed since it was
+  staged; added tags and other names never conflict. Undo takes back only what that change wrote; a note edited since stays. Under auto-apply a draft never
+  changes who sees the entity. A merge (`…/retarget`) brings connections, fields, the GM note and the new name (as another name), keeps hidden blocks, and lists
+  what it did not use; `{"add_below": true}` puts an unused description after the entity's own. Changes applied before this still undo as they did.
 - **Review (WB-07 .. WB-09).** `…/edit`, `…/retarget` (merge a new-entity draft into an existing entity: fill, append or replace; replace needs `confirm_replace`)
   and `…/apply-many` (a report per id). The page (`workbench-review.js` on `workbench-drafts.js`) groups drafts by kind, shows duplicate badges with
   "Merge into #id instead" / "Keep as new", a diff for updates, an edit form, and a bar that applies or discards the ticked ones and says which failed and why.
@@ -280,7 +286,10 @@ Questions come first when answers are needed; with variants every variant holds 
 `[S1]` / `[S1, S2]` marks, one- or two-word `[Label]`s that are not links, bold marks around such labels, and every `**` on a line whose marks do not pair up
 (`How it is **[Proposed]** to operate:**` becomes `How it is to operate:`). The page has the same cleaner (`wbPaste.clean`) for what streams in before then.
 Each closed block is drawn with **Copy** and **Put into…**: an existing entity (a staged GM-only *update* draft of that one field, reviewed in Drafts & Changes) or a
-**new entity** from all the fields of that answer or variant (a staged create draft; it asks for a name when there is no `name` block). Notes never go into an entity.
+**new entity** from all the fields of that answer or variant (a staged create draft; it asks for a name when there is no `name` block). Name, other names, tags,
+folder, subtype and template fields go to their own places, the notes block becomes a GM note on the new entity (never part of its text), and a block no template
+field takes stays in the description under its own name. The kind the text is about is preselected (`create_ctx::kind_hint_of`: whole words; of words side by side
+the last is the head in English, the first in Russian). **Replace** keeps the old text's hidden blocks unless the GM ticks to remove them (`drop_hidden`).
 
 
 ## Making entities from the chat: ✨ Create, the `nd-draft` block, draft chips, "Make drafts from this" (WB-11 .. WB-15)

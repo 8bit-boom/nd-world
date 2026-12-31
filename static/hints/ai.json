@@ -67,6 +67,15 @@
       "about": {"en": "The AI works with sources you choose; nothing changes until you apply it.", "ru": "ИИ работает с выбранными источниками; без вашего согласия ничего не меняется."},
       "sections": [
     {
+     "title": {"en": "Drafts & Changes", "ru": "Черновики и изменения"},
+     "items": [
+      {"en": "A change card lists what will not be applied, such as a connection to something that does not exist.", "ru": "Карточка изменения перечисляет, что не будет применено: например, связь с тем, чего нет."},
+      {"en": "\"Add below\" puts the text a merge left out after the entry's own text.", "ru": "«Добавить ниже» ставит не вошедший при объединении текст после имеющегося."},
+      {"en": "A change never alters who sees an entry unless you pick it.", "ru": "Изменение не меняет, кто видит запись, пока вы сами этого не выберете."},
+      {"en": "Putting text in with Replace keeps the hidden blocks unless you tick to remove them.", "ru": "Замена текста сохраняет скрытые блоки, если не отметить их удаление."}
+     ]
+    },
+    {
      "title": {"en": "Layout", "ru": "Оформление"},
      "items": [
       {"en": "Layout chooses how this page is arranged, one choice for a computer and one for a phone. It is kept in this browser.", "ru": "«Layout» задаёт расположение страницы: отдельно для компьютера и телефона. Выбор хранится в этом браузере."},

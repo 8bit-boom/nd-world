@@ -12,6 +12,10 @@ pipeline. Python also remains temporarily as the parity-test oracle until the se
 The latest full gateway census recorded 781 gateway-only routes, 414 mixed routes and 145 Python-only routes; the Python-only
 list is dominated by invalid/test-only probes and the explicit exceptions above, rather than a remaining general port backlog.
 
+## Entity creation, pass 1 "stop losing things" (2026-12-31, branch `claude/github-repos-review-nett3f`; docs/WORKBENCH_TOOLS.md "Drafts")
+- [x] Editing an update draft no longer hides an entity from players; updates add connections, template fields and a GM note and list what they do not take; merge keeps connections, fields, note, the new name and hidden blocks, with "Add below"; "new entity from this text" puts each block in its place; Put "Replace" keeps hidden blocks; kind detection reads whole words; two drafts for one entity conflict only on the same field. Scripted tests only; not tried with a real model or a real phone.
+- [ ] Pass 1b (output language), 2 (read, look, then ask), 3 (sets of entries), 4 (world-fitting entries), 5 (thin entries).
+
 ## Owner requests, later on 2026-12-27 (branch `claude/github-repos-review-nett3f`)
 - [x] One readable layout for AI-written entity descriptions; code blocks wrap and copy; an image prompt makes no entity draft; "Ask me first" always shows a card.
 - [x] Model profiles follow the model Studio has loaded, with a selector. Not tried against a real Studio.
