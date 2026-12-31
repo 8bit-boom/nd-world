@@ -14,6 +14,16 @@
   const policy = () => P().policyOf(ctx.writePolicy());
   const api = (path) => ctx.api("/put/" + path);
 
+  const t = (s) => (root.ndI18n ? root.ndI18n.t(s) : s);
+  // the kind the server reads from a text, chosen in the list unless the GM has picked one
+  function preselect(select, text, given) {
+    const pick = (k) => { if (k && !select.dataset.picked && Array.from(select.options).some((o) => o.value === k)) select.value = k; };
+    select.addEventListener("change", () => { select.dataset.picked = "1"; });
+    pick(String(given || "").toLowerCase());
+    if (!given) ctx.json("GET", api("entities?q=&hint=" + encodeURIComponent(String(text || "").slice(0, 300)))).then((r) => pick(r.ok && r.data.kind_hint));
+  }
+  const about = (e) => [e.name, e.summary || e.body].filter(Boolean).join(". ");
+
   // ── the diff of a preview ──
   function renderPreview(box, p) {
     box.replaceChildren();
@@ -25,6 +35,10 @@
     if (p.create) {
       box.appendChild(el("div", "wb-put-fields", "Name: " + p.entity.name));
       box.appendChild(el("div", "wb-put-fields", "Summary: " + (p.entity.summary || "(empty)")));
+      const e = p.entity, list = (v) => (Array.isArray(v) ? v.join(", ") : v || "");
+      [["Other names", list(e.aliases)], ["Tags", list(e.tags)], ["Folder", e.folder], ["Subtype", e.subtype], ["GM note", e.gm_note]]
+        .concat((e.fields || []).map((f) => [f.label, list(f.value)]))
+        .forEach(([label, value]) => { if (value) box.appendChild(el("div", "wb-put-fields", t(label) + ": " + value)); });
       box.appendChild(el("div", "wb-put-fields", "Description:"));
     }
     const pre = el("div", "wb-put-diff"); pre.setAttribute("role", "group"); pre.setAttribute("aria-label", "What will change");
@@ -75,8 +89,14 @@
     const primary = P().primaryAction(policy());
     (primary === "stage" ? stageB : writeB).classList.add("wb-put-main");
     actions.append(primary === "stage" ? stageB : writeB, primary === "stage" ? writeB : stageB);
+    // "Replace" keeps hidden blocks; removing them takes this tick, which names how many
+    const tickRow = el("label", "wb-put-hidden"); tickRow.hidden = true;
+    const tick = el("input"); tick.type = "checkbox";
+    const tickText = el("span"); tickText.setAttribute("data-i18n-skip", "");
+    tickRow.append(tick, tickText);
     const body = () => {
       const b = { target, mode, text: opts.text, heading: opts.heading || "" };
+      if (tick.checked) b.drop_hidden = true;
       if (opts.create) { b.create = opts.create; b.target = opts.create.target || "description"; } else b.entity_id = opts.entity.id;
       return b;
     };
@@ -86,6 +106,7 @@
       const r = await use.json("POST", api("preview"), body());
       if (!r.ok) { box.textContent = (r.data && r.data.detail) || "Could not preview."; preview = null; setBusy(false); stageB.disabled = writeB.disabled = true; return; }
       preview = r.data; renderPreview(box, preview); setBusy(false);
+      tickRow.hidden = !preview.hidden; tickText.textContent = " " + P().hiddenTick(preview.hidden || 0);
       if (opts.autoWrite && !written && preview.changed) { opts.autoWrite = false; go(false); }
     }
     async function go(stageOnly) {
@@ -121,9 +142,10 @@
     }
     stageB.onclick = () => go(true);
     writeB.onclick = () => go(false);
-    tSel.onchange = () => { target = tSel.value; mode = P().defaultMode(target); fillModes(); op = uid(); refresh(); };
-    mSel.onchange = () => { mode = mSel.value; op = uid(); refresh(); };
-    wrap.append(row, box, actions, status);
+    tick.onchange = () => { op = uid(); refresh(); };
+    tSel.onchange = () => { tick.checked = false; target = tSel.value; mode = P().defaultMode(target); fillModes(); op = uid(); refresh(); };
+    mSel.onchange = () => { tick.checked = false; mode = mSel.value; op = uid(); refresh(); };
+    wrap.append(row, box, tickRow, actions, status);
     if (opts.onBack) { const back = btn("← Choose another entity", "wb-paste-btn wb-put-back", opts.onBack); wrap.insertBefore(back, wrap.firstChild.nextSibling); }
     host.appendChild(wrap);
     refresh();
@@ -135,10 +157,7 @@
   function createPayload(all, field, text) {
     const groups = P().groupBlocks((all || []).filter((b) => b.text));
     const mine = groups.find((g) => g.some((b) => b.field === field && b.text === text)) || groups[0] || [];
-    const e = P().entityOf(mine);
-    const out = {};
-    ["name", "summary", "body", "tags"].forEach((k) => { if (e[k]) out[k] = e[k]; });
-    return out;
+    return P().createOf(P().entityOf(mine));
   }
   function panel(block, all, field) {
     const old = block.querySelector(".wb-paste-put");
@@ -160,10 +179,13 @@
       const name = el("input", "wb-input"); name.type = "text"; name.placeholder = "Name of the new entity"; name.setAttribute("aria-label", "Name of the new entity"); name.value = createPayload(all, field, text).name || "";
       const kind = el("select", "wb-input"); kind.setAttribute("aria-label", "Kind of the new entity");
       (ctx.kinds() || KINDS).forEach((k) => { const o = el("option", "", k); o.value = k; kind.appendChild(o); });
+      preselect(kind, about(createPayload(all, field, text)), P().entityOf(all || []).kind);
       const go = btn("Preview", "wb-paste-btn", () => {
         const n = name.value.trim(); if (!n) { name.focus(); return; }
         f.remove();
-        const payload = createPayload(all, field, text); payload.name = n; payload.kind = kind.value; if (field !== "name" && !payload.body && !payload.summary && !payload.tags) payload.body = text;
+        const payload = createPayload(all, field, text);
+        if (field !== "name" && !Object.keys(payload).some((k) => k !== "name")) payload.body = text;
+        payload.name = n; payload.kind = kind.value;
         flow(stage, { create: Object.assign({ target: "description" }, payload), text: payload.body || "", onBack: () => { showList(); }, autoWrite: policy() === "auto" });
       });
       f.append(name, kind, go); stage.appendChild(f); name.focus();
@@ -314,8 +336,8 @@
   }
 
   function bulkCreate(host, items) {
-    const t = el("div", "wb-put-bulk");
-    t.appendChild(el("div", "wb-put-title", "Create new entities from the ticked blocks"));
+    const wrap = el("div", "wb-put-bulk");
+    wrap.appendChild(el("div", "wb-put-title", "Create new entities from the ticked blocks"));
     const rows = P().groupBlocks(items).map((group) => {
       const e = P().entityOf(group);
       const row = el("div", "wb-put-bulkrow");
@@ -323,7 +345,8 @@
       const name = el("input", "wb-input"); name.type = "text"; name.placeholder = "Name"; name.setAttribute("aria-label", "Name of the new entity"); name.value = e.name;
       const kind = el("select", "wb-input"); kind.setAttribute("aria-label", "Kind of the new entity");
       (ctx.kinds() || KINDS).forEach((k) => { const o = el("option", "", k); o.value = k; kind.appendChild(o); });
-      row.append(name, kind); t.appendChild(row);
+      preselect(kind, about(e), e.kind);
+      row.append(name, kind); wrap.appendChild(row);
       return { e, name, kind };
     });
     const status = el("div", "wb-paste-status"); status.setAttribute("role", "status");
@@ -332,12 +355,12 @@
       if (bad) { status.textContent = "Every new entity needs a name."; bad.name.focus(); return; }
       go.disabled = true; status.textContent = "Creating…";
       const group = uid();
-      const rep = await ctx.json("POST", api("bulk"), { group, items: rows.map((r, i) => ({ create: { name: r.name.value.trim(), kind: r.kind.value, summary: r.e.summary, body: r.e.body, tags: r.e.tags }, target: "gm_note", text: r.e.note, op_id: group + "-" + i })) });
+      const rep = await ctx.json("POST", api("bulk"), { group, items: rows.map((r, i) => ({ create: Object.assign(P().createOf(r.e), { name: r.name.value.trim(), kind: r.kind.value }), target: "description", text: "", op_id: group + "-" + i })) });
       if (!rep.ok) { status.textContent = (rep.data && rep.data.detail) || "Could not create."; go.disabled = false; return; }
       reportView(host, rep.data, rows.map((r) => r.name.value.trim()));
     });
-    t.append(go, status);
-    host.replaceChildren(t);
+    wrap.append(go, status);
+    host.replaceChildren(wrap);
   }
 
   // ── the composer shortcut: a card in the chat, never a silent write (unless the project auto-applies, which keeps Undo) ──

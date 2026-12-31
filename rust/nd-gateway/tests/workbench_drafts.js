@@ -70,16 +70,17 @@ test('mix takes single fields from other variants', () => {
 test('the form: fields per kind, Cyrillic lists, custom fields, booleans', () => {
   const fields = D.fieldsFor('entity', { fields: [{ key: 'health', label: 'Здоровье' }] }, 'create');
   assert.equal(fields[0].key, 'name');
-  assert.equal(fields[fields.length - 1].key, 'custom_fields.health');
+  assert.equal(fields[fields.length - 1].key, 'fields.health');
   assert.equal(D.fieldsFor('entity', null, 'update').some((f) => f.key === 'name'), false);
-  const values = { name: 'Иван', tags: '#шпион, лис\nвор', aliases: 'Лис', visible_to_players: 'on', 'custom_fields.health': '18' };
+  const values = { name: 'Иван', tags: '#шпион, лис\nвор', aliases: 'Лис', visible_to_players: 'on', 'fields.health': '18' };
   const p = D.payloadFromForm(values, fields, { body: 'kept', custom_fields: { armor: '2' } });
   assert.deepEqual(p.tags, ['шпион', 'лис', 'вор']);
   assert.equal(p.visible_to_players, true);
   assert.equal(p.body, 'kept');
-  assert.deepEqual(p.custom_fields, { armor: '2', health: '18' });
+  assert.deepEqual(p.fields, { armor: '2', health: '18' });
+  assert.equal(p.custom_fields, undefined, 'one name for template fields; the old one is still read');
   assert.equal(D.formValue(p, fields.find((f) => f.key === 'tags')), 'шпион, лис, вор');
-  assert.equal(D.formValue(p, fields.find((f) => f.key === 'custom_fields.health')), '18');
+  assert.equal(D.formValue(p, fields.find((f) => f.key === 'fields.health')), '18');
 });
 
 test('escaping and the result words', () => {
@@ -106,4 +107,34 @@ test('WB-26: lore hints become badges and plain data; a check with no sources sa
   assert.match(nosrc.lore.note, /no sources/);
   assert.equal(D.cardModel(draft(5, 'quest', 'create', { title: 'Q' })).canCheck, false);
   assert.equal(D.cardModel(Object.assign(draft(6, 'entity', 'create', { name: 'A' }), { status: 'applied' })).canCheck, false);
+});
+
+test('an update changes visibility only when the GM picks it', () => {
+  for (const kind of ['entity', 'quest', 'fact']) {
+    const fields = D.fieldsFor(kind, null, 'update');
+    const vis = fields.find((f) => f.key === 'visible_to_players');
+    assert.equal(vis.type, 'tri', kind);
+    assert.deepEqual(vis.options.map((o) => o[1]), ['Leave as is', 'Players can see', 'GM only']);
+    const base = { summary: 's' };
+    assert.equal(D.formValue(base, vis), '');
+    const values = {};
+    fields.forEach((f) => { values[f.key] = D.formValue(base, f); });
+    const saved = D.payloadFromForm(values, fields, base);
+    assert.equal('visible_to_players' in saved, false, kind + ': an untouched control changes nothing');
+    assert.equal('body' in saved, false, kind + ': an empty box does not blank a field the draft never had');
+    assert.equal(D.payloadFromForm({ visible_to_players: 'true' }, fields, base).visible_to_players, true);
+    assert.equal(D.payloadFromForm({ visible_to_players: 'false' }, fields, base).visible_to_players, false);
+    assert.equal('visible_to_players' in D.payloadFromForm({ visible_to_players: '' }, fields, { visible_to_players: true }), false);
+  }
+  const m = D.cardModel(draft(1, 'entity', 'update', { visible_to_players: true }));
+  assert.equal(m.badges[0].text, 'Players will see it');
+});
+
+test('what was not applied is put in words, and unused text can be added below', () => {
+  const m = D.cardModel(draft(1, 'entity', 'update', { summary: 's' }, { retargeted: { strategy: 'fill' }, not_applied: [{ code: 'rel_unknown', name: 'Nobody' }, { code: 'body_kept', value: 'New text.' }] }));
+  assert.equal(m.notApplied.length, 2);
+  assert.match(m.notApplied[0], /Nobody/);
+  assert.match(m.notApplied[1], /description was not used/);
+  assert.equal(m.canAddBelow, true);
+  assert.equal(D.notAppliedText({ code: 'rel_exists', name: 'Ivo' }, (s) => s.replace('Connection already there', 'Уже есть')), 'Уже есть: Ivo.');
 });

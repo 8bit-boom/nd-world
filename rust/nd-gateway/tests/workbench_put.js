@@ -106,3 +106,12 @@ test("name and other names have their own targets, and nothing is replaced unask
   assert.equal(p.defaultMode("aliases"), "after");
   assert.equal(p.defaultMode("summary"), "replace");
 });
+
+test("creating from text keeps every block in its own place", () => {
+  const e = p.entityOf([{ field: "name", text: "Gull Tower" }, { field: "aliases", text: "The Gull" }, { field: "folder", text: "Coast" }, { field: "subtype", text: "Tower" },
+    { field: "tags", text: "sea" }, { field: "notes", text: "Secret." }, { field: "field:history", text: "Built twice.", label: "History" }, { field: "smell", text: "Salt." }, { field: "description", text: "Tall." }]);
+  assert.deepEqual([e.aliases, e.folder, e.subtype, e.note, e.body], ["The Gull", "Coast", "Tower", "Secret.", "Tall."]);
+  assert.deepEqual(e.fields, { history: "Built twice.", smell: "Salt." });
+  const made = p.createOf(e);
+  assert.deepEqual(made, { name: "Gull Tower", body: "Tall.", tags: "sea", aliases: "The Gull", folder: "Coast", subtype: "Tower", gm_note: "Secret.", fields: { history: "Built twice.", smell: "Salt." } });
+});

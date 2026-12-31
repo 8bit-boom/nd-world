@@ -57,6 +57,11 @@
       row.appendChild(el('span', 'wb-dr-label', f.label));
       let inp;
       if (f.type === 'area') { inp = el('textarea', 'wb-input'); inp.rows = f.rows || 4; inp.value = D.formValue(change.payload, f); }
+      else if (f.type === 'tri') {
+        inp = el('select', 'wb-input');
+        f.options.forEach(([v, t]) => { const o = el('option', '', t); o.value = v; inp.appendChild(o); });
+        inp.value = D.formValue(change.payload, f);
+      }
       else if (f.type === 'bool') { inp = el('input'); inp.type = 'checkbox'; inp.checked = D.formValue(change.payload, f) === true; row.classList.add('wb-dr-check'); }
       else { inp = el('input', 'wb-input'); inp.type = 'text'; inp.value = D.formValue(change.payload, f); if (f.type === 'list') inp.placeholder = 'separate with commas'; }
       inp.dataset.field = f.key;
@@ -115,6 +120,27 @@
         reload();
       }));
       row.appendChild(btn('Keep as new', () => { keptNew.add(change.id); reload(); }));
+      box.appendChild(row);
+    }
+    return box;
+  }
+
+  // what Apply will not take (or did not), and the text a merge left out, which the GM can put below the entry's own
+  function leftBox(pid, change, m, reload) {
+    const box = el('div', 'wb-dr-left');
+    box.appendChild(el('div', 'wb-dr-field', change.status === 'applied' ? 'Not applied' : 'Will not be applied'));
+    const ul = el('ul');
+    ul.setAttribute('data-i18n-skip', '');
+    m.notApplied.forEach((text) => ul.appendChild(el('li', 'wb-dr-warn', text)));
+    box.appendChild(ul);
+    if (m.canAddBelow) {
+      const row = el('div', 'wb-dr-actions');
+      row.appendChild(btn('Add below', async () => {
+        const r = await post('/api/ai/projects/' + pid + '/changes/' + change.id + '/retarget', { add_below: true });
+        lastResult = r.ok ? 'The new text will be added below the old one.' : 'Could not add it: ' + (r.data.detail || r.status);
+        openIds.add(change.id);
+        reload();
+      }, 'wb-dr-addbelow'));
       box.appendChild(row);
     }
     return box;
@@ -180,6 +206,7 @@
     if (m.error) wrap.appendChild(el('div', 'wb-dr-error', m.error));
     if (m.dupes.length && change.status === 'draft' && !keptNew.has(change.id)) wrap.appendChild(mergeBox(pid, change, m, reload));
     m.warnings.forEach((w) => wrap.appendChild(el('div', 'wb-dr-warn', w)));
+    if (m.notApplied.length && change.status !== 'undone') wrap.appendChild(leftBox(pid, change, m, reload));
     if (change.status === 'draft') { const lb = loreBox(pid, change, m, reload); if (lb) wrap.appendChild(lb); }
     if (openIds.has(change.id)) {
       if (change.action === 'update') wrap.appendChild(diffBox(change)); else wrap.appendChild(summaryBox(change));

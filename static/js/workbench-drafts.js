@@ -18,18 +18,46 @@
     return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
-  // The fields of the edit form. `template` is the entity template ({fields:[{key,label}]}) when the kind has one; its fields are edited under `custom_fields`.
+  // the choices of the visibility control of an update: an update changes who sees something only when the GM picks it
+  const VISIBILITY = [["", "Leave as is"], ["true", "Players can see"], ["false", "GM only"]];
+
+  // What an apply did not (or will not) take, in words: the server sends {code, name?, value?} (world_workbench/update.rs)
+  const LEFT = {
+    rel_unknown: "Connection not made, nothing is called that: {name}.",
+    rel_self: "Connection not made, an entry cannot connect to itself: {name}.",
+    rel_exists: "Connection already there: {name}.",
+    field_unknown: "No template field takes “{name}”. Its text: {value}",
+    field_kept: "Field “{name}” already has text, so it was kept. Not used: {value}",
+    kind: "The kind stays {name}. The draft says {value}.",
+    template: "The template of this entry stays as it is.",
+    note_exists: "This GM note is already there.",
+    body_kept: "The description was not used: the entry already has one.",
+    kept_summary: "The entry keeps its summary. Not used: {value}",
+    kept_subtype: "The entry keeps its subtype. Not used: {value}",
+    kept_folder: "The entry keeps its folder. Not used: {value}",
+    list_full: "Not added, the list is full: {value}",
+    visibility: "Who sees the entry was not changed.",
+  };
+  function notAppliedText(item, t) {
+    const say = t || (root.ndI18n && root.ndI18n.t) || ((x) => x);
+    const x = item || {};
+    const words = say(LEFT[x.code] || String(x.code || ""));
+    return words.split("{name}").join(String(x.name || "")).split("{value}").join(String(x.value || ""));
+  }
+
+  // The fields of the edit form. `template` is the entity template ({fields:[{key,label}]}) when the kind has one; its fields are edited under `fields`.
   function fieldsFor(kind, template, action) {
     const f = (key, label, type, extra) => Object.assign({ key, label, type }, extra || {});
+    const seen = () => (action === "update" ? f("visible_to_players", "Players can see it", "tri", { options: VISIBILITY }) : f("visible_to_players", "Players can see it", "bool"));
     if (kind === "entity") {
-      const fields = [f("name", "Name", "line"), f("kind", "Kind", "line"), f("subtype", "Subtype", "line"), f("summary", "Summary", "area", { rows: 3 }), f("body", "Description", "area", { rows: 8 }), f("tags", "Tags", "list"), f("aliases", "Other names", "list"), f("folder", "Folder", "line"), f("visible_to_players", "Players can see it", "bool")];
+      const fields = [f("name", "Name", "line"), f("kind", "Kind", "line"), f("subtype", "Subtype", "line"), f("summary", "Summary", "area", { rows: 3 }), f("body", "Description", "area", { rows: 8 }), f("tags", "Tags", "list"), f("aliases", "Other names", "list"), f("folder", "Folder", "line"), seen()];
       if (action === "update") fields.shift();
       const extra = template && Array.isArray(template.fields) ? template.fields : [];
-      extra.forEach((t) => { if (t && t.key) fields.push(f("custom_fields." + t.key, t.label || t.key, "line", { custom: true })); });
+      extra.forEach((t) => { if (t && t.key) fields.push(f("fields." + t.key, t.label || t.key, "line", { custom: true })); });
       return fields;
     }
-    if (kind === "quest") return [f("title", "Title", "line"), f("summary", "Summary", "area", { rows: 3 }), f("body", "Details", "area", { rows: 6 }), f("status", "Status", "line"), f("category", "Category", "line"), f("visible_to_players", "Players can see it", "bool")];
-    if (kind === "fact") return [f("content", "Fact", "area", { rows: 4 }), f("visible_to_players", "Players can see it", "bool")];
+    if (kind === "quest") return [f("title", "Title", "line"), f("summary", "Summary", "area", { rows: 3 }), f("body", "Details", "area", { rows: 6 }), f("status", "Status", "line"), f("category", "Category", "line"), seen()];
+    if (kind === "fact") return [f("content", "Fact", "area", { rows: 4 }), seen()];
     if (kind === "rule") return [f("title", "Title", "line"), f("body", "Rule text", "area", { rows: 8 })];
     if (kind === "session") return [f("title", "Title", "line"), f("summary", "Summary", "area", { rows: 4 })];
     if (kind === "random_table") return [f("name", "Name", "line"), f("description", "Description", "area", { rows: 3 })];
@@ -61,6 +89,10 @@
       const shown = payload.visible_to_players === true;
       badges.push({ key: "visibility", tone: shown ? "warn" : "ok", text: shown ? "Players can see it" : "GM only" });
     }
+    // an update that says who may see the entry is flagged, whatever it says
+    if (c.action === "update" && typeof payload.visible_to_players === "boolean") {
+      badges.push({ key: "visibility", tone: "warn", text: payload.visible_to_players ? "Players will see it" : "Will be hidden from players" });
+    }
     if (checks.retargeted) badges.push({ key: "merge", tone: "info", text: "Merge (" + (checks.retargeted.strategy || "fill") + ")" });
     if (checks.edited) badges.push({ key: "edited", tone: "info", text: "Edited" });
     const dupes = (checks.dupes || []).map((d) => ({
@@ -85,6 +117,8 @@
       title: c.title || payload.name || payload.title || "Untitled draft",
       label: verb + " " + (KIND_NAMES[c.kind] || c.kind),
       badges, warnings, dupes, lore, error: c.error || "",
+      notApplied: (checks.not_applied || []).map((x) => notAppliedText(x)),
+      canAddBelow: draft && !!checks.retargeted && (checks.not_applied || []).some((x) => x.code === "body_kept"),
       canCheck: draft && c.kind === "entity",
       canEdit: draft, canApply: draft || c.status === "error", canDiscard: draft || c.status === "error",
       canUndo: c.status === "applied", canMerge: draft && c.kind === "entity" && c.action === "create" && dupes.some((d) => d.id),
@@ -158,29 +192,41 @@
 
   const toList = (s) => String(s || "").split(/[,\n]/).map((x) => x.trim().replace(/^#/, "")).filter(Boolean);
 
-  // The edit form's values (key → value, `custom_fields.x` for template fields) back into a payload. `base` keeps what the form does not show.
+  // The edit form's values (key → value, `fields.x` for template fields) back into a payload. `base` keeps what the form does not show.
   function payloadFromForm(values, fields, base) {
     const out = Object.assign({}, base || {});
-    const custom = Object.assign({}, out.custom_fields || {});
+    const custom = Object.assign({}, out.fields || {}, out.custom_fields || {});
+    delete out.custom_fields;
+    // an empty box for something the draft never had stays out: it must not blank what the entry has
+    const empty = (v) => v === "" || (Array.isArray(v) && !v.length);
     (fields || []).forEach((f) => {
       if (!Object.prototype.hasOwnProperty.call(values || {}, f.key)) return;
       let v = values[f.key];
+      if (f.type === "tri") {
+        if (v === "true" || v === true) out[f.key] = true;
+        else if (v === "false" || v === false) out[f.key] = false;
+        else delete out[f.key];
+        return;
+      }
       if (f.type === "list") v = Array.isArray(v) ? v : toList(v);
       else if (f.type === "bool") v = v === true || v === "true" || v === "on";
       else v = String(v == null ? "" : v);
-      if (f.custom) custom[f.key.slice("custom_fields.".length)] = v;
-      else out[f.key] = v;
+      const into = f.custom ? custom : out;
+      const key = f.custom ? f.key.slice("fields.".length) : f.key;
+      if (empty(v) && !Object.prototype.hasOwnProperty.call(into, key)) return;
+      into[key] = v;
     });
-    if (Object.keys(custom).length) out.custom_fields = custom;
+    if (Object.keys(custom).length) out.fields = custom;
     return out;
   }
 
   // What a payload holds for a form field, as the form shows it
   function formValue(payload, field) {
     const p = payload || {};
-    let v = field.custom ? (p.custom_fields || {})[field.key.slice("custom_fields.".length)] : p[field.key];
+    let v = field.custom ? Object.assign({}, p.fields || {}, p.custom_fields || {})[field.key.slice("fields.".length)] : p[field.key];
     if (field.type === "list") return Array.isArray(v) ? v.join(", ") : String(v || "");
     if (field.type === "bool") return v === true;
+    if (field.type === "tri") return v === true ? "true" : v === false ? "false" : "";
     return v == null ? "" : String(v);
   }
 
@@ -193,7 +239,7 @@
     return ok + " applied, " + bad.length + " did not: " + bad.map((x) => "#" + x.id + " " + (x.detail || "failed")).join("; ");
   }
 
-  const api = { esc, fieldsFor, cardModel, loreModel, groupChanges, diffLines, foldDiff, mix, payloadFromForm, formValue, howWords, resultText, toList };
+  const api = { esc, fieldsFor, cardModel, loreModel, groupChanges, diffLines, foldDiff, mix, payloadFromForm, formValue, howWords, resultText, toList, notAppliedText };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbDrafts = api;
 })(typeof window !== "undefined" ? window : globalThis);

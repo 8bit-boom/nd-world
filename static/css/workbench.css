@@ -247,6 +247,8 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-dr-check .wb-dr-label{margin:0}
 .wb-dr-diff{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.74rem;margin:.3rem 0;overflow-wrap:anywhere;white-space:pre-wrap}
 .wb-dr-field{font-family:inherit;font-weight:600;margin:.3rem 0 .1rem;color:var(--text)}
+.wb-dr-left ul{margin:.1rem 0 .2rem;padding-left:1.1rem;overflow-wrap:anywhere}.wb-dr-left li.wb-dr-warn{font-size:.76rem;color:var(--text-dim)}
+.wb-put-hidden{display:flex;gap:.4rem;align-items:center;min-height:44px;font-size:.8rem}.wb-put-hidden[hidden]{display:none}
 .wb-dr-add{background:rgba(58,138,90,.2)}.wb-dr-del{background:rgba(192,80,77,.2)}.wb-dr-gap{color:var(--text-dim)}
 .wb-dr-result{min-height:1.2em;font-size:.78rem;color:var(--text);margin:.2rem 0;overflow-wrap:anywhere}
 .wb-dr-empty{color:var(--text-dim);padding:.5rem 0}

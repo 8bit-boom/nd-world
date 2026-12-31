@@ -65,7 +65,7 @@ for (const look of W.LOOKS) {
     assert.equal(upd.payload.name, undefined);
     const s = gw.db(); const row = s.prepare('SELECT summary FROM entities WHERE id=?').get(eid); s.close();
     assert.equal(row.summary, '', 'nothing was written to the entity itself');
-    // Put everything into a new entity: GM-only draft with name, summary and body, and no notes
+    // Put everything into a new entity: GM-only draft with name, summary and body; the notes go to its GM note
     const desc = page.locator('.wb-paste[data-field=description]');
     await desc.locator('[data-paste=put]').click();
     await desc.locator('.wb-paste-new').click();
@@ -77,7 +77,9 @@ for (const look of W.LOOKS) {
     assert.equal(made.payload.name, 'The Arena of Lattis');
     assert.equal(made.payload.summary, 'The Arena under Lattis hosts duels at dusk.');
     assert.ok(made.payload.body.startsWith('How it is to operate:'));
-    assert.ok(!JSON.stringify(made.payload).includes('Who owns the Arena'), 'the notes are not part of the entity');
+    assert.match(made.payload.gm_note, /Who owns the Arena/, 'the notes become a GM note');
+    const { gm_note: _note, ...shown } = made.payload;
+    assert.ok(!JSON.stringify(shown).includes('Who owns the Arena'), 'the notes are not part of the text');
     assert.notEqual(made.payload.visible_to_players, true, 'GM only');
     assert.deepEqual(page.__problems, []);
   });

@@ -99,3 +99,68 @@ for (const look of W.LOOKS) {
     await clean(page, look.name + ' end');
   });
 }
+
+// Pass 1 "stop losing things": the visibility of an update is left alone unless picked, what was not applied is listed, merge offers "Add below",
+// Put "Replace" keeps hidden blocks unless ticked, and the kind of a new entity from text is preselected.
+for (const look of W.LOOKS) {
+  test('nothing is lost: visibility, not-applied list, Add below, hidden blocks, kind, ' + look.name, { skip: pre.skip }, async () => {
+    const eid = 7500 + W.LOOKS.indexOf(look) * 10;
+    const name = 'Salt Guild ' + look.name;
+    const d = gw.db();
+    d.prepare("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (?, 1, 'organization', ?, '', 'The old text. [gmonly]They owe the crown.[/gmonly]', 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')").run(eid, name);
+    d.close();
+    const row = () => { const db = gw.db(); const r = db.prepare('SELECT body, summary, visible_to_players FROM entities WHERE id=?').get(eid); db.close(); return r; };
+    const page = await W.openLook(browser, gw, look);
+    const pid = await W.makeProject(page, gw.base, 'Keep ' + look.name);
+    await stage(page, pid, 'u', 'entity', 'update', String(eid), { summary: 'Salt traders.', relations: [{ to: 'Nobody At All', type: 'owes' }] });
+    await stage(page, pid, 'm', 'entity', 'create', '', { kind: 'organization', name, body: 'They also sell rope.' });
+    await page.goto('/workbench?project=' + pid + '#changes');
+    await page.waitForSelector('.wb-dr-card');
+    const update = page.locator('.wb-dr-card', { hasText: 'Change entity' }).first();
+    assert.match(await update.locator('.wb-dr-left').innerText(), /Nobody At All/);
+    await update.getByRole('button', { name: 'Edit' }).click();
+    assert.equal(await update.locator('[data-field=visible_to_players]').inputValue(), '', 'Leave as is');
+    await update.locator('[data-field=summary]').fill('Salt and rope traders.');
+    await update.getByRole('button', { name: 'Save and apply' }).click();
+    await page.waitForFunction(() => /applied/.test(document.querySelector('.wb-dr-result').innerText));
+    assert.equal(row().summary, 'Salt and rope traders.');
+    assert.equal(row().visible_to_players, 1, 'editing an update did not hide the entry');
+    const dup = page.locator('.wb-dr-card[data-status=draft]', { hasText: name }).first();
+    await dup.getByRole('button', { name: /Merge into #/ }).click();
+    const merged = page.locator('.wb-dr-card', { hasText: '(merge into' }).first();
+    await merged.locator('.wb-dr-addbelow').click();
+    await page.waitForFunction(() => /added below/.test(document.querySelector('.wb-dr-result').innerText));
+    await merged.getByRole('button', { name: 'Save and apply' }).click();
+    await page.waitForFunction(() => /1 change applied/.test(document.querySelector('.wb-dr-result').innerText));
+    assert.equal(row().body, 'The old text. [gmonly]They owe the crown.[/gmonly]\n\nThey also sell rope.');
+    await clean(page, look.name + ' drafts');
+
+    const chat = gw.db();
+    const info = chat.prepare("INSERT INTO ai_project_chats (world_id, project_id, title, messages_json, created_at, updated_at) VALUES (1, ?, 'Keep chat', ?, 1, 1)").run(pid,
+      JSON.stringify([{ role: 'user', content: 'Write it' }, { role: 'assistant', content: '```nd-text field: name\nRope Guild\n```\n\n```nd-text field: description\nA merchant guild of the coast.\n```' }]));
+    chat.close();
+    await page.goto('/workbench?project=' + pid + '#chat');
+    await page.reload();
+    await page.waitForSelector('#wb-chat-input');
+    await page.locator('#wb-chat-list').selectOption(String(info.lastInsertRowid));
+    const desc = page.locator('.wb-paste[data-field=description]');
+    await desc.waitFor();
+    await desc.locator('[data-paste=put]').click();
+    await desc.locator('.wb-paste-new').click();
+    await page.waitForFunction(() => document.querySelector('select[aria-label="Kind of the new entity"]').value === 'organization');
+    await desc.getByRole('button', { name: /Choose an entity instead/ }).click();
+    await desc.locator('.wb-paste-put input[type=search]').fill(name);
+    await desc.locator('.wb-paste-opt[data-entity="' + eid + '"]').click();
+    const tick = desc.locator('.wb-put-hidden input');
+    await desc.locator('.wb-put-hidden').waitFor();
+    assert.match(await desc.locator('.wb-put-hidden').innerText(), /hidden blocks \(1\)/);
+    assert.match(await desc.locator('.wb-put-preview').innerText(), /They owe the crown/);
+    await tick.check();
+    await page.waitForFunction(() => { const l = [...document.querySelectorAll('.wb-put-del')].map((x) => x.textContent).join(''); return /They owe the crown/.test(l); });
+    await tick.uncheck();
+    await desc.locator('.wb-put-write').click();
+    await desc.locator('.wb-paste-status', { hasText: 'Written now' }).waitFor({ timeout: 20000 });
+    assert.match(row().body, /^A merchant guild of the coast\.\n\n\[gmonly\]They owe the crown\.\[\/gmonly\]$/);
+    await clean(page, look.name + ' put');
+  });
+}

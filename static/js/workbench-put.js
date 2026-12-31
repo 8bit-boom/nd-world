@@ -46,22 +46,38 @@
     return groups.map((g) => g.items);
   }
 
-  // one new entity from a group: its name, summary, tags, the description (template fields go after it under their names) and the GM note
+  // one new entity from a group: every block goes to its own place (name, other names, tags, folder, subtype, GM note, template fields, description).
+  // A block with a name of its own is offered as a template field; the server keeps it in the description, under that name, when the kind has no such field.
   function entityOf(items) {
     const out = { name: "", summary: "", body: "", tags: "", note: "" };
-    const add = (k, text) => { out[k] = out[k] ? out[k] + "\n\n" + text : text; };
+    const add = (k, text, sep) => { out[k] = out[k] ? out[k] + (sep || "\n\n") + text : text; };
     (items || []).forEach((it) => {
       const text = String(it.text || "").trim();
       if (!text) return;
       const f = String(it.field || "").toLowerCase();
       if (f === "name") out.name = text.split("\n")[0].trim();
       else if (f === "summary") add("summary", text);
-      else if (f === "tags") out.tags = out.tags ? out.tags + ", " + text : text;
-      else if (f === "notes" || f === "gm_note" || f === "gm_notes") add("note", text);
-      else if (f.startsWith("field:")) add("body", "**" + (it.label || f.slice(6)) + ":** " + text);
-      else add("body", text);
+      else if (f === "tags") add("tags", text, ", ");
+      else if (f === "aliases" || f === "other_names") add("aliases", text, ", ");
+      else if (f === "folder" || f === "subtype" || f === "kind") out[f] = text.split("\n")[0].trim();
+      else if (f === "notes" || f === "gm_note" || f === "gm_notes" || f === "secrets") add("note", text);
+      else if (f === "" || f === "description" || f === "body" || f === "text") add("body", text);
+      else {
+        const key = f.startsWith("field:") ? f.slice(6) : f;
+        out.fields = out.fields || {};
+        out.fields[key] = out.fields[key] ? out.fields[key] + "\n\n" + text : text;
+      }
     });
     if (!out.name) { const m = /^#+\s+(.+)$/m.exec(out.body); if (m) out.name = m[1].trim(); }
+    return out;
+  }
+
+  // what the server's `create` takes, from such an entity: only what it has
+  function createOf(e) {
+    const out = {};
+    ["name", "summary", "body", "tags", "aliases", "folder", "subtype"].forEach((k) => { if (e[k]) out[k] = e[k]; });
+    if (e.note) out.gm_note = e.note;
+    if (e.fields && Object.keys(e.fields).length) out.fields = e.fields;
     return out;
   }
 
@@ -162,6 +178,14 @@
     return null;
   }
 
+  // a sentence with a number in it, in the page's language
+  function say(template, n) {
+    const t = (root.ndI18n && root.ndI18n.t) || ((x) => x);
+    return t(template).split("{n}").join(String(n));
+  }
+  const hiddenKept = (n) => say("Hidden blocks kept: {n}.", n);
+  const hiddenTick = (n) => say("Also remove the hidden blocks ({n})", n);
+
   // one line for the whole bulk report
   function bulkLine(rep) {
     const parts = [];
@@ -176,7 +200,7 @@
     if (r.noop) return who + ": nothing to change.";
     if (r.staged) return who + ": staged as a draft.";
     if (r.created) return "Created “" + who + "” (GM only).";
-    return (r.label || "Text") + " of " + who + ": written" + (r.replayed ? " (already)" : "") + ".";
+    return (r.label || "Text") + " of " + who + ": written" + (r.replayed ? " (already)" : "") + "." + (r.hidden_kept ? " " + hiddenKept(r.hidden_kept) : "");
   }
   // Undo all goes back through the changes newest first (an older write cannot be undone under a newer one that touched the same entity)
   function undoOrder(ids) { return (ids || []).slice().reverse(); }
@@ -195,7 +219,7 @@
     return "+" + p.added + " / −" + p.removed + " characters.";
   }
 
-  const api = { defaultMode, groupBlocks, entityOf, MODES, BASE_TARGETS, targetFor, modesFor, policyOf, primaryAction, POLICY_LABELS, WRITE_POLICY_FOR, detectIntent, badgeOf, rowLabel, pickOne, bulkLine, itemLine, undoOrder, undoLine, diffRows, sizeLine };
+  const api = { defaultMode, groupBlocks, entityOf, createOf, hiddenKept, hiddenTick, MODES, BASE_TARGETS, targetFor, modesFor, policyOf, primaryAction, POLICY_LABELS, WRITE_POLICY_FOR, detectIntent, badgeOf, rowLabel, pickOne, bulkLine, itemLine, undoOrder, undoLine, diffRows, sizeLine };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbPut = api;
 })(typeof window !== "undefined" ? window : globalThis);
