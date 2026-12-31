@@ -1064,5 +1064,22 @@
  "Will not be applied": "Wird nicht angewendet",
  "The new text will be added below the old one.": "Der neue Text wird unter dem alten angefügt.",
  "Hidden blocks kept: {n}.": "Verborgene Blöcke behalten: {n}.",
- "Also remove the hidden blocks ({n})": "Auch die verborgenen Blöcke entfernen ({n})"
+ "Also remove the hidden blocks ({n})": "Auch die verborgenen Blöcke entfernen ({n})",
+ "Answer in": "Antworten auf",
+ "The language of everything the AI writes in this project: answers, questions and new entries. Names already in the world are never translated.": "Die Sprache von allem, was die KI in diesem Projekt schreibt: Antworten, Fragen und neue Einträge. Vorhandene Namen der Welt werden nie übersetzt.",
+ "This message only": "Nur diese Nachricht",
+ "A different language for the next message only": "Eine andere Sprache nur für die nächste Nachricht",
+ "As above": "Wie oben",
+ "Automatic (your message)": "Automatisch (deine Nachricht)",
+ "Automatic ({lang})": "Automatisch ({lang})",
+ "Other…": "Andere…",
+ "Language name (not checked)": "Name der Sprache (ungeprüft)",
+ "A language typed here is not checked after writing.": "Eine hier eingegebene Sprache wird nach dem Schreiben nicht geprüft.",
+ "Answers in {lang}": "Antworten auf {lang}",
+ "This came out in {got}.": "Das kam auf {got} heraus.",
+ "Rewrite in {want}": "Auf {want} neu schreiben",
+ "This entry is in {lang}, so it stays in {lang}.": "Dieser Eintrag ist auf {lang} und bleibt so.",
+ "This entry is in {lang}; the new text is in another language.": "Dieser Eintrag ist auf {lang}; der neue Text ist in einer anderen Sprache.",
+ "Write it in {lang} instead": "Stattdessen auf {lang} schreiben",
+ "The next answer is a prompt for an image model, written by its guide. Stays on until you turn it off. A message that asks for an image prompt does this by itself. The prompt itself stays in English unless the image guide says otherwise.": "Die nächste Antwort ist ein Prompt für ein Bildmodell nach dessen Anleitung. Bleibt an, bis du es ausschaltest. Eine Nachricht, die um einen Bildprompt bittet, tut das von selbst. Der Prompt selbst bleibt englisch, sofern die Bildanleitung nichts anderes sagt."
 }

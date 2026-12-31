@@ -110,3 +110,17 @@ On a restored copy, with Qwen 3.5 9B, the low-quant 27B and Inkling 2 Mini, in E
 10. On a real phone: the whole path from idea to Create with the keyboard up.
 11. **Edit an existing entity**: **Rewrite the description** of a long entry with links and GM-only parts keeps them; the review names anything it dropped.
 12. Questions on an existing entity are about what to change, not about what it already says.
+
+## Output language (docs/WORKBENCH_LANGUAGE.md)
+
+Run each with Qwen3.5 9B and with Inkling 2 Mini.
+
+| # | Check | Qwen3.5 9B | Inkling 2 Mini | Note |
+|---|---|---|---|---|
+| L1 | English world, "Answer in: Russian", chat question: the whole answer is Russian, world names unchanged | | | |
+| L2 | Russian world, "Answer in: English": the reverse | | | |
+| L3 | Entities "Write it now" in Russian: summary, description and secrets all Russian, kind unchanged | | | |
+| L4 | German entry: `Secrets:` lands in the GM note | | | |
+| L5 | "Ask me first" in Japanese: questions and options Japanese | | | |
+| L6 | Image prompt while "Answer in: Russian": the prompt block is English | | | |
+| L7 | Continue after a French answer stays French | | | |

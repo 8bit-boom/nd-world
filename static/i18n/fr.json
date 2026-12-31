@@ -1064,5 +1064,22 @@
  "Will not be applied": "Ne sera pas appliqué",
  "The new text will be added below the old one.": "Le nouveau texte sera ajouté sous l’ancien.",
  "Hidden blocks kept: {n}.": "Blocs cachés conservés : {n}.",
- "Also remove the hidden blocks ({n})": "Supprimer aussi les blocs cachés ({n})"
+ "Also remove the hidden blocks ({n})": "Supprimer aussi les blocs cachés ({n})",
+ "Answer in": "Répondre en",
+ "The language of everything the AI writes in this project: answers, questions and new entries. Names already in the world are never translated.": "La langue de tout ce que l’IA écrit dans ce projet : réponses, questions et nouvelles fiches. Les noms déjà présents dans le monde ne sont jamais traduits.",
+ "This message only": "Ce message seulement",
+ "A different language for the next message only": "Une autre langue pour le prochain message seulement",
+ "As above": "Comme ci-dessus",
+ "Automatic (your message)": "Automatique (votre message)",
+ "Automatic ({lang})": "Automatique ({lang})",
+ "Other…": "Autre…",
+ "Language name (not checked)": "Nom de la langue (non vérifié)",
+ "A language typed here is not checked after writing.": "Une langue saisie ici n’est pas vérifiée après l’écriture.",
+ "Answers in {lang}": "Réponses en {lang}",
+ "This came out in {got}.": "La réponse est sortie en {got}.",
+ "Rewrite in {want}": "Réécrire en {want}",
+ "This entry is in {lang}, so it stays in {lang}.": "Cette fiche est en {lang} et le reste.",
+ "This entry is in {lang}; the new text is in another language.": "Cette fiche est en {lang} ; le nouveau texte est dans une autre langue.",
+ "Write it in {lang} instead": "L’écrire plutôt en {lang}",
+ "The next answer is a prompt for an image model, written by its guide. Stays on until you turn it off. A message that asks for an image prompt does this by itself. The prompt itself stays in English unless the image guide says otherwise.": "La prochaine réponse est un prompt pour un modèle d’image, rédigé selon son guide. Reste activé jusqu’à désactivation. Un message demandant un prompt d’image le fait de lui-même. Le prompt reste en anglais sauf si le guide dit autre chose."
 }

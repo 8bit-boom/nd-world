@@ -186,6 +186,7 @@ pub(super) fn request(d: &Draft, kind: &str, world: &str, tier: light::Tier, sty
     out.push_str(&format!(
         "\nAsk at most {n} short questions whose answers change what {what}.\nDo not ask for the name, and do not ask what the idea already says.\nGive {o} different options for each. Put the one you recommend first.",
     ));
+    out.push_str(&style.lang.rules(false, false));
     out.push_str(&style.language);
     out
 }
@@ -327,7 +328,13 @@ const MORE: Set = &[
 ];
 
 /// The built-in card for a kind: its own three questions first, then the general ones, without those already asked
-pub(super) fn builtin(kind_words: &str, ru: bool, seen: &[Ask], n: usize) -> Option<Ask> {
+/// The languages the built-in questions are written in (the interface languages); any other gets the English ones, and is told
+pub(super) fn has_builtin(code: &str) -> bool {
+    matches!(code, "en" | "ru" | "de" | "es" | "fr" | "ja" | "zh")
+}
+
+pub(super) fn builtin(kind_words: &str, code: &str, seen: &[Ask], n: usize) -> Option<Ask> {
+    let code = if code == "zh-TW" { "zh" } else { code };
     let set = match super::paste::kind_group(kind_words) {
         "character" => CHARACTER,
         "location" => LOCATION,
@@ -338,8 +345,11 @@ pub(super) fn builtin(kind_words: &str, ru: bool, seen: &[Ask], n: usize) -> Opt
         "event" => EVENT,
         _ => LORE,
     };
-    let questions: Vec<Question> = set.iter().chain(MORE).map(|(en, russian)| {
-        let mut parts = (if ru { russian } else { en }).split('|');
+    let group = super::paste::kind_group(kind_words);
+    let group = if matches!(group, "character" | "location" | "faction" | "item" | "creature" | "quest" | "event") { group } else { "lore" };
+    let translated: Vec<&str> = super::builtin_questions::set(code, group).iter().chain(super::builtin_questions::set(code, "more")).copied().collect();
+    let questions: Vec<Question> = set.iter().chain(MORE).enumerate().map(|(i, (en, russian))| {
+        let mut parts = (if code == "ru" { russian } else { translated.get(i).unwrap_or(en) }).split('|');
         let header = parts.next().unwrap_or("");
         let multi = header.starts_with('+');
         let header = header.trim_start_matches('+').to_string();
@@ -367,12 +377,23 @@ pub(super) struct Found {
 }
 
 /// Ask the model, up the ladder. `wanted` is false once the step was stopped.
-pub(super) async fn ask_model(m: &Model<'_>, user: &str, language: &str, temperature: f64, wanted: &dyn Fn() -> bool) -> Found {
+pub(super) async fn ask_model(m: &Model<'_>, user: &str, lang: &super::language::OutLang, names: &[String], temperature: f64, wanted: &dyn Fn() -> bool) -> Found {
+    let found = ask_ladder(m, user, lang, temperature, wanted).await;
+    let drifted = |f: &Found| f.card.as_ref().is_some_and(|c| super::language::questions_drifted(c, lang, names));
+    if !drifted(&found) {
+        return found;
+    }
+    // all of them in the wrong script: asked once more, then the built-in ones
+    let again = ask_ladder(m, &format!("{user}\nYour last questions were in another language. {}", lang.line()), lang, temperature, wanted).await;
+    if drifted(&again) { Found { card: None, why: UNUSABLE } } else { again }
+}
+
+async fn ask_ladder(m: &Model<'_>, user: &str, lang: &super::language::OutLang, temperature: f64, wanted: &dyn Fn() -> bool) -> Found {
     let Some(backend) = m.backend else { return Found { card: None, why: SERVER_FAILED } };
     let schema: Value = serde_json::from_str(ask::ASK_SCHEMA).unwrap_or_else(|_| json!({"type": "object"}));
     let parse_json = |raw: &str| read_json(raw);
     let parse_lines = |raw: &str| read_lines(raw);
-    let kit = answer::Kit { parse_json: &parse_json, parse_lines: &parse_lines, normalize: |v| v, system_lines: SYSTEM_LINES, lines_suffix: format!("{LINES_SUFFIX}{}", if language.is_empty() { String::new() } else { format!("\n{}", language.trim()) }), need: NEED };
+    let kit = answer::Kit { parse_json: &parse_json, parse_lines: &parse_lines, normalize: |v| v, system_lines: SYSTEM_LINES, lines_suffix: format!("{LINES_SUFFIX}{}", if lang.named() { format!("\n{}", lang.line()) } else { String::new() }), need: NEED };
     let window = if m.window > 0 { m.window } else { crate::ai_stats::context::window_for(0) };
     let prompt_tokens = crate::long_io::est(user) + crate::long_io::est(SYSTEM) + 200;
     let a = answer::Ask { backend, model: m.name, system: SYSTEM, user, schema: &schema, fields: vec![], think: "off", window, prompt_tokens, temperature: temperature.min(TEMPERATURE_CAP), start_try: 1, kit: Some(&kit) };
@@ -385,7 +406,7 @@ pub(super) async fn ask_model(m: &Model<'_>, user: &str, language: &str, tempera
 }
 
 /// Put a new card on the draft: the model's, else the built-in one. With "others", the answered questions stay and the rest are replaced.
-pub(super) fn apply(db: &Connection, wid: i64, d: &mut Draft, found: Found, kind: &str, how: &str, tier: light::Tier, ru: bool) -> &'static str {
+pub(super) fn apply(db: &Connection, wid: i64, d: &mut Draft, found: Found, kind: &str, how: &str, tier: light::Tier, code: &str) -> &'static str {
     let (n, o) = limits(tier);
     let old = stored(d);
     let answers = stored_answers(d);
@@ -398,7 +419,7 @@ pub(super) fn apply(db: &Connection, wid: i64, d: &mut Draft, found: Found, kind
         note = found.why;
         let words = if kind.is_empty() { d.idea.as_str() } else { kind };
         // the built-in card always has three questions, whatever the model's size
-        builtin(words, ru, &seen, if how == "others" { want } else { 3 })
+        builtin(words, code, &seen, if how == "others" { want } else { 3 })
     });
     let Some(mut card) = card else { return NONE_LEFT };
     ask::ground_options(db, wid, &mut card);
@@ -439,11 +460,11 @@ mod tests {
     fn every_kind_has_a_built_in_card_in_both_languages() {
         for kind in ["character", "location", "organization", "item", "creature", "quest", "event", "lore", "vehicle", ""] {
             for ru in [false, true] {
-                let card = builtin(kind, ru, &[], 3).unwrap();
+                let card = builtin(kind, if ru { "ru" } else { "en" }, &[], 3).unwrap();
                 assert_eq!(card.questions.len(), 3, "{kind}");
                 assert!(card.questions.iter().all(|q| (2..=4).contains(&q.options.len())), "{kind}");
                 assert_eq!(card.questions[0].question.chars().any(|c| ('а'..='я').contains(&c)), ru, "{kind}");
-                let other = builtin(kind, ru, std::slice::from_ref(&card), 3).unwrap();
+                let other = builtin(kind, if ru { "ru" } else { "en" }, std::slice::from_ref(&card), 3).unwrap();
                 assert!(other.questions.iter().all(|q| card.questions.iter().all(|c| c.question != q.question)), "{kind}");
             }
         }

@@ -130,8 +130,8 @@ pub(super) struct Request {
     pub field: String,
     pub how: String,
     pub wish: String,
-    /// the page's language line
-    pub lang: String,
+    /// the language of this step (language.rs)
+    pub lang: super::language::OutLang,
 }
 
 /// Why this request cannot run on this draft
@@ -159,9 +159,11 @@ fn refuse(db: &Connection, wid: i64, d: &Draft, step: &str, field: &str, how: &s
 }
 
 /// `POST …/entity-drafts/{did}/run` `{step: questions|ideas|write|field|check, field?, how?, wish?, keep?}`: 202 and the draft; 409 while a step runs; 503 without an AI
-pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<String, Value>, lang: String) -> Response<Body> {
+pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64, input: &Map<String, Value>, page: &str) -> Response<Body> {
     let text = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let (step, field, how, wish) = (text("step"), text("field"), text("how"), text("wish"));
+    let over = match super::language::override_of(input) { Ok(o) => o, Err(e) => return super::detail(StatusCode::UNPROCESSABLE_ENTITY, &e) };
+    let mut lang = super::language::OutLang::default();
     if wish.chars().count() > MAX_WISH {
         return super::detail(StatusCode::BAD_REQUEST, "The wish is too long (at most 500 characters)");
     }
@@ -197,7 +199,11 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64,
             }
         }
         let jid = agent::insert_job(db, wid, pid, PLAYBOOK, &json!([{"step": step, "detail": "Entities tab"}]), &json!({"draft": did, "goal": d.text("name")})).ok_or(failed)?;
-        let mut run = json!({"job_id": jid, "step": step, "field": field, "how": how, "wish": wish, "state": "running", "phase": "text", "started": super::now_secs()});
+        let (chosen, switch) = step_language(db, wid, pid, &d, &step, &field, &how, &wish, over.as_deref(), page);
+        lang = chosen;
+        let mut run = json!({"job_id": jid, "step": step, "field": field, "how": how, "wish": wish, "state": "running", "phase": "text", "started": super::now_secs(), "lang": lang});
+        if !switch.is_null() { run["switch"] = switch; }
+        if let Some(o) = &over { run["over"] = json!(o); }
         if how == "continue" {
             run["cut_in"] = d.run.get("cut_in").cloned().unwrap_or(json!("body"));
         }
@@ -217,6 +223,41 @@ pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64,
         Some(d) => entity_draft::answer(cfg, db, wid, pid, &d, StatusCode::ACCEPTED),
         None => entity_draft::missing_draft(),
     }
+}
+
+/// (Pass 1b) The language of a step, and what the page is told when it differs from the entry's own: `{note, code, name}` ("write it in that one instead").
+/// A step that continues a text keeps that text's language. Improve, Shorter, Longer and Fix keep the entry's own unless the request names another.
+#[allow(clippy::too_many_arguments)]
+fn step_language(db: &Connection, wid: i64, pid: i64, d: &Draft, step: &str, field: &str, how: &str, wish: &str, over: Option<&str>, page: &str) -> (super::language::OutLang, Value) {
+    use super::language::{self, OutLang};
+    if how == "continue" && over.is_none() {
+        if let Some(l) = d.run.get("lang").and_then(|l| serde_json::from_value::<OutLang>(l.clone()).ok()).filter(OutLang::named) {
+            return (l, Value::Null);
+        }
+    }
+    let names = language::known_names(db, wid);
+    let message = format!("{} {} {} {} {wish}", d.idea, d.text("name"), d.text("summary"), steps::public(&d.text("body")));
+    let setting = super::settings::entity_output_language(db, wid, pid);
+    let mut chosen = language::resolve(&setting, over, &message, page, &names);
+    // Automatic on an English page stays English unless the idea is clearly written in another script (Russian, Japanese …)
+    let auto = over.unwrap_or(&setting) == "auto" && language::asked_in(&message).is_none() && page == "en";
+    if !chosen.named() || (auto && matches!(chosen.code.as_str(), "es" | "de" | "fr" | "it" | "pt" | "pl" | "tr" | "nl" | "sv" | "cs" | "vi" | "id")) {
+        chosen = OutLang::of("en");
+    }
+    if step != "field" && step != "write" {
+        return (chosen, Value::Null);
+    }
+    let text = if step == "field" && !steps::current(d, field).trim().is_empty() && how != "suggest" { steps::current(d, field) } else if d.target > 0 { d.text("body") } else { return (chosen, Value::Null) };
+    let Some(own) = language::detect(&language::prose(&steps::public(&text), &names)).map(OutLang::of).filter(|o| o.named() && o.code != chosen.code) else { return (chosen, Value::Null) };
+    if matches!(how, "improve" | "shorter" | "longer" | "fix") {
+        if over.is_some() {
+            return (chosen, Value::Null);
+        }
+        let switch = json!({"own": own.name, "keeps": true, "code": chosen.value(), "name": chosen.name});
+        return (own, switch);
+    }
+    let switch = json!({"own": own.name, "keeps": false, "code": own.value(), "name": own.name});
+    (chosen, switch)
 }
 
 /// The job runs on its own thread with its own runtime, as the batch does: it must not depend on the request that started it
@@ -449,18 +490,19 @@ pub(super) fn kind_of(db: &Connection, wid: i64, d: &Draft) -> String {
 /// Step "questions" (4.1): the model's questions, or the built-in ones; it never fails for what the model said
 async fn questions(cfg: &Config, q: &Request, m: Option<&Model>) {
     let tier = m.map_or(light::Tier::Large, |m| m.tier);
-    let (user, kind, ru, style) = {
+    let (user, kind, names, style) = {
         let Some((db, d, style)) = draft_and_style(cfg, q) else { return };
         let kind = kind_of(&db, q.wid, &d);
         let query = format!("{} {}", d.idea, d.text("name"));
-        let ru = style.language.contains("Russian");
+        let ru = style.lang.russian();
+        let names = super::language::known_names(&db, q.wid);
         let world = m.map(|m| steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window)).unwrap_or_default();
-        (entity_ask::request(&d, &kind, &world, tier, &style, ru), kind, ru, style)
+        (entity_ask::request(&d, &kind, &world, tier, &style, ru), kind, names, style)
     };
     let model = entity_ask::Model { backend: m.map(|m| &m.backend), name: m.map_or("", |m| &m.name), window: m.map_or(0, |m| m.window) };
-    let found = entity_ask::ask_model(&model, &user, &style.language, steps::temperature(&style), &|| wanted(cfg, q.jid)).await;
+    let found = entity_ask::ask_model(&model, &user, &style.lang, &names, steps::temperature(&style), &|| wanted(cfg, q.jid)).await;
     commit(cfg, q, |db, d| {
-        let note = entity_ask::apply(db, q.wid, d, found, &kind, &q.how, tier, ru);
+        let note = entity_ask::apply(db, q.wid, d, found, &kind, &q.how, tier, &style.lang.code);
         finish(db, q, d, false, "body", note);
     });
 }
@@ -478,8 +520,18 @@ async fn write(cfg: &Config, q: &Request, m: &Model) {
         Ok(x) => x,
         Err(why) => return fail(cfg, q, &why),
     };
-    let Some(written) = steps::read_written(&text) else { return fail(cfg, q, "The model's answer held no text for an entry") };
-    let note = if looped { LOOPED } else { "" };
+    let Some(mut written) = steps::read_written(&text) else { return fail(cfg, q, "The model's answer held no text for an entry") };
+    let mut note = if looped { LOOPED.to_string() } else { String::new() };
+    // each field is checked on its own; a wrong one is rewritten once
+    let mut entry: Map<String, Value> = [("name", &written.name), ("summary", &written.summary), ("body", &written.body), ("secrets", &written.secrets)].into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
+    let names = super::writes::open(cfg).map(|db| super::language::known_names(&db, q.wid)).unwrap_or_default();
+    let fixed = super::language::repair_entry(&m.backend, &m.name, &q.lang, &mut entry, &names).await;
+    if !fixed.is_empty() {
+        let get = |k: &str| entry[k].as_str().unwrap_or("").to_string();
+        (written.summary, written.body, written.secrets) = (get("summary"), get("body"), get("secrets"));
+        (written.entry.summary, written.entry.body, written.entry.secrets) = (written.summary.clone(), written.body.clone(), written.secrets.clone());
+        note = std::iter::once(note).chain(fixed).filter(|n| !n.is_empty()).collect::<Vec<_>>().join(" ");
+    }
     let tags = written.tags.join(", ");
     let cut_in = if written.secrets.is_empty() { "body" } else { "gm_note" };
     let saved = commit(cfg, q, |_, d| {
@@ -505,9 +557,9 @@ async fn write(cfg: &Config, q: &Request, m: &Model) {
         let labels: Vec<String> = entity_draft::template_of(&db, q.wid, &d, &chosen).map(|t| crate::entity_fields::template_fields(&db, t).into_iter().filter(|f| f.ftype != "list").map(|f| f.label).take(24).collect()).unwrap_or_default();
         (kinds, labels)
     };
-    let found = if wanted(cfg, q.jid) { prose::extract(&m.backend, &m.name, m.tier.name(), &kinds, &labels, std::slice::from_ref(&written.entry)).await } else { None };
+    let found = if wanted(cfg, q.jid) { prose::extract(&m.backend, &m.name, m.tier.name(), &kinds, &labels, std::slice::from_ref(&written.entry), &q.lang).await } else { None };
     commit(cfg, q, |db, d| {
-        let mut notes: Vec<String> = if note.is_empty() { vec![] } else { vec![note.to_string()] };
+        let mut notes: Vec<String> = if note.is_empty() { vec![] } else { vec![note.clone()] };
         match found.as_deref().and_then(|f| prose::found_for(f, &written.entry, 0)) {
             Some(found) => notes.extend(apply_facts(db, q.wid, d, &written, found)),
             None => notes.push("Tags and fields were not filled.".into()),
@@ -629,10 +681,20 @@ async fn field(cfg: &Config, q: &Request, m: &Model) {
             Err(e) => Err(e),
         }
     };
-    let (mut options, cut, note) = match answered {
+    let (mut options, cut, mut note) = match answered {
         Ok(x) => x,
         Err(why) => return fail(cfg, q, &why),
     };
+    if matches!(target.key.as_str(), "body" | "summary" | "gm_note") && q.how != "fix" {
+        let names = super::writes::open(cfg).map(|db| super::language::known_names(&db, q.wid)).unwrap_or_default();
+        for o in options.iter_mut() {
+            let Some(text) = o.as_str().map(str::to_string) else { continue };
+            let Some(got) = super::language::drifted(&super::language::prose(&text, &names), &q.lang) else { continue };
+            let fixed = super::language::repair(&m.backend, &m.name, &q.lang, &text, &names).await;
+            note = format!("The answer came out in {got}; {}", if fixed.is_some() { format!("one request rewrote it in {}.", q.lang.name) } else { "the rewrite failed, so it is kept as it was.".to_string() });
+            if let Some(t) = fixed { *o = json!(t); }
+        }
+    }
     commit(cfg, q, |db, d| {
         let empty = steps::current(d, &target.key).trim().is_empty();
         d.offers.remove(&target.key);

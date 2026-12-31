@@ -47,5 +47,5 @@ async fn a_prompt_too_long_for_the_window_loses_passages_and_keeps_the_rules() {
     let last = last_message(answer);
     assert!(sent.iter().any(condensing) && last.len() < 20_000, "{}", last.len());
     assert!(last.contains("PLEASE LOOK AT THIS") && last.contains("AND SAY WHO RULES THE GATE") && last.contains("PASTE-READY ENTITY TEXT"), "{last}");
-    assert!(last.ends_with("(else the language of that message).") && last.contains(CONTRACT_END), "{last}");
+    assert!(last.ends_with("Write in English.") && last.contains(CONTRACT_END), "{last}");
 }

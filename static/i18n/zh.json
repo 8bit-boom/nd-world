@@ -1064,5 +1064,22 @@
  "Will not be applied": "不会应用",
  "The new text will be added below the old one.": "新文本将添加在原文本下方。",
  "Hidden blocks kept: {n}.": "已保留隐藏块：{n}。",
- "Also remove the hidden blocks ({n})": "同时删除隐藏块（{n}）"
+ "Also remove the hidden blocks ({n})": "同时删除隐藏块（{n}）",
+ "Answer in": "回答语言",
+ "The language of everything the AI writes in this project: answers, questions and new entries. Names already in the world are never translated.": "AI 在此项目中撰写的所有内容使用的语言：回答、问题和新条目。世界中已有的名称永不翻译。",
+ "This message only": "仅此条消息",
+ "A different language for the next message only": "仅下一条消息使用另一种语言",
+ "As above": "同上",
+ "Automatic (your message)": "自动（按你的消息）",
+ "Automatic ({lang})": "自动（{lang}）",
+ "Other…": "其他…",
+ "Language name (not checked)": "语言名称（不检查）",
+ "A language typed here is not checked after writing.": "在此输入的语言在生成后不会检查。",
+ "Answers in {lang}": "用{lang}回答",
+ "This came out in {got}.": "这次输出的是{got}。",
+ "Rewrite in {want}": "用{want}重写",
+ "This entry is in {lang}, so it stays in {lang}.": "此条目使用{lang}，因此保持{lang}。",
+ "This entry is in {lang}; the new text is in another language.": "此条目使用{lang}；新文本使用另一种语言。",
+ "Write it in {lang} instead": "改用{lang}撰写",
+ "The next answer is a prompt for an image model, written by its guide. Stays on until you turn it off. A message that asks for an image prompt does this by itself. The prompt itself stays in English unless the image guide says otherwise.": "下一条回答是按指南为图像模型编写的提示词。关闭前一直有效。要求图像提示词的消息会自动这样做。除非图像指南另有说明，提示词保持英文。"
 }

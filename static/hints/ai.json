@@ -69,6 +69,7 @@
     {
      "title": {"en": "Drafts & Changes", "ru": "Черновики и изменения"},
      "items": [
+      {"en": "Answer in chooses the language of what the AI writes. Names in the world are never translated.", "ru": "«Answer in» задаёт язык того, что пишет ИИ. Имена из мира не переводятся."},
       {"en": "A change card lists what will not be applied, such as a connection to something that does not exist.", "ru": "Карточка изменения перечисляет, что не будет применено: например, связь с тем, чего нет."},
       {"en": "\"Add below\" puts the text a merge left out after the entry's own text.", "ru": "«Добавить ниже» ставит не вошедший при объединении текст после имеющегося."},
       {"en": "A change never alters who sees an entry unless you pick it.", "ru": "Изменение не меняет, кто видит запись, пока вы сами этого не выберете."},

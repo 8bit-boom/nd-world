@@ -231,6 +231,7 @@
         if (typeof loadProjectReports === "function") loadProjectReports(pid);
       });
       if (m.state !== "running") { const tb = themeBar(m); if (tb) wrap.appendChild(tb); }
+      if (m.drift && m.state !== "running") wrap.appendChild(driftBar(m, i === messages.length - 1));
       if (i === messages.length - 1 && m.state !== "running") { const lb = lengthBar(m); if (lb) wrap.appendChild(lb); }
       if (i === messages.length - 1) {
         // (WB-19) questions the model wrote as plain text can be answered with taps, on any finished answer (variants have their own button)
@@ -915,7 +916,6 @@
     // Low: a model without reasoning of its own is asked to do some in the open (a <think> block, shown apart and not kept in the answer); Medium and High have their
     // own thinking passes (below). (SM-13) The server takes out what a turn contradicts (PAGE_CANON, PAGE_CITE, PAGE_THINK in turn.rs): change them together
     if (typeof wbThink === "function" && wbThinkTier(wbThink()) === "low" && !(typeof _wbNative !== "undefined" && _wbNative)) s += "\n\nMethod: before you answer, work through the question step by step inside <think>...</think>: what the evidence says, whether each claim you are about to make is supported by it, what is unknown. Then give only the finished answer after the closing tag.";
-    if (root.ndI18n) s += "\n\n" + root.ndI18n.aiInstruction();
     return s;
   }
   function setBusy(on) {
@@ -940,10 +940,10 @@
     return ask(text);
   }
   // the last answer again: it is dropped and its question asked anew (the sources may have changed since)
-  async function regenerate() {
+  async function regenerate(language) {
     const i = messages.length - 1;
     if (i < 1 || messages[i].role !== "assistant" || messages[i - 1].role !== "user") return;
-    return ask("", { regenerate: true });
+    return ask("", { regenerate: true, output_language: language });
   }
   // the window the model really runs with (Studio's own value when it reports one), asked at most once a minute
   let winCache = { at: 0, tokens: 0 };
@@ -1130,6 +1130,9 @@
       image_mode: imageMode || undefined,
       image_model: root.wbImage ? root.wbImage.choice() : undefined,
       paste_ready: pasteReady || undefined,
+      // the language: this message's choice, else the project's (which the server holds); continuing keeps the language of the answer continued
+      output_language: opts.output_language || (!regen && root.ndWbLanguage && root.ndWbLanguage.once()) || undefined,
+      continue_of: opts.continue_of || undefined,
       create: createOn || undefined,
       web: (webOn && root.wbWeb && root.wbWeb.enabled()) || undefined, web_lang: (webOn && root.ndI18n && root.ndI18n.lang) || undefined,
       create_kind: (createOn && $("wb-create-kind") && $("wb-create-kind").value) || undefined,
@@ -1160,6 +1163,7 @@
       return;
     }
     clearBanner();
+    if (!regen && root.ndWbLanguage) root.ndWbLanguage.spent();
     chatId = r.data.chat_id;
     if (root.wbTags) root.wbTags.chat(chatId);
     loadList(chatId);
@@ -1241,6 +1245,7 @@
     const myPid = pid;
     try {
       const r = await json("GET", API(pid, "/wb-settings"));
+      if (r && r.ok && myPid === pid && root.ndWbLanguage) root.ndWbLanguage.load(r.data && r.data.settings && r.data.settings.output_language);
       if (r && r.ok && myPid === pid && !saveTimer) applyOpts(O().choose(r.data && r.data.settings && r.data.settings.composer, local));
     } catch (e) { /* the browser copy stands */ }
   }
@@ -1268,6 +1273,19 @@
     bar.append(b, out);
     return bar;
   }
+  // (language.rs) the answer came out in another language than the one asked for, even after the second try
+  function driftBar(m, last) {
+    const say2 = (s, v) => { let out = root.ndI18n ? root.ndI18n.t(s) : s; Object.keys(v).forEach((k) => { out = out.split("{" + k + "}").join(v[k]); }); return out; };
+    const bar = document.createElement("div"); bar.className = "wb-length-bar wb-lang-drift"; bar.setAttribute("role", "status"); bar.setAttribute("data-i18n-skip", "");
+    const text = document.createElement("span"); text.textContent = say2("This came out in {got}.", { got: m.drift.got });
+    bar.appendChild(text);
+    if (last) {
+      const b = document.createElement("button"); b.type = "button"; b.className = "wb-paste-btn"; b.textContent = say2("Rewrite in {want}", { want: m.drift.want });
+      b.onclick = () => { if (!busy) regenerate(m.drift.code); };
+      bar.appendChild(b);
+    }
+    return bar;
+  }
   // (WB-42) after an entity-text answer: a cut-off one can be continued; one far from the target length can be redone shorter or longer
   function lengthBar(m) {
     const O2 = root.wbOptions, text = String(m.content || "");
@@ -1284,7 +1302,7 @@
     t.textContent = cut ? "The answer was cut off before the end." : (state === "short" ? "About " + words + " words, shorter than the " + target + " you asked for." : "About " + words + " words, longer than the " + target + " you asked for.");
     bar.appendChild(t);
     const mk = (label, title, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = "wb-paste-btn"; b.textContent = label; b.title = title; b.onclick = () => { if (!busy) fn(); }; bar.appendChild(b); };
-    if (cut) mk("Continue writing", "Ask the model to carry on from where it stopped", () => ask("Continue writing from exactly where you stopped. Keep the same format and the same nd-text block style; do not repeat what you already wrote."));
+    if (cut) mk("Continue writing", "Ask the model to carry on from where it stopped", () => ask("Continue writing from exactly where you stopped. Keep the same format and the same nd-text block style; do not repeat what you already wrote.", { continue_of: m.turn }));
     if (target && state === "long") mk("Shorter", "Write it again at about 60% of the target", () => { setLen(Math.round(target * 0.6)); regenerate(); });
     if (target && (state === "short" || cut)) mk("Longer", "Write it again at about 160% of the target", () => { setLen(Math.round(target * 1.6)); regenerate(); });
     return bar;
@@ -1338,6 +1356,9 @@
   function init() {
     const input = $("wb-chat-input");
     if (!input) return;
+    if (root.ndWbLanguage) root.ndWbLanguage.init((value) => {
+      if (pid) json("POST", API(pid, "/wb-settings"), { output_language: value }).then((r) => { if (r && !r.ok) say((r.data && r.data.detail) || "Could not save the settings"); }).catch(() => {});
+    });
     // pictures, audio (transcribed by Studio) and documents: the same attachments the AI chat takes
     if (typeof ndAiAttachments === "function") {
       attach = ndAiAttachments($("wb-chat-attach-list"), null, null);

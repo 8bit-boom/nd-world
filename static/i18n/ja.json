@@ -1064,5 +1064,22 @@
  "Will not be applied": "適用されないもの",
  "The new text will be added below the old one.": "新しい本文は元の本文の下に追加されます。",
  "Hidden blocks kept: {n}.": "非表示ブロックを保持しました: {n}。",
- "Also remove the hidden blocks ({n})": "非表示ブロックも削除する（{n}）"
+ "Also remove the hidden blocks ({n})": "非表示ブロックも削除する（{n}）",
+ "Answer in": "回答の言語",
+ "The language of everything the AI writes in this project: answers, questions and new entries. Names already in the world are never translated.": "このプロジェクトで AI が書くすべての言語です（回答・質問・新しい項目）。世界にすでにある名前は翻訳されません。",
+ "This message only": "このメッセージのみ",
+ "A different language for the next message only": "次のメッセージだけ別の言語にする",
+ "As above": "上と同じ",
+ "Automatic (your message)": "自動（あなたのメッセージ）",
+ "Automatic ({lang})": "自動（{lang}）",
+ "Other…": "その他…",
+ "Language name (not checked)": "言語名（確認なし）",
+ "A language typed here is not checked after writing.": "ここに入力した言語は、書いた後の確認がありません。",
+ "Answers in {lang}": "{lang}で回答",
+ "This came out in {got}.": "{got}で出力されました。",
+ "Rewrite in {want}": "{want}で書き直す",
+ "This entry is in {lang}, so it stays in {lang}.": "この項目は{lang}なので、{lang}のままにします。",
+ "This entry is in {lang}; the new text is in another language.": "この項目は{lang}ですが、新しい文章は別の言語です。",
+ "Write it in {lang} instead": "{lang}で書く",
+ "The next answer is a prompt for an image model, written by its guide. Stays on until you turn it off. A message that asks for an image prompt does this by itself. The prompt itself stays in English unless the image guide says otherwise.": "次の回答は画像モデル向けのプロンプトで、そのガイドに従って書かれます。オフにするまで有効です。画像プロンプトを頼むメッセージでは自動で行われます。ガイドに指定がなければプロンプトは英語のままです。"
 }

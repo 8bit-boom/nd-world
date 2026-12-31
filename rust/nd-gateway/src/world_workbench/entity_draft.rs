@@ -289,7 +289,7 @@ pub(super) fn list(db: &Connection, wid: i64, pid: i64) -> Response<Body> {
     let kinds = kinds(db, wid);
     let defaults: Map<String, Value> = kinds.iter().filter_map(|k| k["id"].as_str()).filter_map(|k| di_apply::default_template(db, wid, k).map(|t| (k.to_string(), json!(t)))).collect();
     super::reply(StatusCode::OK, &json!({"ok": true, "drafts": open, "made": made, "kinds": kinds, "templates": templates(db, wid), "default_templates": defaults, "folders": folders(db, wid),
-        "ai": entity_run::ai_state(db, wid, pid), "settings": super::settings::project_entity_tab(db, wid, pid)}))
+        "ai": entity_run::ai_state(db, wid, pid), "settings": super::settings::project_entity_tab(db, wid, pid), "output_language": super::settings::entity_output_language(db, wid, pid)}))
 }
 
 /// `POST …/entity-drafts` `{idea?, kind?}`

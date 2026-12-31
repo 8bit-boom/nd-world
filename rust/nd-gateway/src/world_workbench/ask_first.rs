@@ -9,8 +9,16 @@ use super::entity_ask;
 use serde_json::{json, Map, Value};
 
 pub(super) const SYSTEM_NOTE: &str = "The GM ticked \"Ask me first\". Ask now; do not write the answer.";
-const PREFACE: (&str, &str) = ("Before I write, a few questions:", "Сначала несколько вопросов:");
-const GENERAL: (&str, &str) = ("The AI's own questions could not be used, so these are general ones:", "Вопросы модели использовать не удалось, поэтому вот общие:");
+/// (language, the line above the model's questions, the line above the built-in ones): the interface languages
+const PREFACES: [(&str, &str, &str); 7] = [
+    ("en", "Before I write, a few questions:", "The AI's own questions could not be used, so these are general ones:"),
+    ("ru", "Сначала несколько вопросов:", "Вопросы модели использовать не удалось, поэтому вот общие:"),
+    ("de", "Bevor ich schreibe, ein paar Fragen:", "Die Fragen der KI waren nicht brauchbar, daher hier allgemeine:"),
+    ("es", "Antes de escribir, unas preguntas:", "Las preguntas de la IA no se pudieron usar, así que estas son generales:"),
+    ("fr", "Avant d’écrire, quelques questions :", "Les questions de l’IA étaient inutilisables, voici donc des questions générales :"),
+    ("ja", "書く前に、いくつか質問します：", "AIの質問が使えなかったため、一般的な質問です："),
+    ("zh", "动笔之前，先问几个问题：", "无法使用 AI 的问题，因此以下是通用问题："),
+];
 /// How much of the world's passages and of each earlier message the request carries
 const MATERIAL_CHARS: usize = 6_000;
 const EARLIER_CHARS: usize = 600;
@@ -26,7 +34,7 @@ pub(super) struct Brief<'a> {
     pub prefs: &'a [String],
     pub kind: &'a str,
     pub tier: super::light::Tier,
-    pub russian: bool,
+    pub lang: &'a super::language::OutLang,
 }
 
 /// The request's user message: what was asked, what was said before, what the world says, what is already decided, what to ask about, and the language last
@@ -46,10 +54,10 @@ pub(super) fn request(b: &Brief) -> String {
     if !b.prefs.is_empty() {
         out.push_str(&format!("\nALREADY DECIDED (do not ask):\n- {}", b.prefs.join("\n- ")));
     }
-    out.push_str(&super::create_ctx::question_hints(b.kind, b.russian));
+    out.push_str(&super::create_ctx::question_hints(b.kind, b.lang.russian()));
     out.push_str(&format!("\nAsk at most {n} short questions whose answers change the result.\nDo not ask what the request already says.\nGive {o} different options for each. Put the one you recommend first."));
-    if b.russian {
-        out.push_str("\nWrite the questions and the options in Russian.");
+    if b.lang.named() {
+        out.push_str(&format!("\nWrite the questions and the options in the chosen language; names stay as they are. {}", b.lang.line()));
     }
     out
 }
@@ -61,20 +69,37 @@ pub(super) fn card(db: &rusqlite::Connection, wid: i64, b: &Brief, found: Option
     let general = own.is_none();
     let mut card = match own {
         Some(a) => a,
-        None => entity_ask::builtin(if b.kind.is_empty() { b.question } else { b.kind }, b.russian, seen, 3)?,
+        None => entity_ask::builtin(if b.kind.is_empty() { b.question } else { b.kind }, &b.lang.code, seen, 3)?,
     };
     // the built-in questions have no ids yet
     for (i, q) in card.questions.iter_mut().enumerate().filter(|(_, q)| q.id.is_empty()) {
         q.id = format!("q{}", i + 1);
     }
-    let (en, ru) = if general { GENERAL } else { PREFACE };
-    Some((if b.russian { ru } else { en }.to_string(), card, general))
+    let line = PREFACES.iter().find(|p| p.0 == b.lang.code).unwrap_or(&PREFACES[0]);
+    let mut preface = if general { line.2 } else { line.1 }.to_string();
+    if general && b.lang.named() && !entity_ask::has_builtin(&b.lang.code) {
+        preface.push_str(" Built-in questions are in English.");
+    }
+    Some((preface, card, general))
 }
 
 /// The questions from the model: one schema-bound request without thinking, then one asking for plain lines. Err says why neither gave a usable card.
 /// (The Entities tab climbs the longer ladder of `ai_stats::answer`; this step runs inside a turn's own task, where that future is not `Send`.)
-pub(super) async fn model_questions(backend: &crate::ai::Backend, model: &str, b: &Brief<'_>, temperature: f64) -> Result<Value, String> {
-    let user = [json!({"role": "user", "content": request(b)})];
+pub(super) async fn model_questions(backend: &crate::ai::Backend, model: &str, b: &Brief<'_>, temperature: f64, names: &[String]) -> Result<Value, String> {
+    let found = ask_once(backend, model, b, temperature, "").await?;
+    if !super::language::questions_drifted(&found, b.lang, names) {
+        return Ok(found);
+    }
+    // all of them in the wrong script: asked once more, then the built-in ones
+    let again = ask_once(backend, model, b, temperature, &format!("\nYour last questions were in another language. {}", b.lang.line())).await?;
+    if super::language::questions_drifted(&again, b.lang, names) {
+        return Err(format!("it asked in another language than {}", b.lang.name));
+    }
+    Ok(again)
+}
+
+async fn ask_once(backend: &crate::ai::Backend, model: &str, b: &Brief<'_>, temperature: f64, more: &str) -> Result<Value, String> {
+    let user = [json!({"role": "user", "content": format!("{}{more}", request(b))})];
     let schema: Value = serde_json::from_str(ask::ASK_SCHEMA).map_err(|e| e.to_string())?;
     let mut extra = Map::new();
     extra.insert("num_predict".into(), json!(TOKENS));
@@ -84,7 +109,7 @@ pub(super) async fn model_questions(backend: &crate::ai::Backend, model: &str, b
     if let Some(v) = read(&out) {
         return Ok(v);
     }
-    let lines = format!("{}{}", request(b), entity_ask::LINES_SUFFIX);
+    let lines = format!("{}{}{more}{}", request(b), entity_ask::LINES_SUFFIX, b.lang.tail());
     let out = crate::ai::generate_chat_format(backend, model, entity_ask::SYSTEM_LINES, &[json!({"role": "user", "content": lines})], false, &extra, None).await;
     read(&out).ok_or_else(|| why(&out))
 }
@@ -121,14 +146,15 @@ pub(super) fn applies(ask_first: bool, confirm: bool, regen_slot: usize, asked: 
 mod tests {
     use super::*;
 
-    fn brief<'a>(question: &'a str, russian: bool) -> Brief<'a> {
-        Brief { question, messages: &[], material: "", prefs: &[], kind: "", tier: super::super::light::Tier::Large, russian }
+    fn brief<'a>(question: &'a str, lang: &'a super::super::language::OutLang) -> Brief<'a> {
+        Brief { question, messages: &[], material: "", prefs: &[], kind: "", tier: super::super::light::Tier::Large, lang }
     }
 
     #[test]
     fn the_request_says_what_was_asked_and_in_which_language() {
-        let text = request(&brief("Опиши город Карлунд", true));
-        assert!(text.contains("Опиши город Карлунд") && text.contains("in Russian") && text.contains("at most 3 short questions"), "{text}");
+        let ru = super::super::language::OutLang::of("ru");
+        let text = request(&brief("Опиши город Карлунд", &ru));
+        assert!(text.contains("Опиши город Карлунд") && text.ends_with("Write in Russian. Пиши по-русски.") && text.contains("at most 3 short questions"), "{text}");
         assert!(!text.contains("EARLIER IN THE CHAT") && !text.contains("WHAT THE WORLD ALREADY SAYS"));
     }
 

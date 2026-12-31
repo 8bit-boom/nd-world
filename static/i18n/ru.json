@@ -1466,5 +1466,22 @@
  "Will not be applied": "Не будет применено",
  "The new text will be added below the old one.": "Новый текст будет добавлен под старым.",
  "Hidden blocks kept: {n}.": "Скрытые блоки сохранены: {n}.",
- "Also remove the hidden blocks ({n})": "Удалить и скрытые блоки ({n})"
+ "Also remove the hidden blocks ({n})": "Удалить и скрытые блоки ({n})",
+ "Answer in": "Отвечать на",
+ "The language of everything the AI writes in this project: answers, questions and new entries. Names already in the world are never translated.": "Язык всего, что ИИ пишет в этом проекте: ответов, вопросов и новых статей. Уже существующие в мире имена не переводятся.",
+ "This message only": "Только это сообщение",
+ "A different language for the next message only": "Другой язык только для следующего сообщения",
+ "As above": "Как выше",
+ "Automatic (your message)": "Автоматически (по сообщению)",
+ "Automatic ({lang})": "Автоматически ({lang})",
+ "Other…": "Другой…",
+ "Language name (not checked)": "Название языка (без проверки)",
+ "A language typed here is not checked after writing.": "Введённый здесь язык после написания не проверяется.",
+ "Answers in {lang}": "Ответы на {lang}",
+ "This came out in {got}.": "Ответ получился на языке {got}.",
+ "Rewrite in {want}": "Переписать на {want}",
+ "This entry is in {lang}, so it stays in {lang}.": "Статья написана на языке {lang} и остаётся на нём.",
+ "This entry is in {lang}; the new text is in another language.": "Статья на языке {lang}, а новый текст на другом.",
+ "Write it in {lang} instead": "Написать на языке {lang}",
+ "The next answer is a prompt for an image model, written by its guide. Stays on until you turn it off. A message that asks for an image prompt does this by itself. The prompt itself stays in English unless the image guide says otherwise.": "Следующий ответ — промпт для модели изображений по её руководству. Действует, пока не выключите. Сообщение с просьбой о промпте включает это само. Сам промпт остаётся на английском, если руководство по изображениям не требует другого."
 }

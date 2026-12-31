@@ -502,7 +502,7 @@ test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 1500
       await page.waitForSelector('#wb-ent-askq', { state: 'hidden' });
       assert.match(await page.getAttribute('#wb-ent-write', 'class'), /wb-ent-primary/);
       await page.selectOption('#wb-ent-set-questions', 'true');
-      await page.selectOption('#wb-ent-set-language', 'page');
+      await page.selectOption('#wb-ent-set-language', 'auto');
 
       assert.deepEqual(page.__problems, []);
       await page.context().close();

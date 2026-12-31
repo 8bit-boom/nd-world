@@ -28,17 +28,18 @@ pub(super) struct Style {
     pub words: i64,
     /// the line at the end of a request that says which language to write in
     pub language: String,
+    pub lang: super::language::OutLang,
 }
 
-pub(super) fn style(db: &Connection, wid: i64, pid: i64, page_line: &str) -> Style {
+pub(super) fn style(db: &Connection, wid: i64, pid: i64, lang: &super::language::OutLang) -> Style {
     let s = super::settings::project_entity_tab(db, wid, pid);
-    let language = match s["language"].as_str() {
-        Some("en") => " Write it in English.".to_string(),
-        Some("ru") => " Write it in Russian.".to_string(),
-        _ if page_line.is_empty() => " Write it in English.".to_string(),
-        _ => page_line.to_string(),
-    };
-    Style { creativity: tune::creativity_of(s["creativity"].as_str()), words: s["words"].as_i64().unwrap_or(300), language }
+    Style { creativity: tune::creativity_of(s["creativity"].as_str()), words: s["words"].as_i64().unwrap_or(300), language: lang.tail(), lang: lang.clone() }
+}
+
+/// What holds for names, tags and fixed words in the chosen language; "" for none
+fn rules(db: &Connection, wid: i64, style: &Style) -> String {
+    let guide = super::style_guide::writing_block(db, wid, true).lines().any(|l| { let l = l.trim_start_matches(['#', '*', '-', ' ']).to_lowercase(); l.starts_with("language") || l.starts_with("язык") });
+    style.lang.rules(guide, false)
 }
 
 pub(super) fn temperature(style: &Style) -> f64 {
@@ -161,12 +162,13 @@ pub(super) fn write_request(db: &Connection, wid: i64, d: &Draft, kind: &str, wo
         out.push_str(&format!("\nKeep these exactly (already decided by the game master):\n=====\n{known}====="));
     }
     // the layout's first line is its own name line; the shape above has one already
-    let russian = style.language.contains("Russian");
+    let russian = style.lang.russian();
     let whole = super::paste::skeleton(kind, russian, style.words);
     let layout = whole.split_once('\n').map_or("", |x| x.1);
     out.push_str(&format!("\nLAYOUT of the description (drop a section with nothing to say):\n{layout}\n{}", super::paste::NO_NOTES));
     out.push_str(&tune::creativity_text(style.creativity, tune::Aside::SecretsLines));
-    out.push_str(&tune::length_text(style.words, style.language.contains("Russian"), true));
+    out.push_str(&tune::length_text(style.words, style.lang.russian(), true));
+    out.push_str(&rules(db, wid, style));
     out.push_str(&format!("\nWrite the entry now.{}", style.language));
     out
 }
@@ -177,7 +179,7 @@ pub(super) fn write_system() -> &'static str {
 
 /// How many tokens the whole entry may take
 pub(super) fn write_budget(style: &Style) -> i64 {
-    let per_word = tune::tokens_per_word(style.language.contains("Russian"));
+    let per_word = tune::tokens_per_word(style.lang.russian());
     ((style.words as f64 * per_word * 1.6) as i64 + 500).min(6_000)
 }
 
@@ -425,17 +427,18 @@ pub(super) fn field_request(db: &Connection, wid: i64, d: &Draft, t: &Target, ho
         _ => "",
     });
     if t.key == "body" && matches!(how, "suggest" | "improve" | "longer") {
-        out.push_str(&super::paste::layout_line(&kind, style.language.contains("Russian"), if how == "suggest" { style.words } else { 0 }));
+        out.push_str(&super::paste::layout_line(&kind, style.lang.russian(), if how == "suggest" { style.words } else { 0 }));
     } else if t.key == "body" && now.contains("## ") {
         out.push_str("\nKeep the layout and its headings.");
     }
     if t.key == "body" && how == "suggest" {
-        out.push_str(&tune::length_text(style.words, style.language.contains("Russian"), false));
+        out.push_str(&tune::length_text(style.words, style.lang.russian(), false));
     }
     if !t.choices.is_empty() {
         out.push_str(&format!("\nAnswer with exactly one of: {}", t.choices.join(", ")));
     }
     if how != "fix" {
+        out.push_str(&rules(db, wid, style));
         out.push_str(&style.language);
     }
     out

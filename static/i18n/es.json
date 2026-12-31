@@ -1064,5 +1064,22 @@
  "Will not be applied": "No se aplicará",
  "The new text will be added below the old one.": "El texto nuevo se añadirá debajo del anterior.",
  "Hidden blocks kept: {n}.": "Bloques ocultos conservados: {n}.",
- "Also remove the hidden blocks ({n})": "Quitar también los bloques ocultos ({n})"
+ "Also remove the hidden blocks ({n})": "Quitar también los bloques ocultos ({n})",
+ "Answer in": "Responder en",
+ "The language of everything the AI writes in this project: answers, questions and new entries. Names already in the world are never translated.": "El idioma de todo lo que escribe la IA en este proyecto: respuestas, preguntas y entradas nuevas. Los nombres que ya existen en el mundo nunca se traducen.",
+ "This message only": "Solo este mensaje",
+ "A different language for the next message only": "Otro idioma solo para el siguiente mensaje",
+ "As above": "Como arriba",
+ "Automatic (your message)": "Automático (tu mensaje)",
+ "Automatic ({lang})": "Automático ({lang})",
+ "Other…": "Otro…",
+ "Language name (not checked)": "Nombre del idioma (sin comprobar)",
+ "A language typed here is not checked after writing.": "Un idioma escrito aquí no se comprueba después.",
+ "Answers in {lang}": "Responde en {lang}",
+ "This came out in {got}.": "Esto salió en {got}.",
+ "Rewrite in {want}": "Reescribir en {want}",
+ "This entry is in {lang}, so it stays in {lang}.": "Esta entrada está en {lang}, así que sigue en {lang}.",
+ "This entry is in {lang}; the new text is in another language.": "Esta entrada está en {lang}; el texto nuevo está en otro idioma.",
+ "Write it in {lang} instead": "Escribirlo en {lang}",
+ "The next answer is a prompt for an image model, written by its guide. Stays on until you turn it off. A message that asks for an image prompt does this by itself. The prompt itself stays in English unless the image guide says otherwise.": "La siguiente respuesta es un prompt para un modelo de imagen, escrito según su guía. Sigue activo hasta que lo apagues. Un mensaje que pide un prompt de imagen lo hace solo. El prompt queda en inglés salvo que la guía diga otra cosa."
 }

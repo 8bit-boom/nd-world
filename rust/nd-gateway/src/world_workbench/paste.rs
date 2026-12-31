@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 pub const NOTES_FIELD: &str = "notes";
 
 /// The part of the paste-ready prompt every format shares: the blocks, the voice, what must never be in the text (WB-28)
-pub const PASTE_READY_TEXT: &str = "\n\nPASTE-READY ENTITY TEXT. The GM wants text to paste straight into a world entity, not an analysis. Write each field in its own fenced block: ```nd-text field: name, then ```nd-text field: summary, then ```nd-text field: description (the full text), and one block per other field the GM asked for (use the template's field names). Write in the voice of this world and in the language the GM wrote to you (Russian if they wrote Russian). The name is plain text; the summary is one or two plain sentences, no markdown. No citation marks ([S1], [[...]]), no bracket labels ([Proposed], [Open], [Inferred]), no quotes of the evidence, no comments about the text. Use what the world already says; where it says nothing, invent in keeping with it and do not mark the invention inside the text. Anything you are unsure of, any open question and any choice the GM should make goes into a last block ```nd-text field: notes (\"Notes for you\"), never into the text itself.";
+pub const PASTE_READY_TEXT: &str = "\n\nPASTE-READY ENTITY TEXT. The GM wants text to paste straight into a world entity, not an analysis. Write each field in its own fenced block: ```nd-text field: name, then ```nd-text field: summary, then ```nd-text field: description (the full text), and one block per other field the GM asked for (use the template's field names). Write in the voice of this world. The name is plain text; the summary is one or two plain sentences, no markdown. No citation marks ([S1], [[...]]), no bracket labels ([Proposed], [Open], [Inferred]), no quotes of the evidence, no comments about the text. Use what the world already says; where it says nothing, invent in keeping with it and do not mark the invention inside the text. Anything you are unsure of, any open question and any choice the GM should make goes into a last block ```nd-text field: notes (\"Notes for you\"), never into the text itself.";
 /// (SM-13) Added only when the turn may ask, and only when it may offer takes
 const ASK_FIRST_SENTENCE: &str = " If you need answers from the GM before you can write, ask the questions first and write the blocks after.";
 const VARIANTS_SENTENCE: &str = " If you offer variants, every variant holds its own complete set of blocks.";
@@ -23,7 +23,7 @@ pub const FORMAT_SHORT: &str = "short";
 pub const FORMATS: [&str; 3] = [FORMAT_STRUCTURED, FORMAT_PLAIN, FORMAT_SHORT];
 
 /// (SM-15) The short form of the shared part, for small and compact models
-const PASTE_SHORT: &str = "\n\nPASTE-READY ENTITY TEXT. Write text to paste into an entity, one fenced block per field: ```nd-text field: name, ```nd-text field: summary (one or two plain sentences), ```nd-text field: description (the full text), and one per other field asked for. Use the world's voice and the GM's language; no [S1] marks, [[links]], [Proposed]-style labels or comments. Keep the world's facts; invent only what fits them. Doubts and questions go into a last block ```nd-text field: notes, never into the text.";
+const PASTE_SHORT: &str = "\n\nPASTE-READY ENTITY TEXT. Write text to paste into an entity, one fenced block per field: ```nd-text field: name, ```nd-text field: summary (one or two plain sentences), ```nd-text field: description (the full text), and one per other field asked for. Use the world's voice; no [S1] marks, [[links]], [Proposed]-style labels or comments. Keep the world's facts; invent only what fits them. Doubts and questions go into a last block ```nd-text field: notes, never into the text.";
 
 /// What entity pages render (the same renderer as `nd_render::md::render_md`): CommonMark with tables and strikethrough; raw HTML is shown as text. Names of other
 /// entities link by themselves when the page is shown, so the text just spells them.
@@ -197,9 +197,9 @@ pub fn kind_group(text: &str) -> &'static str {
 
 /// The whole paste-ready prompt: the shared part, then the layout for `format` (and, when structured, the one for this kind). `kind` is the GM's pick or words from
 /// their request; `request` is used when no kind was picked. `asks`: this turn may ask the GM; `takes`: it may offer several takes. `words`: the length
-/// target (0 = none); the request's own language picks the headings.
+/// target (0 = none); `russian`: the headings are the Russian ones.
 #[allow(clippy::too_many_arguments)]
-pub fn prompt(kind: &str, request: &str, format: &str, asks: bool, takes: bool, short: bool, words: i64) -> String {
+pub fn prompt(kind: &str, request: &str, format: &str, asks: bool, takes: bool, short: bool, words: i64, russian: bool) -> String {
     let mut out = String::from(if short { PASTE_SHORT } else { PASTE_READY_TEXT });
     if asks { out.push_str(ASK_FIRST_SENTENCE); }
     if takes { out.push_str(VARIANTS_SENTENCE); }
@@ -208,7 +208,7 @@ pub fn prompt(kind: &str, request: &str, format: &str, asks: bool, takes: bool, 
         FORMAT_SHORT => out.push_str(SHORT_TEXT),
         _ => {
             out.push_str(if short { SYNTAX_SHORT } else { SYNTAX });
-            out.push_str(&skeleton(if kind.trim().is_empty() { request } else { kind }, super::tune::is_russian(request), words));
+            out.push_str(&skeleton(if kind.trim().is_empty() { request } else { kind }, russian, words));
         }
     }
     out.push('\n');
@@ -485,9 +485,9 @@ mod tests {
     #[test]
     fn every_entity_text_prompt_has_the_layout_and_forbids_a_report() {
         for short in [false, true] {
-            let p = prompt("", "Опиши город Карлунд", FORMAT_STRUCTURED, false, false, short, 0);
+            let p = prompt("", "Опиши город Карлунд", FORMAT_STRUCTURED, false, false, short, 0, true);
             assert!(p.contains("## Положение дел") && p.ends_with(NO_NOTES), "{p}");
-            assert!(prompt("location", "Describe Karlund", FORMAT_PLAIN, false, false, short, 0).ends_with(NO_NOTES));
+            assert!(prompt("location", "Describe Karlund", FORMAT_PLAIN, false, false, short, 0, false).ends_with(NO_NOTES));
         }
     }
 

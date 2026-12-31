@@ -69,7 +69,7 @@ pub(crate) fn ensure_table(db: &Connection) -> bool {
         has > 0 || db.execute_batch("ALTER TABLE ai_chat_turns ADD COLUMN sampling_json TEXT NOT NULL DEFAULT ''").is_ok()
     })
     // what a continuation needs: the request options (req_json), the turn it continues (parent_id), the question the turn is waiting on (ask_id), and what kind of turn it is
-    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'"), ("variants_json", "TEXT NOT NULL DEFAULT ''"), ("diag_json", "TEXT NOT NULL DEFAULT ''"), ("tier_note", "TEXT NOT NULL DEFAULT ''"), ("speed_note", "TEXT NOT NULL DEFAULT ''"), ("primary_json", "TEXT NOT NULL DEFAULT ''"), ("style_note", "TEXT NOT NULL DEFAULT ''"), ("web_json", "TEXT NOT NULL DEFAULT ''")].iter().all(|(name, ty)| {
+    && [("req_json", "TEXT NOT NULL DEFAULT ''"), ("parent_id", "INTEGER NOT NULL DEFAULT 0"), ("ask_id", "INTEGER NOT NULL DEFAULT 0"), ("kind", "TEXT NOT NULL DEFAULT 'answer'"), ("variants_json", "TEXT NOT NULL DEFAULT ''"), ("diag_json", "TEXT NOT NULL DEFAULT ''"), ("tier_note", "TEXT NOT NULL DEFAULT ''"), ("speed_note", "TEXT NOT NULL DEFAULT ''"), ("primary_json", "TEXT NOT NULL DEFAULT ''"), ("style_note", "TEXT NOT NULL DEFAULT ''"), ("web_json", "TEXT NOT NULL DEFAULT ''"), ("lang_json", "TEXT NOT NULL DEFAULT ''")].iter().all(|(name, ty)| {
         let has: i64 = db.query_row("SELECT COUNT(*) FROM pragma_table_info('ai_chat_turns') WHERE name=?1", [name], |r| r.get(0)).unwrap_or(1);
         has > 0 || db.execute_batch(&format!("ALTER TABLE ai_chat_turns ADD COLUMN {name} {ty}")).is_ok()
     })
@@ -161,6 +161,8 @@ struct Req {
     image: Option<super::image_guides::Pick>,
     /// the entities tagged as primary sources of the chat (primary.rs)
     primary: Vec<i64>,
+    /// the language of this answer (language.rs): kept by everything that continues it
+    out_lang: Option<super::language::OutLang>,
 }
 
 /// (SM-12) The one output format of a turn: only its text is added to the prompt.
@@ -205,10 +207,17 @@ const PAGE_CITE: &str = "Cite the passages you use as [S1], [S2] (their numbers)
 /// For a model that thinks by itself
 const PAGE_THINK: &str = "\n\nMethod: before you answer, work through the question step by step inside <think>...</think>: what the evidence says, whether each claim you are about to make is supported by it, what is unknown. Then give only the finished answer after the closing tag.";
 
+/// The language line an older cached page adds to its opening text: the server owns that instruction
+fn without_page_language(template: &str) -> String {
+    static R: OnceLock<regex::Regex> = OnceLock::new();
+    R.get_or_init(|| regex::Regex::new(r"\n*(?:Reply in the language the user writes in\.|Reply in [^\n]{1,60}? \(the user's interface language\) unless the user asks for another language; keep names, quotes and terms from the world as written\.)").expect("a fixed pattern"))
+        .replace_all(template, "").into_owned()
+}
+
 /// (LM-09, SM-13) The page's opening text as the system message holds it (the same for the whole conversation), and what this turn needs of the sentences that
 /// depend on the format or the model: those go into the last message.
 fn page_text(req: &Req) -> (String, String) {
-    let mut system = super::compose::without_evidence(&req.template);
+    let mut system = without_page_language(&super::compose::without_evidence(&req.template));
     let output = req.output();
     let mut rules = String::new();
     for (sentence, wanted) in [(PAGE_CITE, req.image.is_none() && (req.mode_only || matches!(output, Output::Answer | Output::Confirm))), (PAGE_CANON, req.image.is_none() && (req.mode_only || output == Output::Answer)), (PAGE_THINK, !req.native)] {
@@ -505,6 +514,13 @@ struct Progress {
     take_draft: Option<Map<String, Value>>,
     /// (LM-08) what the turn's model requests cost together, when the server said
     speed: Option<crate::speed::CallSpeed>,
+    /// the answer's language, and the world's names (which are written in any language)
+    lang: super::language::OutLang,
+    names: Vec<String>,
+    /// set while the first words of an answer are watched for a wrong script; one restart at most
+    watch: bool,
+    /// the answer came out in another language: `{got, want, code}`, for the "Rewrite" button
+    drift: Value,
 }
 
 impl Progress {
@@ -570,6 +586,12 @@ impl Progress {
         if self.speed.is_some() {
             m["speed"] = json!(self.speed_line());
         }
+        if self.lang.named() {
+            m["out_lang"] = json!(self.lang);
+        }
+        if !self.drift.is_null() {
+            m["drift"] = self.drift.clone();
+        }
         if !self.notes.is_empty() {
             m["notes"] = json!(clean(&self.notes, 20000));
         }
@@ -631,8 +653,8 @@ impl Progress {
         }
         let _ = db.execute_batch("BEGIN IMMEDIATE");
         let updated = db.execute(
-            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10, variants_json=?11, diag_json=?12, tier_note=?13, speed_note=?14, primary_json=?15, style_note=?16, web_json=?17 WHERE id=?9 AND status='running'",
-            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0), nd_render::py_dumps_compact(&Value::Array(self.variants.clone())), if self.diag.is_empty() { String::new() } else { json!(self.diag).to_string() }, self.tier_note, self.speed_line(), if self.primary.is_empty() { String::new() } else { json!(self.primary).to_string() }, self.style, if self.web.is_null() { String::new() } else { self.web.to_string() }],
+            "UPDATE ai_chat_turns SET status=?1, text=?2, notes=?3, note='', phase=?4, citations_json=?5, error=?6, ms=?7, updated_at=?8, ask_id=?10, variants_json=?11, diag_json=?12, tier_note=?13, speed_note=?14, primary_json=?15, style_note=?16, web_json=?17, lang_json=?18 WHERE id=?9 AND status='running'",
+            params![status, self.text, self.notes, status, nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), error, self.started.elapsed().as_millis() as i64, now_secs(), self.tid, self.ask.as_ref().and_then(|a| a.get("id")).and_then(Value::as_i64).unwrap_or(0), nd_render::py_dumps_compact(&Value::Array(self.variants.clone())), if self.diag.is_empty() { String::new() } else { json!(self.diag).to_string() }, self.tier_note, self.speed_line(), if self.primary.is_empty() { String::new() } else { json!(self.primary).to_string() }, self.style, if self.web.is_null() { String::new() } else { self.web.to_string() }, if self.lang.named() { json!({"out_lang": self.lang, "drift": self.drift}).to_string() } else { String::new() }],
         ).unwrap_or(0);
         if updated > 0 && !self.silent {
             put_message(db, self.cid, self.tid, Some(msg));
@@ -753,7 +775,8 @@ async fn collect_once(cfg: &Config, db: &Db, body: &Map<String, Value>, p: &mut 
 async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
     let Some(conn) = crate::writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let mut p = Progress { tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, web: Value::Null, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), image: None, style: String::new(), primary: Default::default(), tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None };
+    let mut p = Progress { tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, web: Value::Null, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), image: None, style: String::new(), primary: Default::default(), tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None, lang: req.out_lang.clone().unwrap_or_else(|| super::language::resolve("auto", None, &req.question, "en", &[])), names: vec![], watch: false, drift: Value::Null };
+    p.names = super::language::known_names(&db.c(), wid);
     let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
     match result {
         // one tab was rewritten: it replaces its slot in the turn it came from, and this turn leaves no message
@@ -783,6 +806,9 @@ async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req)
     }
 }
 
+/// The error of a stream stopped because it opened in the wrong script
+const DRIFTED: &str = "drifted";
+
 /// One streamed model request, its tokens appended to the turn's text as they arrive. Ok(the error text of the stream, empty when it finished); Err("gone") when
 /// the turn was cancelled meanwhile, Err(NO_MODEL) with no model set up.
 async fn stream_answer(cfg: &Config, db: &Db, mut body: Map<String, Value>, p: &mut Progress) -> Result<String, String> {
@@ -805,6 +831,14 @@ async fn stream_answer(cfg: &Config, db: &Db, mut body: Map<String, Value>, p: &
             Ev::Speed(s) => p.add_speed(&s),
             Ev::Cut => cut = true,
             Ev::Other => {}
+        }
+        // (Pass 1b) an answer that opens in another script is stopped early, before the slow model writes all of it
+        if p.watch && p.text[start..].chars().count() >= super::language::WATCH_CHARS {
+            p.watch = false;
+            if super::language::wrong_script(&super::language::prose(&p.text[start..], &p.names), &p.lang) {
+                p.text.truncate(start);
+                return Err(DRIFTED.into());
+            }
         }
         // a model stuck repeating itself (common with heavily quantised ones) is stopped: leaving the loop closes the stream
         if p.text.len() >= checked + 200 {
@@ -1010,9 +1044,10 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             let kind = if !req.create_kind.is_empty() { req.create_kind.clone() } else if !req.paste_kind.is_empty() { req.paste_kind.clone() } else { super::create_ctx::kind_hint_of(&g, wid, &req.question).unwrap_or_default() };
             (super::settings::project_prefs(&g, wid, pid), kind, earlier_asks(&g, p.cid).into_iter().map(|e| e.0).collect::<Vec<_>>())
         };
-        let brief = super::ask_first::Brief { question: &req.question, messages: &req.messages, material: if cites.is_empty() { "" } else { &material }, prefs: &prefs, kind: &kind, tier: caps.tier, russian: super::tune::is_russian(&req.question) };
+        let (out_lang, names) = (p.lang.clone(), p.names.clone());
+        let brief = super::ask_first::Brief { question: &req.question, messages: &req.messages, material: if cites.is_empty() { "" } else { &material }, prefs: &prefs, kind: &kind, tier: caps.tier, lang: &out_lang };
         let temperature = req.sampling.get("temperature").and_then(Value::as_f64).unwrap_or(0.7);
-        let found = match own_model(cfg, db, &p.profile).await { Some((b, m)) => super::ask_first::model_questions(&b, &m, &brief, temperature).await, None => Err("no model is set".to_string()) };
+        let found = match own_model(cfg, db, &p.profile).await { Some((b, m)) => super::ask_first::model_questions(&b, &m, &brief, temperature, &names).await, None => Err("no model is set".to_string()) };
         sync(p, true)?;
         if let Some((preface, ask, general)) = { let g = db.c(); super::ask_first::card(&g, wid, &brief, found.as_ref().ok(), &seen) } {
             if general {
@@ -1082,7 +1117,9 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if output != Output::Confirm && asks_ok && req.ask_mode != "assume" && req.asks_left > 0 && asks_used(&req.messages) >= 1 { contract.push_str(super::ask::ROUND_TWO_TEXT); }
     // (SM-12) one output format per turn: entity text to paste (WB-28), a draft (WB-12), or the confirmation before a draft (WB-35)
     let asking = asks_ok && req.asks_left > 0 && !matches!(req.ask_mode.as_str(), "never" | "assume");
-    let russian = super::tune::is_russian(&req.question);
+    let lang = p.lang.clone();
+    // length budgets and headings follow the language written, not the language of the message
+    let russian = lang.russian() || (!lang.named() && super::tune::is_russian(&req.question));
     match output {
         Output::Answer => {
             if let Some((g, short)) = &guide {
@@ -1091,7 +1128,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             }
         }
         Output::EntityText => {
-            contract.push_str(&super::paste::prompt(if req.paste_kind.is_empty() { &req.create_kind } else { &req.paste_kind }, &req.question, &req.paste_format, asking, inline || requested, small, req.length_words));
+            contract.push_str(&super::paste::prompt(if req.paste_kind.is_empty() { &req.create_kind } else { &req.paste_kind }, &req.question, &req.paste_format, asking, inline || requested, small, req.length_words, russian));
             // (WB-42) how much to add beyond the world's text, and how long the text should be
             contract.push_str(&super::tune::creativity_text(&req.creativity, super::tune::Aside::NotesBlock));
             contract.push_str(&super::tune::length_text(req.length_words, russian, !matches!(req.paste_format.as_str(), super::paste::FORMAT_PLAIN | super::paste::FORMAT_SHORT) && !small));
@@ -1114,6 +1151,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         contract.push_str(&super::image_guides::alongside(g, *short));
         contract.push_str(&image_style);
     }
+    // (Pass 1b) what holds for names, tags and fixed words in the chosen language; the instruction itself closes the request
+    contract.push_str(&lang.rules(writing_style.lines().any(|l| { let l = l.trim_start_matches(['#', '*', '-', ' ']).to_lowercase(); l.starts_with("language") || l.starts_with("язык") }), guide.is_some()));
     // (SM-23) from here on the system prompt is material (summaries of this chat); what is before it are rules
     p.rules = system.clone();
     system.push_str(&summary_block);
@@ -1132,10 +1171,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         }
     }
     let web_block = web.as_ref().map_or(String::new(), |w| w.block.clone());
-    let mut prompt = super::compose::Layout { web: web_block, system, history, material, notes: String::new(), contract, variant: variant_line, closing: closing_line(output, p.two_step, asking, output != Output::Confirm && asks_ok && !small && req.ask_mode == "assume") };
-    if picture_too.is_some() {
-        prompt.closing.push_str(" End with the picture prompt in its ```text block.");
-    }
+    let mut prompt = super::compose::Layout { web: web_block, system, history, material, notes: String::new(), contract, variant: variant_line, closing: closing_line(output, p.two_step, asking, output != Output::Confirm && asks_ok && !small && req.ask_mode == "assume", picture_too.is_some(), &lang, guide.is_some()) };
     // (SM-23) a prompt that will not fit Studio's window loses its weakest passages here, before the model is asked anything
     let window = crate::long_io::known_window();
     if window > 0 && crate::long_io::chunking_on(&Map::new()) {
@@ -1258,7 +1294,21 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let history = prompt.messages(&prompt.variant, "");
     let system = prompt.system.clone();
     let body = body_for(&history, &system, req.level != "off", &req.level, req.preserve, &answer_sampling);
-    let mut error = stream_answer(cfg, db, body, p).await?;
+    p.watch = lang.named();
+    let mut error = match stream_answer(cfg, db, body, p).await {
+        Err(e) if e == DRIFTED => {
+            p.diag.push(format!("The answer began in another language, so it was stopped and started once more in {}.", lang.name));
+            p.dirty = true;
+            let mut stronger = prompt;
+            stronger.closing = format!("The last attempt started in another language. {}", stronger.closing);
+            let again = stronger.messages(&stronger.variant, "");
+            let body = body_for(&again, &system, req.level != "off", &req.level, req.preserve, &answer_sampling);
+            prompt = stronger;
+            stream_answer(cfg, db, body, p).await?
+        }
+        other => other?,
+    };
+    p.watch = false;
     // (web) before anything reads the answer for blocks: variants are split off and kept from here on
     hold_back_blocks(req, p, 0);
     // (WB-01) the model may have offered options inside one answer (`::: variant` sections): they are split off FIRST, so a question card
@@ -1301,7 +1351,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         let earlier: Vec<super::ask::Ask> = earlier_asks(&db.c(), p.cid).into_iter().map(|e| e.0).collect();
         let (kept, _) = super::ask::dedupe(super::ask::merge(found, super::ask::MAX_QUESTIONS - 1), &earlier);
         let (mut kept, _) = super::ask::drop_decided(kept, &prefs);
-        let _ = super::ask::quality(&mut kept, &req.question);
+        let _ = super::ask::quality(&mut kept, &p.lang.script_sample(&req.question));
         let kept = super::ask::answered_by_world(&db.c(), wid, kept);
         if !off && !kept.questions.is_empty() {
             let ask = super::ask::with_take(kept, &takes);
@@ -1363,7 +1413,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if error.is_empty() && req.ask_mode == "assume" && req.variants <= 1 && sections.is_empty() {
         if let Some((preface, ask)) = super::ask::split_answer(&p.text) {
             let (mut ask, _) = super::ask::drop_decided(ask, &prefs);
-            let _ = super::ask::quality(&mut ask, &req.question);
+            let _ = super::ask::quality(&mut ask, &p.lang.script_sample(&req.question));
             let mut ask = super::ask::answered_by_world(&db.c(), wid, ask);
             super::ask::ground_options(&db.c(), wid, &mut ask);
             if !ask.questions.is_empty() && ask.questions.iter().any(|q| q.options.iter().any(|o| o.recommended)) {
@@ -1399,7 +1449,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             let earlier = earlier_asks(&db.c(), p.cid);
             let (kept_ask, d1) = super::ask::dedupe(ask.clone(), &earlier.iter().map(|e| e.0.clone()).collect::<Vec<_>>());
             let (mut kept_ask, d2) = super::ask::drop_decided(kept_ask, &prefs);
-            let qual = super::ask::quality(&mut kept_ask, &req.question);
+            let qual = super::ask::quality(&mut kept_ask, &p.lang.script_sample(&req.question));
             let kept_ask = super::ask::answered_by_world(&db.c(), wid, kept_ask);
             // (QC-1) what was filtered out, and why, stays readable under the message
             for (n, why) in [(d1, "asked earlier in this chat"), (d2, "already decided in the project's remembered choices"), (qual.wrong_script, "in another script than your request"), (kept_ask.assumed_from_lore.len(), "answered by the world's own text")] {
@@ -1426,7 +1476,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
                 } };
             let mut again = history.clone();
             again.push(json!({"role": "assistant", "content": super::ask::history_text(&preface, &ask)}));
-            again.push(json!({"role": "user", "content": nudge}));
+            again.push(json!({"role": "user", "content": format!("{nudge}{}", p.lang.tail())}));
             p.text = if preface.is_empty() { String::new() } else { format!("{preface}\n\n") };
             p.note = "Answering without asking…".into();
             p.dirty = true;
@@ -1462,6 +1512,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if error.is_empty() && sections.is_empty() {
         let from = asked_again.as_ref().map_or(0, |a| p.text.len() - a.len());
         repair_blocks(cfg, db, wid, p, from).await?;
+        fix_draft_language(cfg, db, p, from).await?;
         if let Some(a) = asked_again.as_mut() { *a = p.text[from..].to_string(); }
     }
     // `nd-file` blocks become files in Reports, `nd-script` blocks are run and their output is added below them; the saved answer carries the result.
@@ -1496,7 +1547,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             break;
         }
         convo.push(json!({"role": "assistant", "content": raw}));
-        convo.push(json!({"role": "user", "content": format!("{FOLLOWUP}\n\n{}", applied.outputs.join("\n\n"))}));
+        convo.push(json!({"role": "user", "content": format!("{FOLLOWUP}\n\n{}{}", applied.outputs.join("\n\n"), p.lang.tail())}));
         // the context budget: a follow-up that would not fit the window is not asked for (the answer so far stands, with its outputs)
         if pl.dynamic && estimate(&system) + convo.iter().map(|m| estimate(m.get("content").and_then(Value::as_str).unwrap_or("")) + estimate(m.get("after").and_then(Value::as_str).unwrap_or(""))).sum::<i64>() > pl.window * 85 / 100 {
             p.text.push_str("\n\n[The script results were not sent back to the model: the conversation is near the model's context limit.]");
@@ -1521,6 +1572,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             Ok(_) | Err(_) => return Err("gone".into()),
         }
         repair_blocks(cfg, db, wid, p, seg).await?;
+        fix_draft_language(cfg, db, p, seg).await?;
         hold_back_blocks(req, p, seg);
         raw = p.text[seg..].to_string();
         error = String::new();
@@ -1534,7 +1586,47 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             stage_prose(cfg, db, wid, pid, req, p).await?;
         }
     }
+    // (Pass 1b) a chat answer is never rewritten behind the GM's back: it is said, with a button to write it again
+    if error.is_empty() && req.variants <= 1 && p.ask.is_none() && sections.is_empty() {
+        if let Some(got) = super::language::drifted(&super::language::prose(&p.text, &p.names), &p.lang) {
+            p.drift = json!({"got": got, "want": p.lang.name, "code": p.lang.value()});
+        }
+    }
     if error.is_empty() { Ok(()) } else { Err(error) }
+}
+
+/// The entities of an `nd-draft` block, each text field checked on its own (language.rs): a field in the wrong language gets one repair request
+async fn fix_draft_language(cfg: &Config, db: &Db, p: &mut Progress, from: usize) -> Result<(), String> {
+    if !p.lang.named() || !p.text.get(from..).is_some_and(|t| t.contains("```nd-draft")) { return Ok(()); }
+    let Some((backend, model)) = own_model(cfg, db, &p.profile).await else { return Ok(()) };
+    let mut part = p.text[from..].to_string();
+    let mut done = 0;
+    while let Some(open) = part[done..].find("```nd-draft").map(|i| done + i) {
+        let Some(start) = part[open..].find('\n').map(|i| open + i + 1) else { break };
+        let Some(end) = part[start..].find("\n```").map(|i| start + i) else { break };
+        done = end;
+        let Ok(mut v) = serde_json::from_str::<Value>(&part[start..end]) else { continue };
+        let list: Vec<&mut Value> = if v.is_array() { v.as_array_mut().into_iter().flatten().collect() } else if v.get("entities").is_some() { v["entities"].as_array_mut().into_iter().flatten().collect() } else { vec![&mut v] };
+        let mut notes = Vec::new();
+        for item in list {
+            if let Some(o) = item.as_object_mut() {
+                notes.extend(super::language::repair_entry(&backend, &model, &p.lang, o, &p.names).await);
+            }
+        }
+        if !notes.is_empty() {
+            p.diag.extend(notes);
+            let json = v.to_string();
+            done = start + json.len();
+            part.replace_range(start..end, &json);
+        }
+    }
+    if part != p.text[from..] {
+        p.text.truncate(from);
+        p.text.push_str(&part);
+        p.dirty = true;
+    }
+    if !p.flush(&db.c(), false) { return Err("gone".into()); }
+    Ok(())
 }
 
 /// The tokens of the window that web pages may take
@@ -1662,16 +1754,20 @@ async fn prose_drafts(cfg: &Config, db: &Db, wid: i64, req: &Req, p: &mut Progre
         (super::gen::world_kinds(&g, wid, &[]), hint, labels)
     };
     let found = match own_model(cfg, db, &p.profile).await {
-        Some((backend, model)) => super::prose::extract(&backend, &model, p.tier, &kinds, &labels, &entries).await,
+        Some((backend, model)) => super::prose::extract(&backend, &model, p.tier, &kinds, &labels, &entries, &p.lang).await,
         None => None,
     };
     if found.is_none() {
         p.diag.push("The details of the draft could not be read by the model, so it holds the name, summary and text only.".into());
     }
     let (mut out, mut notes) = (vec![], vec![]);
+    let repairer = own_model(cfg, db, &p.profile).await;
     for (k, e) in entries.iter().enumerate() {
         let got = found.as_deref().and_then(|f| super::prose::found_for(f, e, k));
-        let (draft, check) = super::prose::draft(e, got, &hint);
+        let (mut draft, check) = super::prose::draft(e, got, &hint);
+        if let Some((backend, model)) = &repairer {
+            p.diag.extend(super::language::repair_entry(backend, model, &p.lang, &mut draft, &p.names).await);
+        }
         if check {
             notes.push(format!("[Check the draft “{}”: the public text may still tell a secret.]", clean(&e.name, 80).replace(['[', ']'], " ")));
         }
@@ -1732,13 +1828,14 @@ fn creation_text(db: &Connection, wid: i64, pid: i64, req: &Req, asks_ok: bool, 
         super::create_ctx::brief_sized(db, wid, pid, &hint, &req.question, req.window >= super::light::WIDE_FROM, req.window, 1)
     });
     if asks_ok {
-        out.push_str(&super::create_ctx::question_hints(&hint, req.question.chars().any(|c| ('\u{0400}'..='\u{04ff}').contains(&c))));
+        out.push_str(&super::create_ctx::question_hints(&hint, req.out_lang.as_ref().map_or_else(|| super::tune::is_russian(&req.question), |l| l.russian())));
     }
     out
 }
 
-/// (SM-14) The last line of the prompt: the format once more, and the language. `asking`: the rules above let this turn ask first.
-fn closing_line(output: Output, two_step: bool, asking: bool, assumed: bool) -> String {
+/// (SM-14) The last line of the prompt: the format once more, and the language. `asking`: the rules above let this turn ask first. `picture_too`: the entry
+/// is followed by a picture prompt; `picture`: the answer holds a picture prompt at all.
+fn closing_line(output: Output, two_step: bool, asking: bool, assumed: bool, picture_too: bool, lang: &super::language::OutLang, picture: bool) -> String {
     // (WB-22) assume mode ends with the choices that were made
     let after = if assumed { ", then the one ```nd-ask block of the choices you made, if you made any, as the rules above say" } else { "" };
     let what = match output {
@@ -1748,7 +1845,8 @@ fn closing_line(output: Output, two_step: bool, asking: bool, assumed: bool) -> 
         Output::Draft => format!("Now write one ```nd-draft block and a line or two about it{}", if asking { " (or ask first, as the rules above say)" } else { "" }),
         Output::Confirm => "Now write the 3 to 5 short lines, with no block".to_string(),
     };
-    format!("{what}{after}, in the reply language your instructions name (else the language of that message).")
+    let then = if picture_too { " End with the picture prompt in its ```text block." } else { "" };
+    format!("{what}{after}.{then} {}", lang.closing(picture))
 }
 
 // ── asking inside a turn (WB-01) ──────────────────────────────────────────────
@@ -1999,7 +2097,7 @@ async fn variants_sequential(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Re
     if !found.is_empty() {
         let earlier: Vec<super::ask::Ask> = earlier_asks(&db.c(), p.cid).into_iter().map(|e| e.0).collect();
         let (mut kept, _) = super::ask::dedupe(super::ask::merge(found, super::ask::MAX_QUESTIONS - 1), &earlier);
-        let _ = super::ask::quality(&mut kept, &req.question);
+        let _ = super::ask::quality(&mut kept, &p.lang.script_sample(&req.question));
         let kept = super::ask::answered_by_world(&db.c(), wid, kept);
         if !kept.questions.is_empty() {
             let takes: Vec<(i64, String)> = p.variants.iter().filter(|v| v["state"] == json!("done")).map(|v| (v["n"].as_i64().unwrap_or(0), v["label"].as_str().unwrap_or("").to_string())).collect();
@@ -2023,11 +2121,13 @@ struct Begin {
     kind: &'static str,
     /// read the chat for its history, write nothing into it (a rewrite of one variant)
     no_chat: bool,
+    /// the interface language of the page that asks
+    page: String,
 }
 
 /// `POST /api/ai/projects/{pid}/turns`: save the question into the chat and start the turn. `{turn_id, chat_id}`.
-pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, Value>) -> Response<Body> {
-    begin(cfg, db, wid, pid, input, Begin::default())
+pub(super) fn start(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, Value>, page: &str) -> Response<Body> {
+    begin(cfg, db, wid, pid, input, Begin { page: page.to_string(), ..Default::default() })
 }
 
 /// Was the last finished answer an image prompt? Then "now for Flux" goes on from it.
@@ -2051,6 +2151,8 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         }
     }
     let base = a.req.clone();
+    let over = match super::language::override_of(input) { Ok(o) => o, Err(e) => return detail(StatusCode::UNPROCESSABLE_ENTITY, &e) };
+    let page = if a.page.is_empty() { "en".to_string() } else { a.page.clone() };
     let level = if let Some(b) = &base { b.level.clone() } else { let l = clean(input.get("think").and_then(Value::as_str).unwrap_or("off"), 24); if l.is_empty() || l.eq_ignore_ascii_case("none") { "off".to_string() } else { l } }; // `none` is Off, never a level
     // a level saved for another model runs as this model's nearest one (higher on a tie); a list nobody stated ("default") is only a guess, so it changes nothing
     let level = match super::settings::backend_for(db, wid, pid) {
@@ -2240,8 +2342,24 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             creativity: super::tune::creativity_of(input.get("creativity").and_then(Value::as_str)).to_string(),
                 light: input.get("light").and_then(Value::as_str).unwrap_or("auto").to_string(),
             length_words: super::tune::clamp_words(input.get("length_words").and_then(Value::as_i64).unwrap_or(0)),
-            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, mode_only, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new(), image, primary: vec![] } };
+            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, mode_only, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new(), image, primary: vec![], out_lang: None } };
         let mut req = req;
+        // (Pass 1b) a new answer (and a regenerated one) takes the current choice; one that continues an answer keeps that answer's language
+        if base.is_none() {
+            let continued = input.get("continue_of").and_then(Value::as_i64).and_then(|t| db.query_row("SELECT req_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3", params![t, pid, wid], |r| r.get::<_, String>(0)).ok()).and_then(|j| serde_json::from_str::<Req>(&j).ok()).and_then(|r| r.out_lang);
+            req.out_lang = Some(continued.unwrap_or_else(|| {
+                let names = super::language::known_names(db, wid);
+                // a short message ("yes, go on") says nothing about its language: the GM's earlier messages do
+                let said: Vec<&str> = std::iter::once(req.question.as_str()).chain(req.messages.iter().rev().filter(|m| m["role"] == "user").skip(1).take(3).filter_map(|m| m["content"].as_str())).collect();
+                let setting = super::settings::output_language(db, wid, pid).unwrap_or_else(|| "auto".into());
+                let mut found = super::language::resolve(&setting, over.as_deref(), &req.question, &page, &names);
+                for earlier in said.iter().skip(1) {
+                    if found.named() { break; }
+                    found = super::language::resolve(&setting, over.as_deref(), earlier, &page, &names);
+                }
+                found
+            }));
+        }
         // the tagged entities: what this message brings (saved with the chat), else what the chat has
         req.primary = match super::primary::ids_of(input.get("primary")) {
             Some(ids) => {
@@ -2261,7 +2379,8 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             }
             if req.length_words > 0 && !req.sampling.contains_key("num_predict") {
                 let tier = super::settings::backend_for(db, wid, pid).map_or(super::light::Tier::Large, |b| super::light::caps_for(&b, &b.model, Some(&req.light), req.window).tier);
-                let est = super::tune::estimate(req.length_words, super::tune::is_russian(&req.question), req.window, 0, &req.level, tier);
+                let russian = req.out_lang.as_ref().map_or_else(|| super::tune::is_russian(&req.question), |l| l.russian());
+                let est = super::tune::estimate(req.length_words, russian, req.window, 0, &req.level, tier);
                 req.sampling.insert("num_predict".into(), json!(est.answer_tokens));
                 req.length_cap = true;
             }
@@ -2324,6 +2443,7 @@ struct Row {
     image: Option<super::image_guides::Pick>,
     primary: Value,
     web: Value,
+    lang: Value,
 }
 
 /// the sampling line and the explicit options kept with an answer, put on its message
@@ -2350,9 +2470,9 @@ fn ask_value(db: &Connection, ask_id: i64) -> Option<Value> {
 
 fn load(db: &Connection, wid: i64, pid: i64, tid: i64) -> Option<Row> {
     db.query_row(
-        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json, diag_json, tier_note, speed_note, req_json, primary_json, style_note, web_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
+        "SELECT id, chat_id, status, phase, note, text, notes, citations_json, think, error, ms, created_at, sampling_json, ask_id, variants_json, diag_json, tier_note, speed_note, req_json, primary_json, style_note, web_json, lang_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
         params![tid, pid, wid],
-        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), diag: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(15)?).unwrap_or_default(), tier_note: r.get(16)?, speed_note: r.get(17)?, style_note: r.get(20)?, image: serde_json::from_str::<Value>(&r.get::<_, String>(18).unwrap_or_default()).ok().and_then(|v| serde_json::from_value(v["image"].clone()).ok()), primary: serde_json::from_str(&r.get::<_, String>(19).unwrap_or_default()).unwrap_or(Value::Null), web: serde_json::from_str(&r.get::<_, String>(21).unwrap_or_default()).unwrap_or(Value::Null) }),
+        |r| Ok(Row { id: r.get(0)?, chat_id: r.get(1)?, status: r.get(2)?, phase: r.get(3)?, note: r.get(4)?, text: r.get(5)?, notes: r.get(6)?, cites: serde_json::from_str::<Value>(&r.get::<_, String>(7)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), think: r.get(8)?, error: r.get(9)?, ms: r.get(10)?, created_at: r.get(11)?, sampling: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or(Value::Null), ask: ask_value(db, r.get(13)?), variants: serde_json::from_str::<Value>(&r.get::<_, String>(14)?).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default(), diag: serde_json::from_str::<Vec<String>>(&r.get::<_, String>(15)?).unwrap_or_default(), tier_note: r.get(16)?, speed_note: r.get(17)?, style_note: r.get(20)?, image: serde_json::from_str::<Value>(&r.get::<_, String>(18).unwrap_or_default()).ok().and_then(|v| serde_json::from_value(v["image"].clone()).ok()), primary: serde_json::from_str(&r.get::<_, String>(19).unwrap_or_default()).unwrap_or(Value::Null), web: serde_json::from_str(&r.get::<_, String>(21).unwrap_or_default()).unwrap_or(Value::Null), lang: serde_json::from_str(&r.get::<_, String>(22).unwrap_or_default()).unwrap_or(Value::Null) }),
     ).optional().ok().flatten()
 }
 
@@ -2387,6 +2507,8 @@ fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize, known_va
         if !row.style_note.is_empty() { m["style_guide"] = json!(row.style_note); }
         if !row.primary.is_null() { m["primary"] = row.primary.clone(); }
         if !row.web.is_null() { m["web"] = row.web.clone(); }
+        if !row.lang["out_lang"].is_null() { m["out_lang"] = row.lang["out_lang"].clone(); }
+        if !row.lang["drift"].is_null() { m["drift"] = row.lang["drift"].clone(); }
         if !row.error.is_empty() {
             m["error"] = json!(row.error);
             m["content"] = json!(if row.text.is_empty() { format!("⚠ {}", row.error) } else { format!("{}\n\n⚠ {}", row.text, row.error) });
@@ -2532,7 +2654,7 @@ pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
     if !cont_key.is_empty() {
         next.insert("client_key".into(), json!(cont_key));
     }
-    let resp = begin(cfg, db, wid, pid, &next, Begin { text: Some(text), user_extra: Some(extra), req: Some(base), parent_id: tid, kind: "answer", no_chat: false });
+    let resp = begin(cfg, db, wid, pid, &next, Begin { text: Some(text), user_extra: Some(extra), req: Some(base), parent_id: tid, kind: "answer", no_chat: false, ..Default::default() });
     if resp.status() != StatusCode::OK {
         // the chat could not go on (another answer is being written, the chat is too long): the questions wait again
         let _ = db.execute("UPDATE ai_asks SET status='waiting', answers_json='', answered_at=0 WHERE id=?1", params![ask_id]);
@@ -2573,7 +2695,7 @@ pub(super) fn change_answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, t
     next.insert("chat_id".into(), json!(row.chat_id));
     let text = format!("Revise your last answer: these answers changed:\n{}\nKeep everything else as it was, and write the whole revised answer.", changes.join("\n"));
     let earlier = continuations_of(db, pid, tid);
-    let resp = begin(cfg, db, wid, pid, &next, Begin { text: Some(text), user_extra: Some(extra), req: Some(base), parent_id: tid, kind: "answer", no_chat: false });
+    let resp = begin(cfg, db, wid, pid, &next, Begin { text: Some(text), user_extra: Some(extra), req: Some(base), parent_id: tid, kind: "answer", no_chat: false, ..Default::default() });
     if resp.status() != StatusCode::OK {
         let _ = db.execute("UPDATE ai_asks SET answers_json=?1 WHERE id=?2", params![old_value.to_string(), ask_id]);
         mark_message(db, row.chat_id, tid, &row_state(db, wid, pid, row.chat_id, tid), "answered", Some(&old_value));
@@ -2637,7 +2759,7 @@ fn revise(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64, user_id: 
     if !cont_key.is_empty() { next.insert("client_key".into(), json!(cont_key)); }
     let text = format!("Revise your last answer with these changes:\n{}\nKeep everything else as it was, and write the whole revised answer.", changes.join("\n"));
     let earlier = continuations_of(db, pid, tid);
-    let resp = begin(cfg, db, wid, pid, &next, Begin { text: Some(text), user_extra: Some(extra), req: Some(base), parent_id: tid, kind: "answer", no_chat: false });
+    let resp = begin(cfg, db, wid, pid, &next, Begin { text: Some(text), user_extra: Some(extra), req: Some(base), parent_id: tid, kind: "answer", no_chat: false, ..Default::default() });
     if resp.status() == StatusCode::OK { mark_replaced(db, row.chat_id, &earlier); }
     if resp.status() != StatusCode::OK {
         let _ = db.execute("UPDATE ai_asks SET status='assumed', answers_json='', answered_at=0 WHERE id=?1", params![ask_id]);
@@ -2684,8 +2806,8 @@ mod tests {
     #[test]
     fn assume_mode_is_told_to_end_with_the_block_of_choices() {
         for output in [Output::Answer, Output::EntityText, Output::Draft] {
-            assert!(closing_line(output, false, false, true).contains("then the one ```nd-ask block"));
-            assert!(!closing_line(output, false, false, false).contains("nd-ask"));
+            assert!(closing_line(output, false, false, true, false, &Default::default(), false).contains("then the one ```nd-ask block"));
+            assert!(!closing_line(output, false, false, false, false, &Default::default(), false).contains("nd-ask"));
         }
     }
 
@@ -2722,6 +2844,15 @@ mod tests {
             assert!(page.contains(&js), "{js}");
         }
         assert!(page.contains("_wbNative)) s +="), "the page leaves the written <think> block out for a model that thinks by itself");
+    }
+
+    #[test]
+    fn the_pages_own_language_line_is_taken_out() {
+        for line in ["Reply in the language the user writes in.", "Reply in Russian (the user's interface language) unless the user asks for another language; keep names, quotes and terms from the world as written."] {
+            assert_eq!(without_page_language(&format!("Be brief.\n\n{line}")), "Be brief.", "{line}");
+        }
+        let page = include_str!("../../../../static/js/nd-i18n.js");
+        assert!(page.contains("\"Reply in the language the user writes in.\"") && page.contains("(the user's interface language) unless the user asks for another language"), "the sentences the server takes out are the page's");
     }
 
     #[test]
@@ -3017,5 +3148,5 @@ pub(super) fn regenerate(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid:
     let mut next = Map::new();
     next.insert("chat_id".into(), json!(row.chat_id));
     next.insert("think".into(), json!(base.level.clone()));
-    begin(cfg, db, wid, pid, &next, Begin { text: Some(format!("Rewrite “{label}” with a different take.")), user_extra: None, req: Some(base), parent_id: tid, kind: "regen", no_chat: true })
+    begin(cfg, db, wid, pid, &next, Begin { text: Some(format!("Rewrite “{label}” with a different take.")), user_extra: None, req: Some(base), parent_id: tid, kind: "regen", no_chat: true, ..Default::default() })
 }

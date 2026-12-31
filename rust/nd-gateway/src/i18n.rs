@@ -60,6 +60,13 @@ pub fn chosen_language(headers: &HeaderMap) -> Option<&'static str> {
     if code == "en" { None } else { language_name(&code) }
 }
 
+/// The interface language's code (`en` when nothing was chosen): what Automatic goes by
+pub fn page_code(headers: &HeaderMap) -> String {
+    let code = headers.get(header::COOKIE).and_then(|c| c.to_str().ok()).and_then(|c| c.split(';').filter_map(|c| c.trim().strip_prefix("nd_lang=")).next());
+    let code = code.and_then(|c| percent_encoding::percent_decode_str(c).decode_utf8().ok()).map(|c| c.into_owned()).unwrap_or_default();
+    if language_name(&code).is_some() { code } else { "en".to_string() }
+}
+
 /// One sentence for an AI system prompt: answer in the chosen language ("" when English or unset).
 pub fn reply_language_line(headers: &HeaderMap) -> String {
     match chosen_language(headers) {

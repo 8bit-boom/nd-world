@@ -26,6 +26,8 @@ pub(crate) mod tune;
 pub(crate) mod light;
 mod longtext;
 mod look;
+mod builtin_questions;
+mod language;
 mod blocks;
 pub(crate) mod compose;
 pub(crate) mod paste;
@@ -2796,7 +2798,7 @@ fn blocking(
         Route::EntityDrafts(pid) => entity_draft::list(&db, wid, pid),
         Route::EntityDraftNew(pid) => entity_draft::create_draft(cfg, &db, wid, pid, actor.user_id, &input),
         Route::EntityDraft(pid, did) => entity_draft::read(cfg, &db, wid, pid, did),
-        Route::EntityDraftRun(pid, did) => entity_run::start(cfg, &db, wid, pid, did, &input, crate::i18n::reply_language_line(headers)),
+        Route::EntityDraftRun(pid, did) => entity_run::start(cfg, &db, wid, pid, did, &input, &crate::i18n::page_code(headers)),
         Route::EntityDraftStop(pid, did) => entity_run::stop(cfg, &db, wid, pid, did),
         Route::EntityDraftOffer(pid, did) => entity_run::offer(cfg, &db, wid, pid, did, &input),
         Route::EntityDraftAnswers(pid, did) => entity_ask::answers(cfg, &db, wid, pid, did, &input),
@@ -3207,7 +3209,7 @@ fn blocking(
             let think = Think::for_project(&db, wid, pid, &input);
             // (LM-15) "full" reads every piece; the default, "quick", the first ones
             let full = input.get("mode").and_then(Value::as_str) == Some("full");
-            match audit::start(cfg, &db, wid, pid, crate::i18n::reply_language_line(headers), think, full) {
+            match audit::start(cfg, &db, wid, pid, language::of_flow(&db, wid, pid, None, "", &crate::i18n::page_code(headers)).tail(), think, full) {
                 Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
                 None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the audit"),
             }
@@ -3258,9 +3260,14 @@ fn blocking(
                 return detail(StatusCode::BAD_REQUEST, "Say what the agent should do (goal)");
             }
             let think = Think::for_project(&db, wid, pid, &input);
+            // (Pass 1b) the goal is what Automatic reads
+            let out = match language::override_of(&input) {
+                Ok(over) => language::of_flow(&db, wid, pid, over.as_deref(), &goal, &crate::i18n::page_code(headers)),
+                Err(e) => return detail(StatusCode::UNPROCESSABLE_ENTITY, &e),
+            };
             // none asked: the Think level decides (and the model's tier: LM-18)
             let steps = input.get("max_steps").and_then(Value::as_i64);
-            match agent::start_agent(cfg, &db, wid, pid, &goal, steps, crate::i18n::reply_language_line(headers), think, (input.get("web").and_then(Value::as_bool) == Some(true)).then(|| clean(input.get("web_lang").and_then(Value::as_str).unwrap_or(""), 5).to_lowercase())) {
+            match agent::start_agent(cfg, &db, wid, pid, &goal, steps, if matches!(out.code.as_str(), "en" | "ru") { out.tail() } else { format!("{}{}", out.rules(false, false), out.tail()) }, think, (input.get("web").and_then(Value::as_bool) == Some(true)).then(|| clean(input.get("web_lang").and_then(Value::as_str).unwrap_or(""), 5).to_lowercase())) {
                 Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
                 None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the agent"),
             }
@@ -3588,7 +3595,7 @@ fn blocking(
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            let (status, mut body) = lore::model_check(cfg, &db, wid, pid, cid, &crate::i18n::reply_language_line(headers));
+            let (status, mut body) = lore::model_check(cfg, &db, wid, pid, cid, &language::of_flow(&db, wid, pid, None, "", &crate::i18n::page_code(headers)).tail());
             if status == 200 {
                 body["changes"] = list_changes(&db, wid, pid)["changes"].clone();
             }
@@ -3598,7 +3605,7 @@ fn blocking(
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            let (status, mut body) = longtext::start(cfg, &db, wid, pid, &input, crate::i18n::reply_language_line(headers));
+            let (status, mut body) = longtext::start(cfg, &db, wid, pid, &input, &crate::i18n::page_code(headers));
             if status == 200 { body["jobs"] = list_jobs(&db, wid, pid)["jobs"].clone(); }
             reply(StatusCode::from_u16(status).unwrap_or(StatusCode::OK), &body)
         }
@@ -3606,7 +3613,7 @@ fn blocking(
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            let (status, body) = batch::start(cfg, &db, wid, pid, &input, crate::i18n::reply_language_line(headers));
+            let (status, body) = batch::start(cfg, &db, wid, pid, &input, &crate::i18n::page_code(headers));
             if status == 200 {
                 let mut body = body;
                 body["jobs"] = list_jobs(&db, wid, pid)["jobs"].clone();
@@ -3618,7 +3625,7 @@ fn blocking(
             if !project_exists(&db, wid, pid) {
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
-            let (status, body) = gen::suggest(cfg, &db, wid, pid, &input);
+            let (status, body) = gen::suggest(cfg, &db, wid, pid, &input, &crate::i18n::page_code(headers));
             reply(StatusCode::from_u16(status).unwrap_or(StatusCode::OK), &body)
         }
         Route::ApplyMany(pid) => {
@@ -3762,7 +3769,7 @@ fn blocking(
             let method = think.method();
             let system = format!(
                 "You are a careful analyst and writer working for the game master of a tabletop campaign world. Work only from the evidence you are given; mark anything the evidence does not support as inference or unknown, and never invent canon beyond it. Keep GM-only and player-visible material apart. Deliver the finished result in this reply: do not ask the GM for more input and do not describe your own status or protocol; if something is missing, say what you assumed and carry on.{}{}",
-                method, crate::i18n::reply_language_line(headers)
+                method, language::of_flow(&db, wid, pid, None, &goal, &crate::i18n::page_code(headers)).tail()
             );
             let prompt = format!(
                 "Playbook: {name}.\n\nGoal: {goal}\n\n{}Evidence sources (cite them as [S1], [S2] ... where you use them):\n{}\n\nSteps to follow:\n{}\n\nWrite the result now.",
@@ -3906,7 +3913,7 @@ fn blocking(
                 "This playbook job cannot be restarted",
             )
         }
-        Route::TurnStart(pid) => turn::start(cfg, &db, wid, pid, &input),
+        Route::TurnStart(pid) => turn::start(cfg, &db, wid, pid, &input, &crate::i18n::page_code(headers)),
         Route::TurnGet(pid, tid) => turn::get(&db, wid, pid, tid, uri),
         Route::TurnCancel(pid, tid) => turn::cancel(&db, wid, pid, tid),
         Route::TurnAnswer(pid, tid, skip) => turn::answer(cfg, &db, wid, pid, tid, actor.user_id, &input, skip),

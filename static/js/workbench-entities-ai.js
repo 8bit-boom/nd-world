@@ -65,7 +65,7 @@
     }
     const retry = () => {
       const run = ui.draft().run;
-      start({ step: run.step, field: run.field || "", how: run.how || "", wish: run.wish || "" });
+      start({ step: run.step, field: run.field || "", how: run.how || "", wish: run.wish || "", output_language: run.over || undefined });
     };
 
     function drawRun() {
@@ -76,6 +76,7 @@
       const set = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
       set("wb-ent-run-text", view && view.text ? t(view.text) : "");
       set("wb-ent-run-note", view && view.note ? t(view.note) : "");
+      drawSwitch();
       set("wb-ent-run-time", view && view.kind === "running" ? t("{n} s", { n: view.seconds }) : "");
       const buttons = view ? view.buttons : [];
       const holder = $("wb-ent-run-buttons");
@@ -87,6 +88,21 @@
         continue: () => btn("Continue writing", () => start({ step: "write", how: "continue" })),
       };
       holder.replaceChildren(...buttons.map((b) => make[b]()));
+    }
+
+    // the step was written in the entry's language, or in another than the entry's: one click writes it the other way
+    function drawSwitch() {
+      const run = ui.draft().run || {}, other = !local && run.state === "done" ? run.switch : null;
+      let line = $("wb-ent-run-switch");
+      if (!other) { if (line) line.remove(); return; }
+      const key = [run.job_id, other.code].join();
+      if (line && line.dataset.key === key) return;
+      if (line) line.remove();
+      line = el("div", "wb-ent-run-switch");
+      line.id = "wb-ent-run-switch"; line.dataset.key = key;
+      line.appendChild(el("span", "wb-sub", t(other.keeps ? "This entry is in {lang}, so it stays in {lang}." : "This entry is in {lang}; the new text is in another language.", { lang: other.own })));
+      line.appendChild(btn(t("Write it in {lang} instead", { lang: other.name }), () => start({ step: run.step, field: run.field || "", how: run.how || "", wish: run.wish || "", output_language: other.code })));
+      $("wb-ent-run").after(line);
     }
 
     // ── one field ──
@@ -206,10 +222,29 @@
       });
     }
 
+    // the project's "Answer in", the same value as the composer's
+    const language = root.ndWbLanguage ? root.ndWbLanguage.control($("wb-ent-set-language"), {
+      onChange: async (value) => {
+        ui.world().output_language = value;
+        root.ndWbLanguage.load(value);
+        drawSettings();
+        const r = await call("POST", "/wb-settings", { output_language: value });
+        if (!r.ok) { local = t(r.data.detail || "Could not save the settings"); draw(); }
+      },
+    }) : null;
+    if (language) root.addEventListener("nd-wb-language", (e) => {
+      const w = ui.world();
+      if (w && w.settings) { w.output_language = e.detail; language.set(e.detail); }
+    });
     // ── the idea step: settings, and whether there is an AI at all ──
     function drawSettings() {
       const s = ui.world().settings || {};
       const words = [];
+      if (language) {
+        language.set(ui.world().output_language || "auto");
+        const chosen = $("wb-ent-set-language").selectedOptions[0];
+        if (chosen) words.push(chosen.textContent);
+      }
       document.querySelectorAll("#wb-ent [data-ent-setting]").forEach((select) => {
         select.value = String(s[select.dataset.entSetting]);
         const chosen = select.options[select.selectedIndex];

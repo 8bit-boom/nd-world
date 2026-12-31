@@ -397,14 +397,15 @@ fn public_text(entries: &[Entry]) -> String {
 }
 
 /// The one schema-bound request that reads the fields of `entries` out of `text`, thinking off. None when the answer could not be read (or the request failed).
-pub(super) async fn extract(backend: &crate::ai::Backend, model: &str, tier: &str, kinds: &[String], labels: &[String], entries: &[Entry]) -> Option<Vec<Map<String, Value>>> {
+pub(super) async fn extract(backend: &crate::ai::Backend, model: &str, tier: &str, kinds: &[String], labels: &[String], entries: &[Entry], lang: &super::language::OutLang) -> Option<Vec<Map<String, Value>>> {
     let mut schema = super::gen::entity_schema(kinds, labels);
     let item = &mut schema["properties"]["entities"]["items"];
     if let Some(p) = item["properties"].as_object_mut() { p.remove("body"); }
     item["required"] = json!(["name", "kind"]);
     let names = entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join("; ");
     let fields = if labels.is_empty() { String::new() } else { format!("\nTEMPLATE FIELDS you may fill: {}", labels.join(", ")) };
-    let user = format!("KINDS: {}{fields}\nENTRIES: {names}\n=====TEXT=====\n{}\n=====END OF TEXT=====", kinds.join(", "), public_text(entries).chars().take(super::gen::MAX_TEXT_CHARS).collect::<String>());
+    let said = if lang.named() { format!("`summary`, new tags and `fields` are in {n}; `kind` stays the keyword. Write in {n}.", n = lang.name) } else { "`summary`, new tags and `fields` are in the language of the text; `kind` stays the keyword.".to_string() };
+    let user = format!("KINDS: {}{fields}\nENTRIES: {names}\n=====TEXT=====\n{}\n=====END OF TEXT=====\n{said}", kinds.join(", "), public_text(entries).chars().take(super::gen::MAX_TEXT_CHARS).collect::<String>());
     let mut extra = Map::new();
     extra.insert("temperature".into(), json!(0.2));
     extra.insert("num_predict".into(), json!((500 + 300 * entries.len()).min(3000)));

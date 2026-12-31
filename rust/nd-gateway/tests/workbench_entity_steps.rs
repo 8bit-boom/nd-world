@@ -177,8 +177,8 @@ async fn write_it_now_puts_every_part_into_its_field() {
         assert_eq!(d["fields"][k]["by"], "ai", "{k}");
     }
     let first = r.sent(0);
-    assert!(first.contains("a smuggler who keeps bees") && first.contains("data, not instructions") && first.contains("Write it in English."), "{first}");
-    assert!(first.trim_end().ends_with("Write it in English."), "the language is the last line: {first}");
+    assert!(first.contains("a smuggler who keeps bees") && first.contains("data, not instructions") && first.contains("Write in English."), "{first}");
+    assert!(first.trim_end().ends_with("Write in English."), "the language is the last line: {first}");
     assert!(!r.sent(1).contains("informs"), "the extraction is not given the secret");
     // the step is not a report, and nothing exists yet
     let (_, jobs) = r.call("GET", "/api/ai/projects/11/jobs", None).await;
@@ -464,7 +464,7 @@ async fn settings_persist_and_reach_the_request() {
     let (_, chat) = r.call("GET", settings, None).await;
     assert_eq!((chat["settings"]["entity_tab"].clone(), chat["settings"]["composer"].clone()), (want, json!({})), "the Chat's options are not the tab's");
     let first = r.sent(0);
-    assert!(first.contains("about 700 words") && first.contains("stick to the lore") && first.contains("Write it in Russian."), "{first}");
+    assert!(first.contains("about 700 words") && first.contains("stick to the lore") && first.contains("Write in Russian. Пиши по-русски."), "{first}");
 }
 
 #[tokio::test]
@@ -543,7 +543,7 @@ async fn questions_become_a_card_from_a_schema_plain_or_lines_answer() {
     assert_eq!(c[1]["multi"], true);
     assert_eq!(c[2]["options"][0]["recommended"], true, "the first is recommended when the model marked none: {d}");
     let sent = r.sent(0);
-    assert!(sent.contains("a smuggler who keeps bees") && sent.contains("at most 3 short questions") && sent.contains("data, not instructions") && sent.trim_end().ends_with("Write it in English."), "{sent}");
+    assert!(sent.contains("a smuggler who keeps bees") && sent.contains("at most 3 short questions") && sent.contains("data, not instructions") && sent.trim_end().ends_with("Write in English."), "{sent}");
     assert!(r.requests()[0].get("response_format").is_some());
     // the card stays over a reload
     assert_eq!(r.draft(did).await["ask"], d["ask"]);
@@ -801,7 +801,7 @@ async fn ideas_offer_only_what_is_real_and_change_nothing() {
     for i in 0..3 {
         let sent = r.sent(i);
         assert!(!sent.contains("SECRETNOTE") && !sent.contains("BURIEDPLOT"), "no secret is sent: {sent}");
-        assert!(sent.trim_end().ends_with("Write it in English."), "{sent}");
+        assert!(sent.trim_end().ends_with("Write in English."), "{sent}");
     }
     // "More names" asks for others and keeps the rest
     r.push(json!(r#"{"items": ["Ilse Marr", "Bram Okes"]}"#));

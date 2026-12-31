@@ -663,3 +663,7 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-web-used ul{margin:.2rem 0;padding-left:1.1rem}
 .wb-web-query{margin:.15rem 0;color:var(--text-dim)}
 #wb-web-mode[hidden]{display:none}
+.wb-lang-other{width:9rem;padding:.1rem .3rem;font-size:.76rem}
+.wb-lang-other[aria-invalid="true"]{border-color:var(--danger,#e66)}
+.wb-lang-chip{font-size:.72rem;font-weight:700;letter-spacing:.04em;min-width:2.6em}
+.wb-ent-run-switch{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin:.3rem 0}

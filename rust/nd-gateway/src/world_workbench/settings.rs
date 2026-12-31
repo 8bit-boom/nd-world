@@ -213,6 +213,19 @@ pub(crate) fn project_entity_tab(db: &Connection, wid: i64, pid: i64) -> Value {
     out
 }
 
+/// (Pass 1b) The project's saved "Answer in" choice, `auto` / a code / `other:<name>`; None when the GM never chose
+pub(crate) fn output_language(db: &Connection, wid: i64, pid: i64) -> Option<String> {
+    load_raw(db, wid, pid).get("output_language").and_then(Value::as_str).and_then(super::language::valid)
+}
+
+/// The choice the Entities tab goes by: the project's, else the tab's own old setting (`en` or `ru`), else Automatic
+pub(crate) fn entity_output_language(db: &Connection, wid: i64, pid: i64) -> String {
+    output_language(db, wid, pid).unwrap_or_else(|| match project_entity_tab(db, wid, pid)["language"].as_str() {
+        Some(l @ ("en" | "ru")) => l.to_string(),
+        _ => "auto".to_string(),
+    })
+}
+
 /// Check and store the ask and variant keys of a settings POST into `saved`
 fn save_ask_keys(saved: &mut Value, input: &Map<String, Value>) -> Result<(), String> {
     if let Some(v) = input.get("prefs") {
@@ -236,6 +249,16 @@ fn save_ask_keys(saved: &mut Value, input: &Map<String, Value>) -> Result<(), St
             let mut cur = saved.get("entity_tab").and_then(Value::as_object).cloned().unwrap_or_default();
             cur.extend(new);
             saved["entity_tab"] = Value::Object(cur);
+        }
+    }
+    if let Some(v) = input.get("output_language") {
+        match v.as_str().and_then(super::language::valid) {
+            Some(l) => {
+                saved["output_language"] = json!(l);
+                // one choice from now on: the tab's old setting no longer counts
+                if let Some(tab) = saved.get_mut("entity_tab").and_then(Value::as_object_mut) { tab.remove("language"); }
+            }
+            None => return Err("output_language must be auto, a language code or other:<name>".into()),
         }
     }
     if let Some(v) = input.get("auto_compact") {
@@ -433,7 +456,7 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
     reply(StatusCode::OK, &json!({
         "ok": true, "model": model, "detected": loaded, "automatic": auto.map(|p| p.name), "choice": if chosen.is_empty() { "auto" } else { &chosen },
         "profiles": crate::model_profile::all().into_iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>(),
-        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline, "auto_compact": compact.enabled, "compact_at": compact.at, "compact_keep": compact.keep, "prefs": project_prefs(db, wid, pid), "composer": project_composer(db, wid, pid), "entity_tab": project_entity_tab(db, wid, pid)},
+        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline, "auto_compact": compact.enabled, "compact_at": compact.at, "compact_keep": compact.keep, "prefs": project_prefs(db, wid, pid), "composer": project_composer(db, wid, pid), "entity_tab": project_entity_tab(db, wid, pid), "output_language": output_language(db, wid, pid).unwrap_or_else(|| "auto".into()), "entity_output_language": entity_output_language(db, wid, pid)},
         "effective": eff, "line": line(&eff), "notices": b.as_ref().map(|b| notices(b, &model, think, &Map::new(), &project)).unwrap_or_default(),
         "profile": prof.map(|p| json!({"id": p.id, "name": p.name, "off": off})),
         "recommended": prof.map(|p| Value::Object(p.sampling_for(crate::model_profile::loaded_quant(&model).as_deref(), think).to_options())),

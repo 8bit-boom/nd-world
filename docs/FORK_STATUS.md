@@ -14,7 +14,8 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 
 ## Entity creation, pass 1 "stop losing things" (2026-12-31, branch `claude/github-repos-review-nett3f`; docs/WORKBENCH_TOOLS.md "Drafts")
 - [x] Editing an update draft no longer hides an entity from players; updates add connections, template fields and a GM note and list what they do not take; merge keeps connections, fields, note, the new name and hidden blocks, with "Add below"; "new entity from this text" puts each block in its place; Put "Replace" keeps hidden blocks; kind detection reads whole words; two drafts for one entity conflict only on the same field. Scripted tests only; not tried with a real model or a real phone.
-- [ ] Pass 1b (output language), 2 (read, look, then ask), 3 (sets of entries), 4 (world-fitting entries), 5 (thin entries).
+- [x] Pass 1b "output language" (docs/WORKBENCH_LANGUAGE.md): "Answer in" (saved) and "This message only", on the composer and the Entities tab; the server resolves and writes the instruction; wrong-script retry and field repair; built-in questions in German, Spanish, French, Japanese, Chinese. Scripted tests only; the translations of the questions and UI strings were not checked by a native speaker.
+- [ ] Pass 2 (read, look, then ask), 3 (sets of entries), 4 (world-fitting entries), 5 (thin entries).
 
 ## Owner requests, later on 2026-12-27 (branch `claude/github-repos-review-nett3f`)
 - [x] One readable layout for AI-written entity descriptions; code blocks wrap and copy; an image prompt makes no entity draft; "Ask me first" always shows a card.

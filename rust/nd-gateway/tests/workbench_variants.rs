@@ -480,7 +480,7 @@ async fn the_paste_ready_switch_works_both_ways() {
     let (_, v) = r.ask(json!({"client_key": "p5", "text": "Опиши гильдию воров"})).await;
     r.finished(v["turn_id"].as_i64().unwrap()).await;
     let s = system_of(&r);
-    assert!(s.contains("PASTE-READY") && s.contains("language the GM wrote"), "a Russian request is recognised");
+    assert!(s.contains("PASTE-READY") && s.contains("Write in Russian."), "a Russian request is recognised");
 }
 
 #[tokio::test]
