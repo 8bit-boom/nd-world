@@ -31,6 +31,7 @@ pub(crate) mod compose;
 pub(crate) mod paste;
 pub(crate) use tune::is_russian;
 mod prose;
+mod update;
 pub(crate) mod priority;
 pub(crate) mod create_ctx;
 pub(crate) mod gen;
@@ -625,17 +626,13 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
             }
         }
     }
+    let payload_map = payload.clone();
     let payload_text = nd_render::py_dumps_compact(&Value::Object(payload));
     let mut before = json!({});
     if action == "update" {
         let id = reference.parse::<i64>().unwrap_or(0);
         before = match kind {
-            "entity" => db.query_row(
-                "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1), COALESCE(aliases,'')
-                 FROM entities WHERE id=?1 AND world_id=?2",
-                params![id,wid],
-                |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0,"aliases":r.get::<_,String>(7)?}))
-            ).optional().ok().flatten().unwrap_or(json!({})),
+            "entity" => Some(drafts::entity_now(db, wid, id)).filter(|v| !v.is_null()).unwrap_or(json!({})),
             "entity_stats" => db.query_row(
                 "SELECT name, COALESCE(body,''), COALESCE(custom_fields_json,'{}'), COALESCE(template_id,0), COALESCE(updated_at,'') FROM entities WHERE id=?1 AND world_id=?2",
                 params![id,wid],
@@ -669,6 +666,15 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
             ).optional().ok().flatten().unwrap_or(json!({})),
             _ => json!({}),
         };
+    }
+    // the card says before Apply what an update would not take
+    if kind == "entity" && action == "update" {
+        let id = reference.parse::<i64>().unwrap_or(0);
+        if let Some(plan) = update::plan(db, wid, id, &payload_map, write_policy(db, wid, pid) == "auto_apply") {
+            let mut map = checks.as_object().cloned().unwrap_or_default();
+            update::listed(&mut map, &payload_map, Some(&plan));
+            checks = Value::Object(map);
+        }
     }
     let before_text = nd_render::py_dumps_compact(&before);
     let ok = db.execute(
@@ -1008,6 +1014,8 @@ fn apply_change_as(db: &Connection, wid: i64, pid: i64, cid: i64, user_id: i64, 
     // (WB-02) a row the Workbench creates is GM-only unless the draft says `true` as a real boolean AND the project does not auto-apply
     // (WB-05) what Apply wrote, kept with the change so an undo can tell whether anything happened to it since
     let mut applied_info = Value::Null;
+    // what an update would not apply, rewritten with the change
+    let mut left_out: Option<Option<Value>> = None;
     let apply_result: Result<(), String> = match (kind, action) {
         ("entity", "create") => {
             if payload.get("name").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
@@ -1255,79 +1263,27 @@ fn apply_change_as(db: &Connection, wid: i64, pid: i64, cid: i64, user_id: i64, 
         }
         ("entity", "update") => {
             let id = reference.parse::<i64>().unwrap_or(0);
-            let old = db.query_row(
-                "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1), COALESCE(aliases,'') FROM entities WHERE id=?1 AND world_id=?2",
-                params![id, wid],
-                |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0,"aliases":r.get::<_,String>(7)?})),
-            ).optional().ok().flatten();
-            let Some(old) = old else {
+            let old = drafts::entity_now(db, wid, id);
+            let Some(mut plan) = update::plan(db, wid, id, &payload, auto) else {
                 return detail(StatusCode::NOT_FOUND, "No such entity");
             };
-            if let Some(expected) = change["before"].as_object() {
-                if !expected.is_empty() {
-                    let fields_changed = [
-                        "name",
-                        "summary",
-                        "body",
-                        "subtype",
-                        "tags",
-                        "folder",
-                        "visible_to_players",
-                    ]
-                    .iter()
-                    .any(|field| expected.get(*field) != old.get(*field));
-                    if fields_changed {
-                        return reply(
-                            StatusCode::CONFLICT,
-                            &json!({"ok":false,"detail":"The target changed since this draft was staged","current":old,"draft":change}),
-                        );
-                    }
+            // only a field this draft writes, changed since it was staged, stops it
+            let expected = change["before"].as_object().cloned().unwrap_or_default();
+            let fields = update::conflicts(&expected, &old, &mut plan, &payload);
+            if !fields.is_empty() {
+                return reply(StatusCode::CONFLICT, &json!({"ok":false,"detail":"The target changed since this draft was staged","fields":fields,"current":old,"draft":change}));
+            }
+            match update::apply(db, wid, id, user_id, &plan) {
+                Ok(written) => {
+                    before = old;
+                    result_ref = id.to_string();
+                    applied_info = written;
+                    let mut checks = change["checks"].as_object().cloned().unwrap_or_default();
+                    update::listed(&mut checks, &payload, Some(&plan));
+                    left_out = Some(checks.get("not_applied").cloned());
+                    Ok(())
                 }
-            }
-            before = old.clone();
-            let name = payload
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or(old["name"].as_str().unwrap_or(""));
-            let summary = payload
-                .get("summary")
-                .and_then(Value::as_str)
-                .unwrap_or(old["summary"].as_str().unwrap_or(""));
-            let body = payload
-                .get("body")
-                .and_then(Value::as_str)
-                .unwrap_or(old["body"].as_str().unwrap_or(""));
-            let subtype = payload
-                .get("subtype")
-                .and_then(Value::as_str)
-                .unwrap_or(old["subtype"].as_str().unwrap_or(""));
-            // (WB-04) lists are united with what the entity has, unless the draft says `replace_lists`; a plain text value replaces as before
-            let replace_lists = payload.get("replace_lists").and_then(Value::as_bool).unwrap_or(false);
-            let tags: String = match payload.get("tags") {
-                Some(Value::Array(_)) => drafts::united(old["tags"].as_str().unwrap_or(""), &drafts::list_of(payload.get("tags"), 40, 40), replace_lists, 500),
-                Some(Value::String(t)) => t.clone(),
-                _ => old["tags"].as_str().unwrap_or("").to_string(),
-            };
-            let tags = tags.as_str();
-            let aliases: String = match payload.get("aliases") {
-                Some(Value::Array(_)) | Some(Value::String(_)) => drafts::united(old["aliases"].as_str().unwrap_or(""), &drafts::list_of(payload.get("aliases"), 40, 80), replace_lists, 500),
-                _ => old["aliases"].as_str().unwrap_or("").to_string(),
-            };
-            let folder = payload
-                .get("folder")
-                .and_then(Value::as_str)
-                .unwrap_or(old["folder"].as_str().unwrap_or(""));
-            let visible = payload
-                .get("visible_to_players")
-                .and_then(Value::as_bool)
-                .unwrap_or(old["visible_to_players"].as_bool().unwrap_or(true));
-            if db.query_row("SELECT 1 FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |_| Ok(())).is_ok() {
-                crate::entity_history::record_change(&db, id, &[("name", name.to_string().into()), ("summary", summary.to_string().into()), ("body", body.to_string().into()), ("subtype", subtype.to_string().into()),
-                    ("tags", tags.to_string().into()), ("folder", folder.to_string().into()), ("visible_to_players", (visible as i64).into())], Some(crate::entity_history::SRC_WORKBENCH));
-            }
-            match db.execute("UPDATE entities SET name=?1, summary=?2, body=?3, subtype=?4, tags=?5, folder=?6, visible_to_players=?7, updated_at=?8, aliases=?11 WHERE id=?9 AND world_id=?10",
-                params![name, summary, body, subtype, tags, folder, visible as i64, now_text, id, wid, aliases]) {
-                Ok(n) if n > 0 => { result_ref = id.to_string(); applied_info = drafts::entity_now(db, wid, id); Ok(()) }, Ok(_) => Err("No such entity".into()), Err(e) => Err(e.to_string())
+                Err(e) => Err(e),
             }
         }
         ("entity_stats", "update") => {
@@ -1464,6 +1420,12 @@ fn apply_change_as(db: &Connection, wid: i64, pid: i64, cid: i64, user_id: i64, 
                 "UPDATE ai_project_changes SET before_json=?1, result_ref=?2, status='applied', error='', updated_at=?3 WHERE id=?4",
                 params![before_text, result_ref, now, cid],
             );
+            if let Some(list) = left_out {
+                let _ = match list {
+                    Some(list) => db.execute("UPDATE ai_project_changes SET checks_json=json_set(CASE WHEN checks_json='' THEN '{}' ELSE checks_json END, '$.not_applied', json(?1)) WHERE id=?2", params![list.to_string(), cid]),
+                    None => db.execute("UPDATE ai_project_changes SET checks_json=json_remove(checks_json, '$.not_applied') WHERE id=?1 AND checks_json<>''", params![cid]),
+                };
+            }
             if !applied_info.is_null() {
                 let _ = db.execute("UPDATE ai_project_changes SET checks_json=json_set(CASE WHEN checks_json='' THEN '{}' ELSE checks_json END, '$.applied', json(?1)) WHERE id=?2", params![applied_info.to_string(), cid]);
             }
@@ -1553,6 +1515,20 @@ pub(crate) fn undo_change(db: &Connection, wid: i64, pid: i64, cid: i64, force: 
         if !stamp.is_empty() && drafts::stamp(db, table, id) != stamp {
             return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": format!("This {kind} was edited after it was applied, so an undo would overwrite those edits."), "reasons": ["it was edited after it was applied"]}));
         }
+    }
+    // an update that recorded what it wrote is taken back field by field, so other changes to the entity stay
+    if kind == "entity" && action == "update" && applied["wrote"].is_array() {
+        if !force {
+            let drifted = update::undo_drift(db, wid, id, &applied);
+            if !drifted.is_empty() {
+                return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": "The entity was edited after this change was applied; undoing it would overwrite those edits. Send force to undo anyway.", "current": drafts::entity_now(db, wid, id), "fields": drifted}));
+            }
+        }
+        if update::undo(db, wid, id, &change["before"], &applied).is_err() {
+            return detail(StatusCode::CONFLICT, "Could not undo this change");
+        }
+        let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
+        return reply(StatusCode::OK, &list_changes(db, wid, pid));
     }
     // (WB-05) an update is undone only while the entity still reads what Apply wrote, unless the GM forces it
     if kind == "entity" && action == "update" && !force {
@@ -3477,7 +3453,7 @@ fn blocking(
                 let (clean_payload, found) = drafts::normalize_entity(&db, wid, pid, &payload, action == "create");
                 payload = clean_payload;
                 // what the review remembers about where the draft came from survives an edit (WB-24 batch)
-                let kept_batch: Vec<(&str, Value)> = ["batch", "batch_k"].into_iter().filter_map(|k| checks.get(k).map(|v| (k, v.clone()))).collect();
+                let kept_batch: Vec<(&str, Value)> = ["batch", "batch_k", "retargeted", "merge_left", "put"].into_iter().filter_map(|k| checks.get(k).map(|v| (k, v.clone()))).collect();
                 checks = found.as_object().cloned().unwrap_or_default();
                 for (k, v) in kept_batch { checks.insert(k.into(), v); }
                 // (WB-26) the local lore hints are about the new text, and the draft's own old text is not "the world"; a model check (lore_check) was about the old text, so it is gone
@@ -3489,6 +3465,11 @@ fn blocking(
                         checks.insert("dupes".into(), json!(hits));
                     }
                 }
+            }
+            if kind == "entity" && action == "update" {
+                let id = change["ref"].as_str().and_then(|r| r.parse::<i64>().ok()).unwrap_or(0);
+                let plan = update::plan(&db, wid, id, &payload, write_policy(&db, wid, pid) == "auto_apply");
+                update::listed(&mut checks, &payload, plan.as_ref());
             }
             checks.insert("edited".into(), json!(true));
             let title = if kind == "entity" && action == "create" { payload.get("name").and_then(Value::as_str).map(|n| clean(n, 256)).filter(|n| !n.is_empty()) } else { None };
@@ -3505,6 +3486,33 @@ fn blocking(
             if change["status"].as_str() != Some("draft") {
                 return detail(StatusCode::CONFLICT, "Only a draft can be merged into another entity");
             }
+            // "Add below": the text a merge left out goes after the entity's own
+            if input.get("add_below").and_then(Value::as_bool) == Some(true) {
+                let mut checks = change["checks"].as_object().cloned().unwrap_or_default();
+                let mut unused = checks.get("merge_left").and_then(Value::as_array).cloned().unwrap_or_default();
+                let Some(at) = unused.iter().position(|x| x["code"] == "body_kept") else {
+                    return detail(StatusCode::CONFLICT, "This draft has no unused text to add");
+                };
+                let id = change["ref"].as_str().and_then(|r| r.parse::<i64>().ok()).unwrap_or(0);
+                let now_row = drafts::entity_now(&db, wid, id);
+                if now_row.is_null() {
+                    return detail(StatusCode::NOT_FOUND, "No such entity in this world");
+                }
+                let mut payload = change["payload"].as_object().cloned().unwrap_or_default();
+                let base = payload.get("body").and_then(Value::as_str).or_else(|| now_row["body"].as_str()).unwrap_or("").trim_end().to_string();
+                let added = unused.remove(at)["value"].as_str().unwrap_or("").to_string();
+                payload.insert("body".into(), json!(if base.is_empty() { added } else { format!("{base}\n\n{added}") }));
+                let mut before = change["before"].as_object().cloned().unwrap_or_default();
+                before.insert("body".into(), now_row["body"].clone());
+                checks.insert("merge_left".into(), Value::Array(unused));
+                let plan = update::plan(&db, wid, id, &payload, write_policy(&db, wid, pid) == "auto_apply");
+                update::listed(&mut checks, &payload, plan.as_ref());
+                let _ = db.execute(
+                    "UPDATE ai_project_changes SET payload_json=?1, before_json=?2, checks_json=?3, updated_at=?4 WHERE id=?5 AND project_id=?6 AND world_id=?7 AND status='draft'",
+                    params![nd_render::py_dumps_compact(&Value::Object(payload)), nd_render::py_dumps_compact(&Value::Object(before)), Value::Object(checks).to_string(), now_secs(), cid, pid, wid],
+                );
+                return reply(StatusCode::OK, &list_changes(&db, wid, pid));
+            }
             if change["kind"].as_str() != Some("entity") || change["action"].as_str() != Some("create") {
                 return detail(StatusCode::BAD_REQUEST, "Only a draft of a new entity can be turned into a merge");
             }
@@ -3520,10 +3528,14 @@ fn blocking(
             if strategy == "replace" && input.get("confirm_replace").and_then(Value::as_bool) != Some(true) {
                 return detail(StatusCode::CONFLICT, "Replace overwrites the entity's text; send confirm_replace: true to do it");
             }
-            let payload = drafts::retarget_payload(&now_row, change["payload"].as_object().cloned().unwrap_or_default(), strategy);
+            let new = change["payload"].as_object().cloned().unwrap_or_default();
+            let (payload, unused) = update::merge(&db, wid, target, &now_row, &new, strategy);
             let mut checks = change["checks"].as_object().cloned().unwrap_or_default();
             checks.remove("dupes");
             checks.insert("retargeted".into(), json!({"from": "create", "target_id": target, "strategy": strategy}));
+            checks.insert("merge_left".into(), Value::Array(unused));
+            let plan = update::plan(&db, wid, target, &payload, write_policy(&db, wid, pid) == "auto_apply");
+            update::listed(&mut checks, &payload, plan.as_ref());
             let title = format!("{} (merge into {})", change["title"].as_str().unwrap_or(""), now_row["name"].as_str().unwrap_or(""));
             let _ = db.execute(
                 "UPDATE ai_project_changes SET action='update', ref=?1, title=?2, payload_json=?3, before_json=?4, checks_json=?5, updated_at=?6 WHERE id=?7 AND project_id=?8 AND world_id=?9 AND status='draft'",

@@ -22,7 +22,7 @@ pub(crate) const MAX_FOLDER: usize = 256;
 /// The kind used when a draft names none and the project sets no default
 pub(crate) const FALLBACK_KIND: &str = "character";
 /// Keys a draft may carry; anything else is reported, not silently dropped
-const KNOWN_KEYS: [&str; 18] = ["gm_note", "name", "kind", "subtype", "summary", "body", "tags", "aliases", "folder", "visible_to_players", "relations", "template_id", "template", "fields", "secrets", "replace_lists", "allow_duplicate", "title"];
+const KNOWN_KEYS: [&str; 19] = ["custom_fields", "gm_note", "name", "kind", "subtype", "summary", "body", "tags", "aliases", "folder", "visible_to_players", "relations", "template_id", "template", "fields", "secrets", "replace_lists", "allow_duplicate", "title"];
 
 /// The kind a draft gets when it names none: the project's `default_kind` setting when it is one of this world's kinds, else `character`.
 pub(crate) fn default_kind(db: &Connection, wid: i64, pid: i64) -> String {
@@ -69,9 +69,8 @@ fn hidden_blocks() -> &'static regex::Regex {
     R.get_or_init(|| regex::Regex::new(r"(?si)\[gmonly\].*?\[/gmonly\]|\[for=[0-9][^\]]*\].*?\[/for\]|\[reveal=[^\]]*\].*?\[/reveal\]").expect("a fixed pattern"))
 }
 
-/// A model's new text for an entity must not drop what was hidden in the old one. Returns the new text with every old hidden block it no longer holds
-/// added at its end, whether any was added, and whether the new public text tells what one of them hid.
-pub(crate) fn keep_hidden(old: &str, new: &str) -> (String, bool, bool) {
+/// The hidden blocks of `old` that `new` no longer holds, and whether the new public text tells what one of them hid
+pub(crate) fn missing_hidden<'a>(old: &'a str, new: &str) -> (Vec<&'a str>, bool) {
     let words = |s: &str| format!(" {} ", s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
     let inner = |block: &str| {
         let (from, to) = (block.find(']').map_or(0, |i| i + 1), block.rfind('[').unwrap_or(block.len()));
@@ -79,16 +78,29 @@ pub(crate) fn keep_hidden(old: &str, new: &str) -> (String, bool, bool) {
     };
     let hidden_now: Vec<String> = hidden_blocks().find_iter(new).map(|m| inner(m.as_str())).collect();
     let public = words(&hidden_blocks().replace_all(new, " "));
-    let (mut out, mut kept, mut told) = (new.trim_end().to_string(), false, false);
+    let (mut missing, mut told) = (Vec::new(), false);
     for block in hidden_blocks().find_iter(old).map(|m| m.as_str()) {
         let said = inner(block);
         if said.trim().is_empty() { continue; }
         told |= said.split_whitespace().count() >= 3 && public.contains(&said);
         if hidden_now.iter().any(|h| h.contains(&said)) { continue; }
-        out = format!("{out}{}{block}", if out.is_empty() { "" } else { "\n\n" });
-        kept = true;
+        missing.push(block);
     }
-    (if kept { out } else { new.to_string() }, kept, told)
+    (missing, told)
+}
+
+/// A model's new text for an entity must not drop what was hidden in the old one. Returns the new text with every old hidden block it no longer holds
+/// added at its end, whether any was added, and whether the new public text tells what one of them hid.
+pub(crate) fn keep_hidden(old: &str, new: &str) -> (String, bool, bool) {
+    let (missing, told) = missing_hidden(old, new);
+    if missing.is_empty() {
+        return (new.to_string(), false, told);
+    }
+    let mut out = new.trim_end().to_string();
+    for block in missing {
+        out = format!("{out}{}{block}", if out.is_empty() { "" } else { "\n\n" });
+    }
+    (out, true, told)
 }
 
 /// The cleaned payload of an entity draft and what was changed or left out, in words. `create`: a missing kind is a warning and takes the project's default.
@@ -197,12 +209,18 @@ pub(crate) fn normalize_entity(db: &Connection, wid: i64, pid: i64, raw: &Map<St
     if !slug.is_empty() {
         out.insert("template".into(), json!(proposal::one_line(&slug, 64)));
     }
-    if let Some(f) = raw.get("fields").and_then(Value::as_object).filter(|f| !f.is_empty()) {
-        let (_, _, left) = di_apply::match_fields_in(db, wid, &kind, &slug, out.get("template_id").and_then(Value::as_i64), f);
-        for (label, _) in &left {
-            warn.push(format!("Field “{}” is not in this kind's template; its text goes into the body under “Imported fields”.", proposal::one_line(label, 60)));
+    // one name for template fields; `custom_fields` (what the review form once wrote) is read too, and wins as it is the newer edit
+    let mut given = raw.get("fields").and_then(Value::as_object).cloned().unwrap_or_default();
+    given.extend(raw.get("custom_fields").and_then(Value::as_object).cloned().unwrap_or_default());
+    if !given.is_empty() {
+        // (an update is matched against its entity's own template: world_workbench/update.rs says what it cannot take)
+        if create {
+            let (_, _, left) = di_apply::match_fields_in(db, wid, &kind, &slug, out.get("template_id").and_then(Value::as_i64), &given);
+            for (label, _) in &left {
+                warn.push(format!("Field “{}” is not in this kind's template; its text goes into the body under “Imported fields”.", proposal::one_line(label, 60)));
+            }
         }
-        out.insert("fields".into(), Value::Object(f.clone()));
+        out.insert("fields".into(), Value::Object(given));
     }
     for key in ["replace_lists", "allow_duplicate"] {
         if let Some(b) = raw.get(key).and_then(Value::as_bool) {
@@ -411,45 +429,10 @@ pub(crate) fn sure_duplicate(hits: &[Value]) -> Option<&Value> {
 /// The entity's fields as an update draft reads and writes them (also what an undo compares with)
 pub(crate) fn entity_now(db: &Connection, wid: i64, id: i64) -> Value {
     db.query_row(
-        "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1), COALESCE(aliases,'') FROM entities WHERE id=?1 AND world_id=?2",
+        "SELECT name, COALESCE(summary,''), COALESCE(body,''), COALESCE(subtype,''), COALESCE(tags,''), COALESCE(folder,''), COALESCE(visible_to_players,1), COALESCE(aliases,''), COALESCE(custom_fields_json,'{}'), COALESCE(template_id,0) FROM entities WHERE id=?1 AND world_id=?2",
         params![id, wid],
-        |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0,"aliases":r.get::<_,String>(7)?})),
+        |r| Ok(json!({"name":r.get::<_,String>(0)?,"summary":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"subtype":r.get::<_,String>(3)?,"tags":r.get::<_,String>(4)?,"folder":r.get::<_,String>(5)?,"visible_to_players":r.get::<_,i64>(6)?!=0,"aliases":r.get::<_,String>(7)?,"custom_fields_json":r.get::<_,String>(8)?,"template_id":r.get::<_,i64>(9)?})),
     ).optional().ok().flatten().unwrap_or(Value::Null)
-}
-
-/// The update a "merge into this entity instead" draft carries: what `payload` (a new entity's fields) adds to the entity as it is now (`target`, from
-/// `entity_now`). `fill` fills only empty fields, `append` also adds the new text after the old, `replace` overwrites the fields the draft has. Nothing is
-/// ever blanked, and the tags and aliases are united (the update applies them as lists).
-pub(crate) fn retarget_payload(target: &Value, payload: Map<String, Value>, strategy: &str) -> Map<String, Value> {
-    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let mut out = Map::new();
-    for k in ["summary", "subtype", "folder"] {
-        let new = text(&Value::Object(payload.clone()), k);
-        if new.is_empty() {
-            continue;
-        }
-        let old = text(target, k);
-        if old.is_empty() || (strategy == "replace" && old != new) {
-            out.insert(k.into(), json!(new));
-        }
-    }
-    let new_body = text(&Value::Object(payload.clone()), "body");
-    let old_body = text(target, "body");
-    if !new_body.is_empty() {
-        match strategy {
-            "replace" if old_body != new_body => { out.insert("body".into(), json!(new_body)); }
-            "append" if !old_body.contains(&new_body) => { out.insert("body".into(), json!(if old_body.is_empty() { new_body } else { format!("{old_body}\n\n{new_body}") })); }
-            "fill" if old_body.is_empty() => { out.insert("body".into(), json!(new_body)); }
-            _ => {}
-        }
-    }
-    for k in ["tags", "aliases"] {
-        let items = list_of(payload.get(k), 40, 80);
-        if !items.is_empty() {
-            out.insert(k.into(), json!(items));
-        }
-    }
-    out
 }
 
 /// `updated_at` of a row of `table` ("quests" / "facts" / "entities"), as text

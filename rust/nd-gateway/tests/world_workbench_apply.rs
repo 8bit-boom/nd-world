@@ -446,3 +446,162 @@ async fn apply_many_reports_each_result() {
     let (s, _, _) = common::send(&t.app, "POST", path, "", Some(json!({"ids": [a]})), &[]).await;
     assert_eq!(s.as_u16(), 401);
 }
+
+// ── Pass 1: stop losing things ──────────────────────────────────────────────────────────────────────────────────────────
+
+const TPL_FIELDS: &str = r#"[{"id":"motto","label":"Motto","type":"text"},{"id":"hp","label":"HP","type":"number"}]"#;
+
+/// a project, an organization "Iron Guild" (901, with a template that has a Motto and an HP field) and a character "Ivo" (902)
+async fn guild(name: &str) -> (common::TestApp, rusqlite::Connection) {
+    let t = seeded_project(name).await;
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO entity_templates (world_id, name, slug, fields_json) VALUES (NULL, 'Guild T', 'guild-t', ?1)", [TPL_FIELDS]).unwrap();
+    let tpl = db.last_insert_rowid();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, tags, template_id, visible_to_players, created_at, updated_at) VALUES (901, 1, 'organization', 'Iron Guild', '', 'Old text. [gmonly]They owe the crown.[/gmonly]', 'guild', ?1, 0, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", [tpl]).unwrap();
+    db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (902, 1, 'character', 'Ivo', '', '', 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", []).unwrap();
+    (t, db)
+}
+
+async fn post_ok(app: &axum::Router, gm: &str, path: &str, body: Value) -> Value {
+    let (s, b) = call(app, "POST", path, gm, body).await;
+    assert_eq!(s, StatusCode::OK, "{path}: {b}");
+    serde_json::from_str(&b).unwrap()
+}
+
+fn one<T: rusqlite::types::FromSql>(db: &rusqlite::Connection, sql: &str) -> T {
+    db.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+fn codes(change: &Value) -> Vec<String> {
+    change["checks"]["not_applied"].as_array().map(|a| a.iter().map(|x| x["code"].as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn an_update_adds_connections_fields_and_a_gm_note_and_lists_what_it_did_not_apply() {
+    let (t, db) = guild("wba_up_full.db").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let payload = json!({"kind": "location", "relations": [{"to": "Ivo", "type": "led by"}, {"to": "Nobody Known", "type": "hates"}],
+        "fields": {"Motto": "Iron holds.", "Colour": "rust red"}, "gm_note": "The treasury is empty."});
+    let cid = change_id(&app, &gm, "f1", "entity", "update", "901", payload).await;
+    // the card says before Apply what will not happen
+    let list = post_ok(&app, &gm, "/api/ai/projects/11/changes", json!({"operation_id": "f1", "kind": "entity", "action": "update", "payload": {}})).await;
+    let waiting = list["changes"].as_array().unwrap().iter().find(|c| c["id"] == cid).unwrap().clone();
+    assert!(["kind", "rel_unknown", "field_unknown"].iter().all(|w| codes(&waiting).iter().any(|c| c == w)), "{waiting}");
+    let out = post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{cid}/apply"), json!({})).await;
+    let applied = out["changes"].as_array().unwrap().iter().find(|c| c["id"] == cid).unwrap().clone();
+    assert_eq!(one::<String>(&db, "SELECT group_concat(relation || '>' || target_id) FROM entity_relations WHERE source_id=901"), "led by>902");
+    let fields: Value = serde_json::from_str(&one::<String>(&db, "SELECT custom_fields_json FROM entities WHERE id=901")).unwrap();
+    assert_eq!(fields["motto"], "Iron holds.");
+    assert_eq!(one::<String>(&db, "SELECT group_concat(content || '/' || visible_to_players) FROM entity_notes WHERE entity_id=901"), "The treasury is empty./0");
+    assert_eq!(one::<String>(&db, "SELECT kind FROM entities WHERE id=901"), "organization");
+    let na = applied["checks"]["not_applied"].to_string();
+    assert!(na.contains("Nobody Known") && na.contains("rust red") && na.contains("location"), "{na}");
+    // undo takes back exactly what was added
+    post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{cid}/undo"), json!({})).await;
+    assert_eq!(one::<i64>(&db, "SELECT COUNT(*) FROM entity_relations"), 0);
+    assert_eq!(one::<i64>(&db, "SELECT COUNT(*) FROM entity_notes WHERE entity_id=901"), 0);
+    let fields: Value = serde_json::from_str(&one::<String>(&db, "SELECT COALESCE(custom_fields_json,'{}') FROM entities WHERE id=901")).unwrap();
+    assert!(fields.get("motto").is_none(), "{fields}");
+}
+
+#[tokio::test]
+async fn undo_of_an_update_keeps_a_connection_it_did_not_add_and_an_edited_note() {
+    let (t, db) = guild("wba_up_keep.db").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    db.execute("INSERT INTO entity_relations (world_id, source_id, target_id, relation) VALUES (1, 901, 902, 'pays')", []).unwrap();
+    let cid = change_id(&app, &gm, "k1", "entity", "update", "901", json!({"relations": [{"to": "Ivo", "type": "pays"}, {"to": "Ivo", "type": "fears"}], "gm_note": "Watch them."})).await;
+    let out = post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{cid}/apply"), json!({})).await;
+    assert!(codes(&out["changes"][0]).iter().any(|c| c == "rel_exists"), "{out}");
+    db.execute("UPDATE entity_notes SET content='Watch them closely.' WHERE entity_id=901", []).unwrap();
+    let (s, b) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{cid}/undo"), &gm, json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{b}");
+    post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{cid}/undo"), json!({"force": true})).await;
+    assert_eq!(one::<String>(&db, "SELECT group_concat(relation) FROM entity_relations"), "pays");
+    assert_eq!(one::<String>(&db, "SELECT content FROM entity_notes WHERE entity_id=901"), "Watch them closely.", "an edited note is never deleted");
+}
+
+#[tokio::test]
+async fn two_update_drafts_on_different_fields_both_apply_and_undo_apart() {
+    let (t, db) = guild("wba_two.db").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let a = change_id(&app, &gm, "t1", "entity", "update", "901", json!({"summary": "Smiths."})).await;
+    let b = change_id(&app, &gm, "t2", "entity", "update", "901", json!({"body": "New text."})).await;
+    let c = change_id(&app, &gm, "t3", "entity", "update", "901", json!({"summary": "Spies."})).await;
+    post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{a}/apply"), json!({})).await;
+    post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{b}/apply"), json!({})).await;
+    let (s, body) = call(&app, "POST", &format!("/api/ai/projects/11/changes/{c}/apply"), &gm, json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "the same field was changed since: {body}");
+    // undoing the first leaves the second's text alone
+    post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{a}/undo"), json!({})).await;
+    assert_eq!(one::<String>(&db, "SELECT summary FROM entities WHERE id=901"), "");
+    assert_eq!(one::<String>(&db, "SELECT body FROM entities WHERE id=901"), "New text.");
+}
+
+#[tokio::test]
+async fn an_update_applied_before_this_change_still_undoes() {
+    let (t, db) = guild("wba_oldrow.db").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    // the row as the older code stored it: whole-entity snapshots, no list of written fields
+    let before = json!({"name": "Iron Guild", "summary": "", "body": "Before.", "subtype": "", "tags": "guild", "folder": "", "visible_to_players": false, "aliases": ""});
+    let mut written = before.clone();
+    written["body"] = json!("After.");
+    db.execute("UPDATE entities SET body='After.' WHERE id=901", []).unwrap();
+    db.execute("INSERT INTO ai_project_changes (id, world_id, project_id, operation_id, kind, action, ref, title, payload_json, before_json, result_ref, status, created_at, updated_at, checks_json) VALUES (77, 1, 11, 'old', 'entity', 'update', '901', 'o', '{\"body\":\"After.\"}', ?1, '901', 'applied', 1, 1, ?2)",
+        [before.to_string(), json!({"applied": written}).to_string()]).unwrap();
+    post_ok(&app, &gm, "/api/ai/projects/11/changes/77/undo", json!({})).await;
+    assert_eq!(one::<String>(&db, "SELECT body FROM entities WHERE id=901"), "Before.");
+}
+
+#[tokio::test]
+async fn an_auto_applied_update_never_shows_an_entry_to_players() {
+    let (t, db) = guild("wba_auto_vis.db").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    db.execute("UPDATE ai_projects SET instructions_json='{\"write_policy\":\"auto_apply\"}' WHERE id=11", []).unwrap();
+    let cid = change_id(&app, &gm, "av", "entity", "update", "901", json!({"summary": "s", "visible_to_players": true})).await;
+    let out = post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{cid}/apply"), json!({})).await;
+    assert_eq!(one::<i64>(&db, "SELECT visible_to_players FROM entities WHERE id=901"), 0);
+    assert!(codes(&out["changes"][0]).iter().any(|c| c == "visibility"), "{out}");
+}
+
+#[tokio::test]
+async fn merging_keeps_connections_fields_note_the_new_name_and_hidden_blocks() {
+    let (t, db) = guild("wba_merge_all.db").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let new = json!({"kind": "organization", "name": "The Iron Brotherhood", "summary": "Smiths.", "body": "New text.", "gm_note": "Spies inside.",
+        "relations": [{"to": "Ivo", "type": "led by"}], "fields": {"Motto": "Iron holds."}});
+    let a = change_id(&app, &gm, "mg", "entity", "create", "", new.clone()).await;
+    let out = post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{a}/retarget"), json!({"target_id": 901, "strategy": "fill"})).await;
+    let draft = out["changes"][0].clone();
+    assert!(codes(&draft).iter().any(|c| c == "body_kept"), "the unused text is listed: {draft}");
+    // "Add below" puts it after the old text
+    let out = post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{a}/retarget"), json!({"add_below": true})).await;
+    let draft = out["changes"][0].clone();
+    assert!(!codes(&draft).iter().any(|c| c == "body_kept"), "{draft}");
+    post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{a}/apply"), json!({})).await;
+    assert_eq!(one::<String>(&db, "SELECT body FROM entities WHERE id=901"), "Old text. [gmonly]They owe the crown.[/gmonly]\n\nNew text.");
+    assert_eq!(one::<String>(&db, "SELECT aliases FROM entities WHERE id=901"), "The Iron Brotherhood");
+    assert_eq!(one::<String>(&db, "SELECT group_concat(relation) FROM entity_relations WHERE source_id=901"), "led by");
+    assert_eq!(one::<String>(&db, "SELECT content FROM entity_notes WHERE entity_id=901"), "Spies inside.");
+    assert!(one::<String>(&db, "SELECT custom_fields_json FROM entities WHERE id=901").contains("Iron holds."));
+    assert_eq!(one::<i64>(&db, "SELECT visible_to_players FROM entities WHERE id=901"), 0);
+    // replace keeps the old hidden block, and a field that has text is replaced only then
+    let b = change_id(&app, &gm, "mg2", "entity", "create", "", json!({"kind": "organization", "name": "Iron Guild", "body": "All new.", "fields": {"Motto": "Rust."}})).await;
+    let out = post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{b}/retarget"), json!({"target_id": 901, "strategy": "replace", "confirm_replace": true})).await;
+    let draft = out["changes"].as_array().unwrap().iter().find(|c| c["id"] == b).unwrap().clone();
+    assert!(draft["payload"]["body"].as_str().unwrap().contains("[gmonly]They owe the crown.[/gmonly]"), "{draft}");
+    let c = change_id(&app, &gm, "mg3", "entity", "create", "", json!({"kind": "organization", "name": "Iron Guild", "fields": {"Motto": "Rust."}})).await;
+    let out = post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{c}/retarget"), json!({"target_id": 901, "strategy": "fill"})).await;
+    let draft = out["changes"].as_array().unwrap().iter().find(|x| x["id"] == c).unwrap().clone();
+    assert!(codes(&draft).iter().any(|x| x == "field_kept"), "{draft}");
+    post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{c}/apply"), json!({})).await;
+    assert!(one::<String>(&db, "SELECT custom_fields_json FROM entities WHERE id=901").contains("Iron holds."));
+}
+
+#[tokio::test]
+async fn an_edited_draft_accepts_custom_fields_as_fields() {
+    let (t, _db) = guild("wba_cf.db").await;
+    let (app, gm) = (t.app.clone(), t.gm.clone());
+    let a = change_id(&app, &gm, "cf", "entity", "create", "", json!({"kind": "organization", "name": "X Co"})).await;
+    let out = post_ok(&app, &gm, &format!("/api/ai/projects/11/changes/{a}/edit"), json!({"payload": {"name": "X Co", "kind": "organization", "custom_fields": {"motto": "M"}}})).await;
+    assert_eq!(out["changes"][0]["payload"]["fields"]["motto"], "M", "{out}");
+}

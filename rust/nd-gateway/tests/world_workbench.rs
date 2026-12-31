@@ -138,7 +138,7 @@ async fn the_gm_manages_project_evidence() {
     let conflict_id = conflict_draft["changes"][0]["id"].as_i64().unwrap();
     let db = rusqlite::Connection::open(dir.path().join("workbench.db")).unwrap();
     db.execute(
-        "UPDATE entities SET summary='Changed outside the draft' WHERE id=701",
+        "UPDATE entities SET name='Renamed outside the draft' WHERE id=701",
         [],
     )
     .unwrap();
