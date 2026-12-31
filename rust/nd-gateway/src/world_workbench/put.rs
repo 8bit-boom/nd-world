@@ -180,8 +180,22 @@ fn current_of(db: &Connection, e: &Entity, t: &Target) -> String {
     }
 }
 
-/// What the entity would hold after the put (already cleaned the way the draft pipeline cleans it) and the warnings about what was cleaned
-fn final_of(db: &Connection, e: &Entity, t: &Target, mode: &str, text: &str, heading: &str) -> Result<(String, Vec<String>), Failure> {
+/// "Replace" keeps the old text's hidden blocks (unless the GM ticked to remove them): how many the new text leaves out, and the text with them added.
+/// The new words are cut, never the blocks, when the field has a limit.
+fn keeping_hidden(current: &str, new: String, drop_hidden: bool, limit: usize, one_line: bool) -> (String, usize) {
+    let hidden = drafts::missing_hidden(current, &new).0;
+    if hidden.is_empty() || drop_hidden {
+        return (new, hidden.len());
+    }
+    let room = limit.saturating_sub(hidden.iter().map(|b| b.chars().count() + 2).sum());
+    let cut: String = new.chars().take(room).collect();
+    let kept = drafts::keep_hidden(current, cut.trim_end()).0;
+    (if one_line { kept.split_whitespace().collect::<Vec<_>>().join(" ") } else { kept }, hidden.len())
+}
+
+/// What the entity would hold after the put (already cleaned the way the draft pipeline cleans it), the warnings about what was cleaned, and how many
+/// hidden blocks of the old text the new one leaves out
+fn final_of(db: &Connection, e: &Entity, t: &Target, mode: &str, text: &str, heading: &str, drop_hidden: bool) -> Result<(String, Vec<String>, usize), Failure> {
     let bad = |m: String| (StatusCode::BAD_REQUEST, m);
     let cur = current_of(db, e, t);
     let mut warn = Vec::new();
@@ -219,7 +233,12 @@ fn final_of(db: &Connection, e: &Entity, t: &Target, mode: &str, text: &str, hea
             c
         }
     };
-    Ok((after, warn))
+    let (after, hidden) = match t {
+        Target::Summary if mode == "replace" => keeping_hidden(&cur, after, drop_hidden, drafts::MAX_SUMMARY, true),
+        Target::Description | Target::Field(_) if mode == "replace" => keeping_hidden(&cur, after, drop_hidden, drafts::MAX_BODY, false),
+        _ => (after, 0),
+    };
+    Ok((after, warn, hidden))
 }
 
 fn diff_of(before: &str, after: &str) -> (Vec<Value>, usize, usize, bool) {
@@ -236,6 +255,8 @@ struct Plan {
     warn: Vec<String>,
     /// the GM note that "replace" rewrites
     replaced_note: Option<i64>,
+    /// hidden blocks of the old text that the new one leaves out (kept unless `drop_hidden`)
+    hidden: usize,
 }
 
 fn newest_gm_note(db: &Connection, entity: i64) -> Option<(i64, String)> {
@@ -253,7 +274,8 @@ fn plan_of(db: &Connection, wid: i64, input: &Value) -> Result<Plan, Failure> {
     let mode = if !mode.is_empty() { mode } else if matches!(target, Target::GmNote | Target::Aliases) { "after" } else { "replace" };
     if !MODES.contains(&mode) { return Err((StatusCode::BAD_REQUEST, format!("Unknown mode “{mode}”: use replace, after, before, section or fill"))); }
     let label = label_of(db, &entity, &target)?;
-    let (after, mut warn) = final_of(db, &entity, &target, mode, s_of(input, "text"), s_of(input, "heading"))?;
+    let drop_hidden = input.get("drop_hidden").and_then(Value::as_bool) == Some(true);
+    let (after, mut warn, hidden) = final_of(db, &entity, &target, mode, s_of(input, "text"), s_of(input, "heading"), drop_hidden)?;
     let replaced_note = if target == Target::GmNote && mode == "replace" { newest_gm_note(db, entity.id) } else { None };
     let before = match &replaced_note {
         Some((_, text)) => {
@@ -262,7 +284,7 @@ fn plan_of(db: &Connection, wid: i64, input: &Value) -> Result<Plan, Failure> {
         }
         None => current_of(db, &entity, &target),
     };
-    Ok(Plan { entity, target, label, mode: mode.to_string(), before, after, warn, replaced_note: replaced_note.map(|n| n.0) })
+    Ok(Plan { entity, target, label, mode: mode.to_string(), before, after, warn, replaced_note: replaced_note.map(|n| n.0), hidden })
 }
 
 fn plan_json(p: &Plan) -> Value {
@@ -272,7 +294,7 @@ fn plan_json(p: &Plan) -> Value {
     let (lines, added, removed, cut) = diff_of(&b, &a);
     let changed = if note { !a.is_empty() } else { p.before != p.after };
     json!({"ok": true, "entity": {"id": p.entity.id, "kind": p.entity.kind, "name": p.entity.name, "summary": p.entity.summary}, "target": p.target.key(), "label": p.label, "mode": p.mode,
-        "before": p.before, "after": p.after, "changed": changed, "added_note": note && changed, "lines": lines, "added": added, "removed": removed, "cut": cut, "base_hash": hash_of(&p.before), "warnings": p.warn})
+        "before": p.before, "after": p.after, "changed": changed, "added_note": note && changed, "lines": lines, "added": added, "removed": removed, "cut": cut, "base_hash": hash_of(&p.before), "warnings": p.warn, "hidden": p.hidden})
 }
 
 /// `POST …/put/preview`
@@ -303,8 +325,18 @@ fn create_fields(db: &Connection, wid: i64, input: &Value) -> Result<Map<String,
             _ => { out.insert("body".into(), json!(text)); }
         }
     }
-    for k in ["summary", "body", "tags", "aliases", "subtype"] {
+    for k in ["summary", "body", "tags", "aliases", "subtype", "folder", "gm_note"] {
         if let Some(v) = c.get(k).filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty())) { out.insert(k.into(), v.clone()); }
+    }
+    // a block for a field the kind's template has goes into that field; another block keeps its own name in the description, its text unchanged
+    if let Some(fields) = c.get("fields").and_then(Value::as_object).filter(|f| !f.is_empty()) {
+        let (_, values, none) = crate::doc_import::apply::match_fields_in(db, wid, &kind, "", None, fields);
+        if !values.is_empty() { out.insert("fields".into(), Value::Object(values)); }
+        for (label, value) in none {
+            let body = out.get("body").and_then(Value::as_str).unwrap_or("").to_string();
+            let block = if value.contains('\n') { format!("**{label}:**\n\n{value}") } else { format!("**{label}:** {value}") };
+            out.insert("body".into(), json!(join_paragraphs(&body, &block)));
+        }
     }
     Ok(out)
 }
@@ -315,8 +347,17 @@ fn preview_create(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<
     let (clean, checks) = drafts::normalize_entity(db, wid, pid, &f, true);
     let dupes = json!(drafts::dupes(db, wid, pid, &clean, 0));
     let body = clean.get("body").and_then(Value::as_str).unwrap_or("").to_string();
+    let mut entity = json!({"id": 0, "kind": f["kind"], "name": name, "summary": clean.get("summary").cloned().unwrap_or(json!(""))});
+    for k in ["subtype", "folder", "tags", "aliases", "gm_note"] {
+        if let Some(v) = clean.get(k) { entity[k] = v.clone(); }
+    }
+    if let Some(fields) = clean.get("fields").and_then(Value::as_object) {
+        let template = f["kind"].as_str().and_then(|k| crate::doc_import::apply::default_template(db, wid, k)).unwrap_or(0);
+        let labels = crate::entity_fields::template_fields(db, template);
+        entity["fields"] = fields.iter().map(|(k, v)| json!({"label": labels.iter().find(|l| &l.id == k).map_or(k.as_str(), |l| l.label.as_str()), "value": v})).collect();
+    }
     let (lines, added, removed, cut) = diff_of("", &body);
-    Ok(json!({"ok": true, "create": true, "entity": {"id": 0, "kind": f["kind"], "name": name, "summary": clean.get("summary").cloned().unwrap_or(json!(""))}, "target": "description", "label": "New entity", "mode": "replace",
+    Ok(json!({"ok": true, "create": true, "entity": entity, "target": "description", "label": "New entity", "mode": "replace",
         "before": "", "after": body, "changed": true, "lines": lines, "added": added, "removed": removed, "cut": cut, "base_hash": "", "dupes": dupes, "warnings": checks.get("warnings").cloned().unwrap_or(json!([]))}))
 }
 
@@ -426,8 +467,9 @@ pub(crate) fn apply_one(db: &Connection, wid: i64, pid: i64, user_id: i64, input
         }
     };
     match written {
-        Ok((cid, _)) if stage_only && p.target != Target::GmNote => Ok(json!({"ok": true, "applied": false, "staged": true, "change_id": cid, "entity_id": p.entity.id, "name": p.entity.name, "label": p.label, "mode": p.mode, "added": pj["added"], "removed": pj["removed"], "warnings": p.warn})),
-        Ok((cid, _)) => Ok(json!({"ok": true, "applied": true, "change_id": cid, "entity_id": p.entity.id, "name": p.entity.name, "label": p.label, "mode": p.mode, "added": pj["added"], "removed": pj["removed"], "warnings": p.warn})),
+        Ok((cid, _)) if stage_only && p.target != Target::GmNote => Ok(json!({"ok": true, "applied": false, "staged": true, "change_id": cid, "entity_id": p.entity.id, "name": p.entity.name, "label": p.label, "mode": p.mode, "added": pj["added"], "removed": pj["removed"], "warnings": p.warn, "hidden": p.hidden})),
+        Ok((cid, _)) => Ok(json!({"ok": true, "applied": true, "change_id": cid, "entity_id": p.entity.id, "name": p.entity.name, "label": p.label, "mode": p.mode, "added": pj["added"], "removed": pj["removed"], "warnings": p.warn,
+            "hidden_kept": if input.get("drop_hidden").and_then(Value::as_bool) == Some(true) { 0 } else { p.hidden }})),
         Err((c, m)) => Err(fail(c, m)),
     }
 }
@@ -521,7 +563,8 @@ pub(crate) fn entities(db: &Connection, wid: i64, pid: i64, q: &str, chat_id: i6
         out.push((rank, json!({"id": id, "kind": kind, "name": name, "summary": summary.chars().take(140).collect::<String>(), "about": is_about, "recent": is_recent, "named": named, "exact": exact})));
     }
     out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1["name"].as_str().unwrap_or("").to_lowercase().cmp(&b.1["name"].as_str().unwrap_or("").to_lowercase())));
-    json!({"ok": true, "entities": out.into_iter().take(if ql.is_empty() { PICKER_LIMIT } else { SEARCH_LIMIT }).map(|x| x.1).collect::<Vec<_>>(), "about": about})
+    let kind_hint = super::create_ctx::kind_hint_of(db, wid, &hint.chars().take(300).collect::<String>()).unwrap_or_default();
+    json!({"ok": true, "kind_hint": kind_hint, "entities": out.into_iter().take(if ql.is_empty() { PICKER_LIMIT } else { SEARCH_LIMIT }).map(|x| x.1).collect::<Vec<_>>(), "about": about})
 }
 
 /// The template fields (id, label) of an entity that text can be put into

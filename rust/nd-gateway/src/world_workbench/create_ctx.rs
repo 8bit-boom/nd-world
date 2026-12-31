@@ -19,26 +19,97 @@ const MAX_NAMES_LARGE: usize = 150;
 const EXAMPLE_CHARS: usize = 1_200;
 const MAX_HEADINGS: usize = 20;
 
-/// The kind a request is about, from plain words (English and Russian): the first match wins; a custom kind is matched by its own name.
+/// English words that name a kind of thing (a plural `s` is taken off before looking). "quest" and "deity" are not built-in kinds: see `kind_of_class`.
+const EN_KINDS: &[(&str, &str)] = &[
+    ("npc", "character"), ("character", "character"), ("person", "character"), ("people", "character"), ("hero", "character"), ("villain", "character"), ("merchant", "character"),
+    ("smith", "character"), ("blacksmith", "character"), ("innkeeper", "character"), ("keeper", "character"), ("owner", "character"), ("leader", "character"), ("guard", "character"),
+    ("priest", "character"), ("captain", "character"), ("elder", "character"), ("guildmaster", "character"), ("thief", "character"), ("wizard", "character"), ("mage", "character"),
+    ("king", "character"), ("queen", "character"), ("lord", "character"), ("knight", "character"), ("trader", "character"),
+    ("monster", "creature"), ("creature", "creature"), ("beast", "creature"),
+    ("city", "location"), ("cities", "location"), ("tavern", "location"), ("location", "location"), ("place", "location"), ("town", "location"), ("village", "location"),
+    ("dungeon", "location"), ("castle", "location"), ("temple", "location"), ("inn", "location"), ("shop", "location"), ("region", "location"), ("harbour", "location"), ("harbor", "location"),
+    ("faction", "organization"), ("guild", "organization"), ("thieves", "character"), ("organization", "organization"), ("organisation", "organization"), ("cult", "organization"),
+    ("item", "item"), ("weapon", "item"), ("artifact", "item"), ("artefact", "item"), ("potion", "item"),
+    ("event", "event"), ("festival", "event"),
+    ("quest", "quest"), ("god", "deity"), ("goddess", "deity"), ("goddesses", "deity"), ("deity", "deity"), ("deities", "deity"),
+];
+
+/// Russian noun stems. A word matches a stem followed by a noun ending only, so "торговая" or "городской" (adjectives) do not count.
+const RU_KINDS: &[(&str, &str)] = &[
+    ("нпс", "character"), ("персонаж", "character"), ("торгов", "character"), ("кузнец", "character"), ("стражник", "character"), ("жрец", "character"), ("жриц", "character"),
+    ("купец", "character"), ("купц", "character"), ("геро", "character"), ("злоде", "character"), ("трактирщик", "character"),
+    ("монстр", "creature"), ("существ", "creature"), ("звер", "creature"), ("чудовищ", "creature"),
+    ("город", "location"), ("таверн", "location"), ("деревн", "location"), ("подземель", "location"), ("локаци", "location"), ("мест", "location"), ("замок", "location"), ("замк", "location"),
+    ("храм", "location"), ("лавк", "location"),
+    ("фракци", "organization"), ("гильди", "organization"), ("орден", "organization"), ("культ", "organization"), ("организаци", "organization"),
+    ("предмет", "item"), ("артефакт", "item"), ("оружи", "item"), ("зель", "item"),
+    ("событи", "event"), ("праздник", "event"), ("фестивал", "event"),
+    ("квест", "quest"), ("бог", "deity"), ("богин", "deity"), ("божеств", "deity"),
+];
+const RU_ENDINGS: [&str; 39] = ["", "а", "я", "у", "ю", "ы", "и", "е", "о", "ь", "й", "ом", "ем", "ой", "ей", "ам", "ям", "ами", "ями", "ах", "ях", "ов", "ев", "ью", "ия", "ии", "ию", "ией", "ие", "ий",
+    "ец", "ца", "цу", "цем", "цы", "цев", "цам", "цами", "ка"];
+
+fn class_of(word: &str) -> Option<&'static str> {
+    if word.is_ascii() {
+        let single = word.strip_suffix('s').unwrap_or(word);
+        return EN_KINDS.iter().find(|(w, _)| *w == word || *w == single).map(|k| k.1);
+    }
+    RU_KINDS.iter().find(|(stem, _)| word.strip_prefix(stem).is_some_and(|end| RU_ENDINGS.contains(&end))).map(|k| k.1)
+}
+
+/// The world's own kinds: `(id, label)`, lower case
+fn custom_kinds(db: &Connection, wid: i64) -> Vec<(String, String)> {
+    let raw: String = db.query_row("SELECT COALESCE(custom_kinds_json,'[]') FROM worlds WHERE id=?1", params![wid], |r| r.get(0)).unwrap_or_default();
+    serde_json::from_str::<Vec<serde_json::Value>>(&raw).unwrap_or_default().iter().filter_map(|k| {
+        let get = |f: &str| k.get(f).and_then(serde_json::Value::as_str).unwrap_or("").trim().to_lowercase();
+        (!get("id").is_empty()).then(|| (get("id"), get("label")))
+    }).collect()
+}
+
+/// The world's kind for a class of word; quests and deities only where the world has such a kind of its own
+fn kind_of_class(db: &Connection, wid: i64, class: &str, custom: &[(String, String)]) -> Option<String> {
+    if let Some(k) = super::normalize_entity_kind(db, wid, class) {
+        return Some(k);
+    }
+    let names: &[&str] = match class { "quest" => &["quest", "квест"], "deity" => &["deity", "deities", "god", "бог", "божеств"], _ => return None };
+    custom.iter().find(|(id, label)| names.iter().any(|n| words_in(id).iter().chain(words_in(label).iter()).any(|w| w.starts_with(n)))).map(|k| k.0.clone())
+}
+
+fn words_in(s: &str) -> Vec<String> {
+    s.to_lowercase().replace('ё', "е").split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+}
+
+/// The kind a request is about, from whole words (English and Russian). Words for kinds that stand side by side make one group, and the first group
+/// decides: in English its last noun is the head ("a guild merchant" is a merchant), in Russian its first ("гильдия торговцев" is a guild).
+/// A kind of the world's own is matched by its id or label.
 pub(crate) fn kind_hint_of(db: &Connection, wid: i64, text: &str) -> Option<String> {
-    let low = text.to_lowercase();
-    let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
-    let guess = if has(&["npc", "нпс", "персонаж", "character", "торгов", "кузнец", "кузнеца", "стражник", "жрец", "купец", "купц", "герой", "злодей", "person"]) { "character" }
-        else if has(&["монстр", "существо", "creature", "monster", "beast", "зверь", "чудовищ"]) { "creature" }
-        else if has(&["город", "таверн", "locat", "place", "tavern", "town", "village", "dungeon", "подземель", "деревн", "локаци", "место", "замок"]) { "location" }
-        else if has(&["фракц", "гильди", "faction", "guild", "organi", "орден", "культ", "организац"]) { "organization" }
-        else if has(&["предмет", "item", "weapon", "artifact", "артефакт", "оружи", "зелье"]) { "item" }
-        else if has(&["событи", "event", "праздник", "festival"]) { "event" }
-        else { "" };
-    if !guess.is_empty() {
-        if let Some(k) = super::normalize_entity_kind(db, wid, guess) {
-            return Some(k);
+    let low = text.to_lowercase().replace('ё', "е").replace("'s ", " ").replace("’s ", " ");
+    let custom = custom_kinds(db, wid);
+    let mut run: Vec<(&str, String)> = Vec::new();
+    // words, with punctuation ending a group
+    'text: for phrase in low.split(|c: char| !c.is_alphanumeric() && !c.is_whitespace() && c != '_' && c != '-') {
+        for word in phrase.split(|c: char| c.is_whitespace() || c == '-').filter(|w| !w.is_empty()) {
+            let own = custom.iter().find(|(id, label)| word == id || word == label || word.strip_suffix('s') == Some(label.as_str()));
+            match own.map(|k| ("", k.0.clone())).or_else(|| class_of(word).map(|c| (c, String::new()))) {
+                Some(found) => run.push(found),
+                None if !run.is_empty() => break 'text,
+                None => {}
+            }
+        }
+        if !run.is_empty() {
+            break;
         }
     }
-    // a custom kind of this world, named in the request
+    let russian = low.chars().any(|c| ('а'..='я').contains(&c));
+    if let Some((class, id)) = if russian { run.first() } else { run.last() } {
+        // a quest or a god in a world without such a kind preselects nothing, rather than something else
+        return if id.is_empty() { kind_of_class(db, wid, class, &custom) } else { Some(id.clone()) };
+    }
+    // a kind the world's entities use, named in the request
     let mut st = db.prepare("SELECT DISTINCT kind FROM entities WHERE world_id=?1").ok()?;
     let kinds: Vec<String> = st.query_map(params![wid], |r| r.get::<_, String>(0)).ok()?.flatten().collect();
-    kinds.into_iter().find(|k| k.chars().count() >= 3 && low.contains(&k.to_lowercase()))
+    let said = format!(" {} ", words_in(&low).join(" "));
+    kinds.into_iter().find(|k| k.chars().count() >= 3 && said.contains(&format!(" {} ", words_in(k).join(" "))))
 }
 
 /// Does this message ask for something NEW to be made for the world (a creation turn)? A creation verb together with a kind of thing or "new" (English and
@@ -308,6 +379,41 @@ mod tests {
         assert_eq!(kind_hint_of(&db, 1, "нужен монстр для подземелья").as_deref(), Some("creature"));
         assert_eq!(kind_hint_of(&db, 1, "make an NPC smith").as_deref(), Some("character"));
         assert_eq!(kind_hint_of(&db, 1, "расскажи про погоду"), None);
+    }
+
+    #[test]
+    fn kind_is_read_from_whole_words_and_the_head_noun_wins() {
+        let db = world();
+        db.execute("UPDATE worlds SET custom_kinds_json=?1 WHERE id=1", [r#"[{"id":"custom_quest","label":"Quest"},{"id":"custom_deity","label":"Deity"}]"#]).unwrap();
+        let table: &[(&str, Option<&str>)] = &[
+            ("replace the old description", None),
+            ("make it itemized", None),
+            ("a new place by the river", Some("location")),
+            ("create a merchant guild", Some("organization")),
+            ("a guild merchant", Some("character")),
+            ("a city guard", Some("character")),
+            ("a guild of thieves", Some("organization")),
+            ("the smith at the town gate", Some("character")),
+            ("the tavern keeper", Some("character")),
+            ("create a god of the sea", Some("custom_deity")),
+            ("make a new quest for the smith", Some("custom_quest")),
+            ("torgue", None),
+            ("торговая гильдия", Some("organization")),
+            ("гильдия торговцев", Some("organization")),
+            ("новый торговец", Some("character")),
+            ("старый городской стражник", Some("character")),
+            ("жрец тёмного культа", Some("character")),
+            ("кузнец в городе", Some("character")),
+            ("придумай оружие", Some("item")),
+            ("богиня моря", Some("custom_deity")),
+            ("квест для партии", Some("custom_quest")),
+            ("замените описание", None),
+        ];
+        let wrong: Vec<String> = table.iter().filter(|(t, k)| kind_hint_of(&db, 1, t).as_deref() != *k).map(|(t, k)| format!("{t}: {:?} not {k:?}", kind_hint_of(&db, 1, t))).collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        // a world without quests or deities preselects nothing rather than something else
+        db.execute("UPDATE worlds SET custom_kinds_json='[]' WHERE id=1", []).unwrap();
+        assert_eq!(kind_hint_of(&db, 1, "make a new quest for the smith"), None);
     }
 
     #[test]

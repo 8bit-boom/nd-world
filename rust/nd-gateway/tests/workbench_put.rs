@@ -353,3 +353,49 @@ async fn an_existing_entity_can_be_renamed_get_other_names_and_have_a_note_repla
     assert_eq!(r.call("POST", &undo(cid(&replaced)), Some(json!({}))).await.0, 200);
     assert_eq!(note(&r), ["first", "second"]);
 }
+
+#[tokio::test]
+async fn replace_keeps_hidden_blocks_unless_the_gm_ticks_to_remove_them() {
+    let r = rig("put_hidden").await;
+    let old = "Open. [gmonly]Secret cellar.[/gmonly] [for=3]Key under the mat.[/for]";
+    r.db().execute("UPDATE entities SET body=?1, custom_fields_json=?2 WHERE id=501", [old, "{\"history\":\"Old. [gmonly]Burned once.[/gmonly]\"}"]).unwrap();
+    let ask = json!({"entity_id": 501, "target": "description", "mode": "replace", "text": "All new."});
+    let (_, p) = r.call("POST", "/api/ai/projects/11/put/preview", Some(ask.clone())).await;
+    assert_eq!(p["hidden"], 2, "{p}");
+    assert!(p["after"].as_str().unwrap().contains("Secret cellar.") && p["after"].as_str().unwrap().contains("Key under the mat."), "{p}");
+    let mut drop = ask.clone();
+    drop["drop_hidden"] = json!(true);
+    let (_, p) = r.call("POST", "/api/ai/projects/11/put/preview", Some(drop.clone())).await;
+    assert_eq!((p["after"].as_str(), p["hidden"].as_i64()), (Some("All new."), Some(2)), "{p}");
+    let mut w = ask.clone();
+    w["op_id"] = json!("h1");
+    assert_eq!(r.put(w).await.0, 200);
+    assert!(r.body(501).starts_with("All new.") && r.body(501).contains("Secret cellar."), "{}", r.body(501));
+    drop["op_id"] = json!("h2");
+    assert_eq!(r.put(drop).await.0, 200);
+    assert_eq!(r.body(501), "All new.");
+    let (st, v) = r.put(json!({"entity_id": 501, "target": "field:history", "mode": "replace", "text": "New history.", "op_id": "h3"})).await;
+    assert_eq!(st, 200, "{v}");
+    assert!(r.col(501, "custom_fields_json").contains("Burned once."), "{}", r.col(501, "custom_fields_json"));
+}
+
+#[tokio::test]
+async fn creating_from_text_puts_every_block_in_its_own_place() {
+    let r = rig("put_places").await;
+    r.db().execute("UPDATE entity_templates SET kind='location', world_id=1 WHERE slug='place-t'", []).unwrap();
+    let create = json!({"name": "Gull Tower", "kind": "location", "summary": "A tower.", "body": "Tall.", "tags": "sea, watch", "aliases": "The Gull", "folder": "Coast",
+        "gm_note": "A smuggler lives here.", "fields": {"history": "Built twice.", "smell": "salt and tar"}});
+    let (st, p) = r.call("POST", "/api/ai/projects/11/put/preview", Some(json!({"create": create, "target": "description", "text": ""}))).await;
+    assert_eq!(st, 200, "{p}");
+    assert_eq!(p["entity"]["gm_note"], "A smuggler lives here.", "{p}");
+    let (st, v) = r.put(json!({"create": create, "target": "description", "text": "", "op_id": "g1"})).await;
+    assert_eq!(st, 200, "{v}");
+    let id = v["entity_id"].as_i64().unwrap();
+    assert_eq!((r.col(id, "aliases"), r.col(id, "folder"), r.col(id, "tags")), ("The Gull".to_string(), "Coast".to_string(), "sea, watch".to_string()));
+    assert!(r.col(id, "custom_fields_json").contains("Built twice."));
+    assert!(r.body(id).contains("**smell:**") && r.body(id).contains("salt and tar") && !r.body(id).contains("smuggler"), "{}", r.body(id));
+    let note: String = r.db().query_row("SELECT content FROM entity_notes WHERE entity_id=?1", [id], |x| x.get(0)).unwrap();
+    assert_eq!(note, "A smuggler lives here.");
+    let (_, k) = r.call("GET", "/api/ai/projects/11/put/entities?hint=A%20merchant%20guild%20of%20the%20coast", None).await;
+    assert_eq!(k["kind_hint"], "organization", "{k}");
+}
