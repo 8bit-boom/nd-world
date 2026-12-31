@@ -280,7 +280,8 @@ async fn serper_exa_and_yandex_are_asked_their_way_and_only_allowed_results_are_
     assert!(!urls.contains("elsewhere"), "{found}");
     let seen = seen.lock().unwrap().clone();
     let of = |host: &str| seen.iter().find(|s| s.0 == host).unwrap_or_else(|| panic!("{host} not asked: {seen:?}")).clone();
-    let (_, key, body) = of("serper.engine.test");
+    // Serper is also asked about each site with no search of its own (`site:`), and either request may arrive first
+    let (_, key, body) = seen.iter().find(|s| s.0 == "serper.engine.test" && s.2["q"] == "гильдия guild").cloned().unwrap_or_else(|| panic!("serper not asked: {seen:?}"));
     assert_eq!((key.as_str(), body["q"].as_str()), ("serper-key", Some("гильдия guild")));
     let (_, key, body) = of("exa.engine.test");
     assert_eq!((key.as_str(), body["includeDomains"].clone()), ("exa-key", json!(["page.test"])));
