@@ -1505,3 +1505,61 @@ async fn a_saved_and_reloaded_chat_keeps_several_picks_and_the_remembered_flag_s
     assert_eq!(user_msg["answers"]["items"][0]["choices"].as_array().unwrap().len(), 3);
     assert!(user_msg["content"].as_str().unwrap().contains("Selected: Guild, Church, Crown; Other: \"x\""), "{user_msg}");
 }
+
+fn seed_entries(r: &Rig) {
+    let db = rusqlite::Connection::open(&r.t.cfg.db_path).unwrap();
+    for (id, name, body) in [
+        (902, "Мара Восс", format!("{}\n\nМара держит паром у старой пристани.\n\n[gmonly]\nОна служит глубине.\n[/gmonly]", "Она родом из порта. ".repeat(40))),
+        (903, "Karlund", format!("{}\n\nKarlund has no lamps.", "A drowned port. ".repeat(60))),
+    ] {
+        db.execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (?1, 1, 'character', ?2, '', ?3, 1, '2026-12-01 10:00:00.000000', '2026-12-01 10:00:00.000000')", rusqlite::params![id, name, body]).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn questions_are_asked_after_the_tagged_and_named_entries_are_read() {
+    let r = qwen("first_read").await;
+    seed_entries(&r);
+    r.queue(r#"{"questions":[{"question":"What does Karlund lack?","options":[{"label":"no lamps","recommended":true},{"label":"no water"}]},{"question":"What should Karlund be to the hero?","options":[{"label":"A home"},{"label":"A trap"}]}]}"#);
+    let (tid, _, v) = r.asked(json!({"ask_first": true, "text": "Расскажи историю о Маре Восс", "primary": [903]})).await;
+    assert_eq!(v["status"], "waiting", "{v}");
+    let sent = common::prompt_of(&requests(&r)[0]);
+    assert!(sent.contains("Karlund has no lamps.") && sent.contains("- PRIMARY") && sent.contains("держит паром") && sent.contains("- MENTIONED"), "{sent}");
+    assert!(sent.contains("Ask only what these entries leave open. Do not ask what they already say. Name the entry a question is about."), "{sent}");
+    let q: Vec<&str> = v["ask"]["questions"].as_array().unwrap().iter().filter_map(|q| q["question"].as_str()).collect();
+    assert_eq!(q, ["What should Karlund be to the hero?"], "what an entry states is not asked: {v}");
+    let read: Vec<(&str, &str)> = v["message"]["primary"]["entries"].as_array().unwrap().iter().map(|e| (e["name"].as_str().unwrap(), e["how"].as_str().unwrap())).collect();
+    assert_eq!(read, [("Karlund", "tagged"), ("Мара Восс", "mentioned")], "{v}");
+
+    // the answer reads the same entries again
+    let (st, a) = r.answer(tid, json!({"answers": [{"id": v["ask"]["questions"][0]["id"], "choices": ["A trap"]}]})).await;
+    assert_eq!(st, 200, "{a}");
+    let done = r.finished(a["turn_id"].as_i64().unwrap()).await;
+    assert_eq!(done["message"]["primary"]["entries"].as_array().unwrap().len(), 2, "{done}");
+}
+
+#[tokio::test]
+async fn a_broken_reply_gives_questions_about_the_entries_read() {
+    let r = qwen("first_read_broken").await;
+    seed_entries(&r);
+    r.queue("I would rather not.");
+    r.queue("No.");
+    let (_, _, v) = r.asked(json!({"ask_first": true, "text": "Write about a smuggler", "primary": [903, 902]})).await;
+    assert_eq!(v["message"]["content"], "The AI's own questions could not be used, so these are about the entries read:", "{v}");
+    let q = v["ask"]["questions"].as_array().unwrap();
+    assert_eq!(q.len(), 3, "{v}");
+    assert_eq!(q[0]["question"], "How is it connected to Karlund?");
+    assert_eq!(q[1]["question"], "How is it connected to Мара Восс?");
+    assert_eq!(q[2]["options"][0]["label"], "Karlund");
+}
+
+#[tokio::test]
+async fn image_prompt_questions_hold_no_hidden_text() {
+    let r = qwen("first_read_image").await;
+    seed_entries(&r);
+    r.queue(GOOD);
+    let (_, _, v) = r.asked(json!({"ask_first": true, "text": "krea 2 portrait prompt of Мара Восс"})).await;
+    assert_eq!(v["status"], "waiting", "{v}");
+    let sent = common::prompt_of(&requests(&r)[0]);
+    assert!(sent.contains("держит паром") && !sent.contains("служит глубине"), "{sent}");
+}

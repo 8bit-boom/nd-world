@@ -397,6 +397,12 @@ const EVIDENCE_FLOOR: i64 = 8_000;
 /// The room for tagged entities when the window is unknown and no cap applies
 const PRIMARY_ROOM: i64 = 24_000;
 
+/// The tokens of world text a questions request may carry: the model's window less room for its reply and the request's own lines
+fn question_room(window: i64, served: i64) -> i64 {
+    let window = if window > 0 { window } else if served > 0 { served } else { 8_192 };
+    (crate::long_io::input_budget(window, Some(4_000), false) - 1_200).clamp(500, PRIMARY_ROOM)
+}
+
 /// `{kind, url, name, text}` of what was attached to a question, as the chat keeps it
 pub(super) fn kept_attachments(list: Option<&Value>) -> Vec<Value> {
     list.and_then(Value::as_array).map(|list| list.iter().take(6).filter_map(|a| {
@@ -1053,7 +1059,25 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             (super::settings::project_prefs(&g, wid, pid), kind, earlier_asks(&g, p.cid).into_iter().map(|e| e.0).collect::<Vec<_>>())
         };
         let (out_lang, names) = (p.lang.clone(), p.names.clone());
-        let brief = super::ask_first::Brief { question: &req.question, messages: &req.messages, material: if cites.is_empty() { "" } else { &material }, prefs: &prefs, kind: &kind, tier: caps.tier, lang: &out_lang };
+        // the questions request has its own room: the entries are read again to fit it, and the card says what was read for it
+        let served = match crate::long_io::known_window() { w if w > 0 => w, _ => backend.as_ref().map_or(0, |b| b.context_tokens) };
+        let asked_room = question_room(req.window, served);
+        let (mut sent_cites, mut fit, spent) = super::focus::gather(&db.c(), wid, &want, asked_room);
+        let read = super::focus::read_texts(&sent_cites, &fit);
+        let mut left = asked_room - spent;
+        for c in cites.iter().skip(entries_read) {
+            left -= super::focus::tokens_of(c["excerpt"].as_str().unwrap_or(""));
+            if left < 0 {
+                break;
+            }
+            sent_cites.push(c.clone());
+        }
+        let asked_material = if sent_cites.is_empty() { String::new() } else { passages(&db.c(), wid, &sent_cites) };
+        let missing = super::focus::missing(&fit);
+        p.cites = sent_cites;
+        p.cites_dirty = true;
+        p.primary = std::mem::take(&mut fit);
+        let brief = super::ask_first::Brief { question: &req.question, messages: &req.messages, material: &asked_material, entries: &read, missing: &missing, prefs: &prefs, kind: &kind, tier: caps.tier, lang: &out_lang };
         let temperature = req.sampling.get("temperature").and_then(Value::as_f64).unwrap_or(0.7);
         let found = match own_model(cfg, db, &p.profile).await { Some((b, m)) => super::ask_first::model_questions(&b, &m, &brief, temperature, &names).await, None => Err("no model is set".to_string()) };
         sync(p, true)?;

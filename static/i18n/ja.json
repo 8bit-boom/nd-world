@@ -1091,5 +1091,7 @@
  "Not this one": "これは読まない",
  "Will not be read here": "ここでは読みません",
  "@ Tag entries": "@ 項目をタグ付け",
- "Tagged entries are read before anything is asked or written. You can also type @ and a name.": "タグ付けした項目は、質問や執筆の前に読み込まれます。@ と名前を入力してもかまいません。"
+ "Tagged entries are read before anything is asked or written. You can also type @ and a name.": "タグ付けした項目は、質問や執筆の前に読み込まれます。@ と名前を入力してもかまいません。",
+ "Questions about the entries read: the AI's answer could not be used.": "読んだ項目についての質問です。AIの回答は使えませんでした。",
+ "Questions about the entries read: the model server failed.": "読んだ項目についての質問です。モデルサーバーでエラーが起きました。"
 }

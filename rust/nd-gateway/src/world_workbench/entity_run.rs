@@ -472,15 +472,15 @@ async fn run(cfg: Config, q: Request) {
 }
 
 /// The entries a step reads, noted on its run so the tab can say what was read
-pub(super) fn read_entries(cfg: &Config, q: &Request, window: i64, open_only: bool) -> (Vec<Value>, String) {
-    let Some((db, d, _)) = draft_and_style(cfg, q) else { return (vec![], String::new()) };
+pub(super) fn read_entries(cfg: &Config, q: &Request, window: i64, open_only: bool) -> (Vec<Value>, String, super::primary::Report) {
+    let Some((db, d, _)) = draft_and_style(cfg, q) else { return (vec![], String::new(), Default::default()) };
     let (cites, report) = super::focus::for_draft(&db, q.wid, &d, &q.wish, window, open_only);
     drop(db);
     let block = super::focus::block(&cites, &report);
     commit(cfg, q, |_, d| {
-        d.run.insert("read".into(), json!(report.entries));
+        d.run.insert("read".into(), json!(&report.entries));
     });
-    (cites, block)
+    (cites, block, report)
 }
 
 pub(super) fn draft_and_style(cfg: &Config, q: &Request) -> Option<(crate::writes::Pooled, Draft, Style)> {
@@ -502,7 +502,9 @@ pub(super) fn kind_of(db: &Connection, wid: i64, d: &Draft) -> String {
 /// Step "questions" (4.1): the model's questions, or the built-in ones; it never fails for what the model said
 async fn questions(cfg: &Config, q: &Request, m: Option<&Model>) {
     let tier = m.map_or(light::Tier::Large, |m| m.tier);
-    let entries = read_entries(cfg, q, m.map_or(0, |m| m.window), false).1;
+    let window = m.map_or(0, |m| m.window);
+    let (cites, entries, report) = read_entries(cfg, q, window, false);
+    let (read, missing) = (super::focus::read_texts(&cites, &report), super::focus::missing(&report));
     let (user, kind, names, style) = {
         let Some((db, d, style)) = draft_and_style(cfg, q) else { return };
         let kind = kind_of(&db, q.wid, &d);
@@ -510,12 +512,18 @@ async fn questions(cfg: &Config, q: &Request, m: Option<&Model>) {
         let ru = style.lang.russian();
         let names = super::language::known_names(&db, q.wid);
         let world = m.map(|m| steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window)).unwrap_or_default() + entries.as_str();
-        (entity_ask::request(&d, &kind, &world, tier, &style, ru), kind, names, style)
+        // what the draft holds already, as much of it as the window has room for
+        let per_field = (super::focus::draft_room(window) * 3).clamp(3_000, 60_000) as usize;
+        let known = steps::facts(&db, q.wid, &d, &kind, "", false, per_field);
+        let user = entity_ask::request(&d, &kind, &world, &known, tier, &style, ru) + super::ask_first::entry_rules(&read, &missing).as_str();
+        // the language line stays the last one
+        let user = if read.is_empty() { user } else { format!("{user}{}", style.language) };
+        (user, kind, names, style)
     };
     let model = entity_ask::Model { backend: m.map(|m| &m.backend), name: m.map_or("", |m| &m.name), window: m.map_or(0, |m| m.window) };
     let found = entity_ask::ask_model(&model, &user, &style.lang, &names, steps::temperature(&style), &|| wanted(cfg, q.jid)).await;
     commit(cfg, q, |db, d| {
-        let note = entity_ask::apply(db, q.wid, d, found, &kind, &q.how, tier, &style.lang.code);
+        let note = entity_ask::apply(db, q.wid, d, found, &kind, &q.how, tier, &style.lang.code, &read);
         finish(db, q, d, false, "body", note);
     });
 }

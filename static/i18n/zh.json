@@ -1091,5 +1091,7 @@
  "Not this one": "不读这个",
  "Will not be read here": "此处不再阅读",
  "@ Tag entries": "@ 标记条目",
- "Tagged entries are read before anything is asked or written. You can also type @ and a name.": "标记的条目会在提问或撰写之前阅读。也可以输入 @ 和名称。"
+ "Tagged entries are read before anything is asked or written. You can also type @ and a name.": "标记的条目会在提问或撰写之前阅读。也可以输入 @ 和名称。",
+ "Questions about the entries read: the AI's answer could not be used.": "关于所读条目的问题：无法使用 AI 的回答。",
+ "Questions about the entries read: the model server failed.": "关于所读条目的问题：模型服务器出错。"
 }

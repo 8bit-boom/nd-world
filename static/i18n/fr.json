@@ -1091,5 +1091,7 @@
  "Not this one": "Pas celle-ci",
  "Will not be read here": "Ne sera pas lu ici",
  "@ Tag entries": "@ Étiqueter des fiches",
- "Tagged entries are read before anything is asked or written. You can also type @ and a name.": "Les fiches étiquetées sont lues avant toute question ou rédaction. Vous pouvez aussi taper @ et un nom."
+ "Tagged entries are read before anything is asked or written. You can also type @ and a name.": "Les fiches étiquetées sont lues avant toute question ou rédaction. Vous pouvez aussi taper @ et un nom.",
+ "Questions about the entries read: the AI's answer could not be used.": "Questions sur les fiches lues : la réponse de l’IA était inutilisable.",
+ "Questions about the entries read: the model server failed.": "Questions sur les fiches lues : le serveur du modèle a échoué."
 }

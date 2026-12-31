@@ -1091,5 +1091,7 @@
  "Not this one": "Esta no",
  "Will not be read here": "No se leerá aquí",
  "@ Tag entries": "@ Etiquetar entradas",
- "Tagged entries are read before anything is asked or written. You can also type @ and a name.": "Las entradas etiquetadas se leen antes de preguntar o escribir nada. También puedes escribir @ y un nombre."
+ "Tagged entries are read before anything is asked or written. You can also type @ and a name.": "Las entradas etiquetadas se leen antes de preguntar o escribir nada. También puedes escribir @ y un nombre.",
+ "Questions about the entries read: the AI's answer could not be used.": "Preguntas sobre las entradas leídas: no se pudo usar la respuesta de la IA.",
+ "Questions about the entries read: the model server failed.": "Preguntas sobre las entradas leídas: falló el servidor del modelo."
 }

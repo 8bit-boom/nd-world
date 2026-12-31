@@ -62,6 +62,7 @@ pub(crate) mod think;
 mod web;
 mod image_guides;
 pub(crate) mod style_guide;
+mod entry_questions;
 mod focus;
 mod primary;
 pub mod internet;

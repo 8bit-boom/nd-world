@@ -28,6 +28,8 @@ pub(super) const LINES_SUFFIX: &str = "\n\nANSWER FORMAT (plain text, not JSON),
 const UNUSABLE: &str = "General questions: the AI's answer could not be used.";
 const SERVER_FAILED: &str = "General questions: the model server failed.";
 const NONE_LEFT: &str = "No other questions came to mind.";
+const UNUSABLE_ENTRIES: &str = "Questions about the entries read: the AI's answer could not be used.";
+const SERVER_FAILED_ENTRIES: &str = "Questions about the entries read: the model server failed.";
 
 // ── what is kept on the draft ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -159,7 +161,7 @@ pub(super) fn limits(tier: light::Tier) -> (usize, usize) {
 }
 
 /// The idea, the world, what the GM already decided, what was asked before, what to ask about for this kind, the task, and the language last
-pub(super) fn request(d: &Draft, kind: &str, world: &str, tier: light::Tier, style: &Style, ru: bool) -> String {
+pub(super) fn request(d: &Draft, kind: &str, world: &str, known: &str, tier: light::Tier, style: &Style, ru: bool) -> String {
     let (n, o) = limits(tier);
     let mut out = world.to_string();
     if !kind.is_empty() {
@@ -169,9 +171,6 @@ pub(super) fn request(d: &Draft, kind: &str, world: &str, tier: light::Tier, sty
         let heading = if d.target > 0 { "WHAT THE GAME MASTER WANTS CHANGED" } else { "THE GAME MASTER'S IDEA" };
         out.push_str(&format!("\n{heading}:\n=====\n{}\n=====", d.idea.trim()));
     }
-    let known: String = [("name", "name"), ("summary", "summary"), ("body", "description")].iter()
-        .filter_map(|(k, label)| { let t = d.text(k); (!t.trim().is_empty()).then(|| format!("{label}: {}\n", super::entity_steps::public(&t).trim().chars().take(600).collect::<String>())) })
-        .collect();
     if !known.is_empty() {
         out.push_str(&format!("\nALREADY WRITTEN:\n=====\n{known}====="));
     }
@@ -406,7 +405,8 @@ async fn ask_ladder(m: &Model<'_>, user: &str, lang: &super::language::OutLang, 
 }
 
 /// Put a new card on the draft: the model's, else the built-in one. With "others", the answered questions stay and the rest are replaced.
-pub(super) fn apply(db: &Connection, wid: i64, d: &mut Draft, found: Found, kind: &str, how: &str, tier: light::Tier, code: &str) -> &'static str {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply(db: &Connection, wid: i64, d: &mut Draft, found: Found, kind: &str, how: &str, tier: light::Tier, code: &str, entries: &[(String, String)]) -> &'static str {
     let (n, o) = limits(tier);
     let old = stored(d);
     let answers = stored_answers(d);
@@ -415,11 +415,25 @@ pub(super) fn apply(db: &Connection, wid: i64, d: &mut Draft, found: Found, kind
     let want = if how == "others" && open > 0 { open.min(n) } else { n };
     let seen = earlier(d);
     let mut note = "";
-    let card = found.card.as_ref().and_then(|v| cleaned(db, wid, v, &seen, want, o)).or_else(|| {
+    let own = found.card.as_ref().and_then(|v| cleaned(db, wid, v, &seen, want, o)).map(|a| super::entry_questions::drop_stated(a, entries)).filter(|a| !a.questions.is_empty());
+    let card = own.or_else(|| {
         note = found.why;
         let words = if kind.is_empty() { d.idea.as_str() } else { kind };
         // the built-in card always has three questions, whatever the model's size
-        builtin(words, code, &seen, if how == "others" { want } else { 3 })
+        let mut general = builtin(words, code, &seen, if how == "others" { want } else { 3 });
+        // nothing is asked about what the entry has already: with secrets written, no question about them
+        if !d.text("gm_note").trim().is_empty() {
+            if let Some(secret) = builtin("character", code, &[], 3).and_then(|c| c.questions.get(2).map(|q| q.header.clone())) {
+                if let Some(g) = general.as_mut() { g.questions.retain(|q| q.header != secret); }
+            }
+        }
+        match super::entry_questions::card(entries, &connected(db, wid, d), general.clone(), code, &seen) {
+            Some(a) => {
+                note = if note == SERVER_FAILED { SERVER_FAILED_ENTRIES } else { UNUSABLE_ENTRIES };
+                Some(a)
+            }
+            None => general.filter(|g| !g.questions.is_empty()),
+        }
     });
     let Some(mut card) = card else { return NONE_LEFT };
     ask::ground_options(db, wid, &mut card);
@@ -436,6 +450,15 @@ pub(super) fn apply(db: &Connection, wid: i64, d: &mut Draft, found: Found, kind
     let answers = ask::Answers { items: answers.items.into_iter().filter(|i| answered(i) && on_card(&i.id)).collect(), note: answers.note };
     d.ask = json!({"ask": card.to_value(), "answers": answers, "status": "open", "rounds": rounds, "seq": seq, "general": note, "earlier": earlier}).as_object().cloned().unwrap_or_default();
     ""
+}
+
+/// The entries the draft, or the entity it edits, is connected to already
+fn connected(db: &Connection, wid: i64, d: &Draft) -> Vec<String> {
+    let mut out: Vec<String> = d.value("relations").as_array().into_iter().flatten().filter_map(|r| r["to"].as_str().map(str::to_string)).collect();
+    if d.target > 0 {
+        out.extend(super::entity_edit::connections(db, wid, d.target).iter().filter_map(|r| r["to"].as_str().map(str::to_string)));
+    }
+    out
 }
 
 #[cfg(test)]

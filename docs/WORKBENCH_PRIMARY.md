@@ -31,3 +31,15 @@ entry is left out only when its share would be under 200 tokens. The line under 
 read as well, never the entry being made or edited. Questions and writing get the full text; a step that writes a public field, ideas and the lore check get
 the open text only, and no entry players cannot see unless it was tagged. The line above the steps says what the last step read. Batch making does not use
 tags yet.
+
+## Asking after reading
+
+With **Ask me first** on, the order is: find the entries, read them, ask, then write.
+
+- The questions request gets the tagged and named entries within the model's window less room for its reply (not a fixed 6,000 characters), labelled, with a
+  note of what did not fit. It is told to ask only what they leave open and to name the entry a question is about. Other passages follow while there is room.
+- On the Entities tab an edit sends the whole public text of the entry, with its stats, tags and connections, as far as the window allows.
+- A question whose recommended option the entry it names already states is left out.
+- When the model's questions are unusable the server writes some about the entries read ("How is it connected to …?", "Which should it follow most?"), filled up
+  with the general ones; no connection question for what is connected already, no question about secrets the entry has. The card says which and why.
+- The card carries a "Read before asking" line. Answering it reads the same entries again.

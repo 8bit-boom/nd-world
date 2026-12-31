@@ -19,8 +19,7 @@ const PREFACES: [(&str, &str, &str); 7] = [
     ("ja", "書く前に、いくつか質問します：", "AIの質問が使えなかったため、一般的な質問です："),
     ("zh", "动笔之前，先问几个问题：", "无法使用 AI 的问题，因此以下是通用问题："),
 ];
-/// How much of the world's passages and of each earlier message the request carries
-const MATERIAL_CHARS: usize = 6_000;
+/// How much of each earlier message the request carries
 const EARLIER_CHARS: usize = 600;
 /// The output cap of the questions request: it also has to hold the reasoning of a model that cannot stop thinking (Inkling), which at 900 ran out
 /// before the first question was written
@@ -30,7 +29,12 @@ const SYSTEM: &str = "You ask a game master short questions before their request
 pub(super) struct Brief<'a> {
     pub question: &'a str,
     pub messages: &'a [Value],
+    /// the passages, already cut to the model's window: the entries read come first
     pub material: &'a str,
+    /// each tagged or named entry that was read, as (name, text)
+    pub entries: &'a [(String, String)],
+    /// which of them did not fit, "" when all did
+    pub missing: &'a str,
     pub prefs: &'a [String],
     pub kind: &'a str,
     pub tier: super::light::Tier,
@@ -49,15 +53,29 @@ pub(super) fn request(b: &Brief) -> String {
         out.push_str(&format!("\nEARLIER IN THE CHAT:\n=====\n{}\n=====", earlier.into_iter().rev().collect::<Vec<_>>().join("\n")));
     }
     if !b.material.trim().is_empty() {
-        out.push_str(&format!("\nWHAT THE WORLD ALREADY SAYS:\n=====\n{}\n=====", b.material.chars().take(MATERIAL_CHARS).collect::<String>()));
+        out.push_str(&format!("\nWHAT THE WORLD ALREADY SAYS:\n=====\n{}\n=====", b.material));
     }
     if !b.prefs.is_empty() {
         out.push_str(&format!("\nALREADY DECIDED (do not ask):\n- {}", b.prefs.join("\n- ")));
     }
     out.push_str(&super::create_ctx::question_hints(b.kind, b.lang.russian()));
     out.push_str(&format!("\nAsk at most {n} short questions whose answers change the result.\nDo not ask what the request already says.\nGive {o} different options for each. Put the one you recommend first."));
+    out.push_str(&entry_rules(b.entries, b.missing));
     if b.lang.named() {
         out.push_str(&format!("\nWrite the questions and the options in the chosen language; names stay as they are. {}", b.lang.line()));
+    }
+    out
+}
+
+/// What a questions request says when tagged or named entries are with it
+pub(super) fn entry_rules(entries: &[(String, String)], missing: &str) -> String {
+    if entries.is_empty() {
+        return String::new();
+    }
+    let names: Vec<&str> = entries.iter().map(|e| e.0.as_str()).collect();
+    let mut out = format!("\nThe entries {} were tagged or named. Ask only what these entries leave open. Do not ask what they already say. Name the entry a question is about.", names.join(", "));
+    if !missing.is_empty() {
+        out.push_str(&format!("\nNot all of them fitted: {missing}. Do not ask about a missing part as if nobody knew it."));
     }
     out
 }
@@ -65,19 +83,28 @@ pub(super) fn request(b: &Brief) -> String {
 /// The card and the line above it: the model's questions, else the built-in ones. None only when every built-in question was asked before.
 pub(super) fn card(db: &rusqlite::Connection, wid: i64, b: &Brief, found: Option<&Value>, seen: &[Ask]) -> Option<(String, Ask, bool)> {
     let (n, o) = entity_ask::limits(b.tier);
-    let own = found.and_then(|v| entity_ask::cleaned(db, wid, v, seen, n, o)).map(|a| ask::drop_decided(a, b.prefs).0).filter(|a| !a.questions.is_empty());
+    let own = found.and_then(|v| entity_ask::cleaned(db, wid, v, seen, n, o)).map(|a| super::entry_questions::drop_stated(ask::drop_decided(a, b.prefs).0, b.entries)).filter(|a| !a.questions.is_empty());
     let general = own.is_none();
+    let builtin = || entity_ask::builtin(if b.kind.is_empty() { b.question } else { b.kind }, &b.lang.code, seen, 3);
+    // no usable questions of the model's: ones about the entries read, else the general ones
+    let mut about_entries = false;
     let mut card = match own {
         Some(a) => a,
-        None => entity_ask::builtin(if b.kind.is_empty() { b.question } else { b.kind }, &b.lang.code, seen, 3)?,
+        None => match super::entry_questions::card(b.entries, &[], builtin(), &b.lang.code, seen) {
+            Some(a) => {
+                about_entries = true;
+                a
+            }
+            None => builtin()?,
+        },
     };
     // the built-in questions have no ids yet
     for (i, q) in card.questions.iter_mut().enumerate().filter(|(_, q)| q.id.is_empty()) {
         q.id = format!("q{}", i + 1);
     }
     let line = PREFACES.iter().find(|p| p.0 == b.lang.code).unwrap_or(&PREFACES[0]);
-    let mut preface = if general { line.2 } else { line.1 }.to_string();
-    if general && b.lang.named() && !entity_ask::has_builtin(&b.lang.code) {
+    let mut preface = if about_entries { super::entry_questions::preface(&b.lang.code) } else if general { line.2 } else { line.1 }.to_string();
+    if general && !about_entries && b.lang.named() && !entity_ask::has_builtin(&b.lang.code) {
         preface.push_str(" Built-in questions are in English.");
     }
     Some((preface, card, general))
@@ -147,7 +174,7 @@ mod tests {
     use super::*;
 
     fn brief<'a>(question: &'a str, lang: &'a super::super::language::OutLang) -> Brief<'a> {
-        Brief { question, messages: &[], material: "", prefs: &[], kind: "", tier: super::super::light::Tier::Large, lang }
+        Brief { question, messages: &[], material: "", entries: &[], missing: "", prefs: &[], kind: "", tier: super::super::light::Tier::Large, lang }
     }
 
     #[test]

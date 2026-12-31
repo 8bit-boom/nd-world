@@ -249,6 +249,21 @@ pub(super) fn gather(db: &Connection, wid: i64, w: &Want, room: i64) -> (Vec<Val
     (cites, report, spent)
 }
 
+/// Each entry read, as (name, what was sent of it)
+pub(super) fn read_texts(cites: &[Value], report: &Report) -> Vec<(String, String)> {
+    cites.iter().filter(|c| c["primary"] == true || c["mentioned"] == true).filter_map(|c| {
+        let id: i64 = c["ref"].as_str()?.parse().ok()?;
+        Some((report.entries.iter().find(|e| e.id == id)?.name.clone(), c["excerpt"].as_str()?.to_string()))
+    }).collect()
+}
+
+/// The entries that did not fit whole, "" when all did
+pub(super) fn missing(report: &Report) -> String {
+    let mut gone: Vec<String> = report.cut.iter().map(|(n, p)| format!("{n} (only the first {p}%)")).collect();
+    gone.extend(report.left.iter().map(|n| format!("{n} (not at all)")));
+    gone.join(", ")
+}
+
 /// What the model is told about the entries read
 pub(super) fn instructions(cites: &[Value], report: &Report) -> String {
     let labels = |key: &str| -> Vec<String> { cites.iter().filter(|c| c[key] == true).filter_map(|c| c["id"].as_str().map(|i| format!("[{i}]"))).collect() };
@@ -260,11 +275,10 @@ pub(super) fn instructions(cites: &[Value], report: &Report) -> String {
     if !named.is_empty() {
         out.push_str(&format!("\n\nNAMED IN THE MESSAGE: {} are the entries the GM's message names. Keep to what they say.", named.join(", ")));
     }
-    if !report.cut.is_empty() || !report.left.is_empty() {
-        let mut gone: Vec<String> = report.cut.iter().map(|(n, p)| format!("{n} (only the first {p}%)")).collect();
-        gone.extend(report.left.iter().map(|n| format!("{n} (not at all)")));
+    let gone = missing(report);
+    if !gone.is_empty() {
         let which = if report.entries.iter().any(|e| e.how == MENTIONED) { "tagged or named" } else { "tagged" };
-        out.push_str(&format!(" Not all of the {which} entries fitted: {}. Do not guess what is missing; say so if it matters.", gone.join(", ")));
+        out.push_str(&format!(" Not all of the {which} entries fitted: {gone}. Do not guess what is missing; say so if it matters."));
     }
     out
 }
@@ -272,7 +286,7 @@ pub(super) fn instructions(cites: &[Value], report: &Report) -> String {
 // ── the Entities tab ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /// The share of a model's window the entries of an Entities step get
-fn draft_room(window: i64) -> i64 {
+pub(super) fn draft_room(window: i64) -> i64 {
     let window = if window > 0 { window } else { 8_192 };
     (crate::long_io::input_budget(window, Some(2_000), false) * 2 / 5).clamp(500, 24_000)
 }
@@ -310,10 +324,9 @@ pub(super) fn block(cites: &[Value], report: &Report) -> String {
         out.push_str(&format!("\n### {} - {how}\n{}", c["title"].as_str().unwrap_or(""), c["excerpt"].as_str().unwrap_or("")));
     }
     out.push_str("\n=====");
-    if !report.cut.is_empty() || !report.left.is_empty() {
-        let mut gone: Vec<String> = report.cut.iter().map(|(n, p)| format!("{n} (only the first {p}%)")).collect();
-        gone.extend(report.left.iter().map(|n| format!("{n} (not at all)")));
-        out.push_str(&format!("\nNot all of these entries fitted: {}. Do not guess what is missing.", gone.join(", ")));
+    let gone = missing(report);
+    if !gone.is_empty() {
+        out.push_str(&format!("\nNot all of these entries fitted: {gone}. Do not guess what is missing."));
     }
     if cites.iter().any(|c| c["excerpt"].as_str().is_some_and(|t| t.to_lowercase().contains("[gmonly]"))) {
         out.push_str("\nWhat is inside [gmonly] blocks is secret: never put it in a public part.");

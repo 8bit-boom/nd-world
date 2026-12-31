@@ -1003,3 +1003,22 @@ async fn every_step_reads_the_tagged_entries_and_the_ones_the_idea_names() {
     assert!(!r.sent(n).contains("### Мара Восс"), "{}", r.sent(n));
     assert_eq!(d["run"]["read"].as_array().unwrap().len(), 1, "{d}");
 }
+
+#[tokio::test]
+async fn an_edit_sends_its_whole_text_and_unusable_questions_become_ones_about_the_entries() {
+    let r = rig("ask_read", vec![json!("no"), json!("no"), json!("no"), json!("no"), json!("no"), json!("no")]).await;
+    let long = format!("{}\n\nThe bell under the gate rings at low tide.", "The guild keeps its ledgers. ".repeat(60));
+    r.db().execute("UPDATE entities SET body=?1 WHERE id=901", [&long]).unwrap();
+    r.db().execute("INSERT INTO entities (id, world_id, kind, name, summary, body, visible_to_players, created_at, updated_at) VALUES (903, 1, 'location', 'Karlund', 'A drowned port', 'Karlund has no lamps.', 1, '2026-12-01 10:00:00', '2026-12-01 10:00:00')", []).unwrap();
+    let (st, v) = r.call("POST", &format!("{P}/edit"), Some(json!({"entity_id": 901}))).await;
+    assert_eq!(st, 200, "{v}");
+    let did = v["draft"]["id"].as_i64().unwrap();
+    assert_eq!(r.call("POST", &format!("{P}/{did}"), Some(json!({"primary": [903], "idea": "add a rumour"}))).await.0, 200);
+    let d = r.step(did, json!({"step": "questions"})).await;
+    let sent = r.sent(0);
+    assert!(sent.contains("rings at low tide"), "a fact past character 600 of the entry being edited: {sent}");
+    assert!(sent.contains("Karlund has no lamps.") && sent.contains("Ask only what these entries leave open."), "{sent}");
+    assert!(!sent.contains("### Iron Guild"), "the entry being edited is not read against itself");
+    assert_eq!(d["ask"]["general"], "Questions about the entries read: the AI's answer could not be used.", "{d}");
+    assert_eq!(card(&d)[0]["question"], "How is it connected to Karlund?", "{d}");
+}

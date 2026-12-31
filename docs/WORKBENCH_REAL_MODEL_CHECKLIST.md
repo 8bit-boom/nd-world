@@ -132,3 +132,4 @@ Run each with Qwen3.5 9B and with Inkling 2 Mini.
 | E1 | Name an entry in an inflected Russian form: it is read and the answer keeps its facts | | | |
 | E2 | Tag two long entries on an 8K window: both are used, nothing is invented about the cut part | | | |
 | E3 | Entities "Write it now" from "the old friend of <name>": agrees with that entry, no `[S1]` labels in the text | | | |
+| E4 | "Ask me first" with two tagged entries: no question is about something they already say; questions name them | | | |

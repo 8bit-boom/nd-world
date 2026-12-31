@@ -1493,5 +1493,7 @@
  "Not this one": "Не эту",
  "Will not be read here": "Здесь не будет читаться",
  "@ Tag entries": "@ Отметить записи",
- "Tagged entries are read before anything is asked or written. You can also type @ and a name.": "Отмеченные записи читаются до любых вопросов и текста. Можно также набрать @ и имя."
+ "Tagged entries are read before anything is asked or written. You can also type @ and a name.": "Отмеченные записи читаются до любых вопросов и текста. Можно также набрать @ и имя.",
+ "Questions about the entries read: the AI's answer could not be used.": "Вопросы о прочитанных записях: ответ ИИ использовать не удалось.",
+ "Questions about the entries read: the model server failed.": "Вопросы о прочитанных записях: сервер модели не справился."
 }
