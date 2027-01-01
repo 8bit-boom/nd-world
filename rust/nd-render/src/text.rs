@@ -127,7 +127,7 @@ pub fn entry_text(body: &str) -> String {
         chunks.push(py_strip(&ln).to_string());
     }
     let text = chunks.into_iter().filter(|c| !c.is_empty()).collect::<Vec<_>>().join(" ");
-    decode(py_strip(&collapse_ws(&text)))
+    decode(py_strip(&collapse_ws(&crate::plain::strip_fx(&text))))
 }
 
 const STAT_SKIP: &[&str] = &["visibility", "type", "physical stats", "other", "costs", ""];
@@ -162,7 +162,7 @@ pub fn body_summary(text: &str) -> String {
             continue;
         }
         if key == "special conditions" {
-            special = Some(val.chars().take(220).collect());
+            special = Some(crate::plain::clip(&val, 220).to_string());
         } else if STAT_WANT.contains(&key.as_str()) && pairs.len() < 4 {
             pairs.push(format!("{key_raw}: {val}"));
         }
@@ -314,7 +314,35 @@ fn fold_char(c: char) -> char {
 }
 
 fn fold(s: &str) -> String {
-    s.chars().map(fold_char).collect()
+    crate::plain::title(s).chars().map(fold_char).collect()
+}
+
+/// `chunk` folded for matching, and for every byte of it where its character starts in the original (`usize::MAX` inside one).
+/// A flooded or styled letter is folded to its plain one, so matches map back to whole letters with all their marks.
+fn folded_with_map(chunk: &str) -> (String, Vec<usize>) {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut f = String::with_capacity(chunk.len());
+    let mut back = Vec::with_capacity(chunk.len() + 1);
+    let styled = crate::plain::is_styled(chunk);
+    let mut push = |f: &mut String, at: usize, c: char| {
+        back.resize(f.len(), usize::MAX);
+        back.push(at);
+        f.push(fold_char(c));
+    };
+    if styled {
+        for (i, g) in chunk.grapheme_indices(true) {
+            for (k, c) in crate::plain::plain(g).chars().enumerate() {
+                push(&mut f, if k == 0 { i } else { usize::MAX }, c);
+            }
+        }
+    } else {
+        for (i, c) in chunk.char_indices() {
+            push(&mut f, i, c);
+        }
+    }
+    back.resize(f.len(), usize::MAX);
+    back.push(chunk.len());
+    (f, back)
 }
 
 impl Matcher {
@@ -326,16 +354,7 @@ impl Matcher {
         let (folded, back): (Option<String>, Vec<usize>) = if chunk.is_ascii() {
             (None, vec![])
         } else {
-            let mut f = String::with_capacity(chunk.len());
-            let mut back = Vec::with_capacity(chunk.len() + 1);
-            for (i, c) in chunk.char_indices() {
-                let fc = fold_char(c);
-                back.resize(f.len(), usize::MAX);
-                back.push(i);
-                f.push(fc);
-            }
-            back.resize(f.len(), usize::MAX);
-            back.push(chunk.len());
+            let (f, back) = folded_with_map(chunk);
             (Some(f), back)
         };
         let hay: &str = folded.as_deref().unwrap_or(chunk);
@@ -343,6 +362,11 @@ impl Matcher {
         // every occurrence of every name, then the same walk the regex makes: by start, the longest first, the first one whose edges are clear, on past it
         // (an excluded entity's own names are left out here, as if they were not in the automaton: the same one serves every entity's page)
         let mut found: Vec<(usize, usize, usize)> = self.ac.find_overlapping_iter(hay).map(|m| (at_orig(m.start()), at_orig(m.end()), m.pattern().as_usize())).filter(|f| exclude != Some(self.ids[f.2])).collect();
+        if found.is_empty() {
+            return chunk.to_string();
+        }
+        // a match that starts or ends inside a letter (a plain reading can be longer than what is written) is no match
+        found.retain(|f| f.0 != usize::MAX && f.1 != usize::MAX);
         if found.is_empty() {
             return chunk.to_string();
         }
@@ -415,7 +439,7 @@ fn autolink_impl(html: &str, names: &[(String, i64)], exclude: Option<i64>, unic
     let mut seen: std::collections::HashSet<(String, i64)> = std::collections::HashSet::new();
     let mut usable = false;
     for (name, id) in names {
-        let key = py_strip(name).to_lowercase();
+        let key = crate::plain::title(py_strip(name)).to_lowercase();
         if key.chars().count() < 3 {
             continue;
         }
@@ -550,7 +574,8 @@ pub fn strip_md(text: &str) -> String {
     if text.is_empty() {
         return String::new();
     }
-    let t = re!(r"!\[[^\]]*\]\([^)]+\)").replace_all(text, "");
+    let text = crate::plain::strip_fx(text);
+    let t = re!(r"!\[[^\]]*\]\([^)]+\)").replace_all(&text, "");
     let t = re!(r"\[([^\]]+)\]\([^)]+\)").replace_all(&t, "$1");
     let t = re!(r"(?m)^#+\s+").replace_all(&t, "");
     let t = re!(r"\*{1,2}([^*]+)\*{1,2}").replace_all(&t, "$1");
@@ -568,7 +593,7 @@ pub fn md_line(text: &str) -> String {
     let t = re!(r"`([^`]+)`").replace_all(&t, "<code>$1</code>");
     let t = re!(r"\*\*([^*]+)\*\*").replace_all(&t, "<strong>$1</strong>");
     let t = re!(r"\*([^*\s](?:[^*]*[^*\s])?)\*").replace_all(&t, "<em>$1</em>");
-    re!(r"~~([^~]+)~~").replace_all(&t, "<del>$1</del>").into_owned()
+    crate::md::apply_fx(&re!(r"~~([^~]+)~~").replace_all(&t, "<del>$1</del>"))
 }
 
 #[cfg(test)]

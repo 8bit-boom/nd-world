@@ -1585,5 +1585,11 @@
  "Draft made: connected when both exist.": "Черновик создан: связь появится, когда будут обе записи.",
  "Also make a draft": "Тоже сделать черновик",
  "Filled by AI": "Заполнено ИИ",
- "Entries are already being filled in this project: wait for it, or cancel it first": "В этом проекте записи уже заполняются: дождитесь или сначала отмените"
+ "Entries are already being filled in this project: wait for it, or cancel it first": "В этом проекте записи уже заполняются: дождитесь или сначала отмените",
+ "✦ Text effects: on": "✦ Эффекты текста: вкл.",
+ "✦ Text effects: off": "✦ Эффекты текста: выкл.",
+ "Let stacked marks spill": "Позволить знакам расползаться",
+ "Text buried under combining marks normally stays inside its own line. Tick this to let it run over the page.": "Текст под грудой комбинируемых знаков обычно не выходит за свою строку. Отметьте, чтобы он расползался по странице.",
+ "Redacted": "Засекречено",
+ "Redacted text - activate to read it": "Засекреченный текст — нажмите, чтобы прочитать"
 }

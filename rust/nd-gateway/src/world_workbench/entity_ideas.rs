@@ -30,7 +30,8 @@ const SYSTEM: &str = "You help a game master with ideas for one entry of their w
 // ── mentions ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 pub(super) fn words(s: &str) -> Vec<String> {
-    s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+    // the match form (nd-render plain.rs): marks inside a styled name must not break it into pieces
+    nd_render::plain::skeleton(s).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
 }
 
 /// The same word, allowing another ending (a Russian case, a plural)

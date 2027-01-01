@@ -588,6 +588,17 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
         payload = clean_payload;
         checks = found;
         if action == "update" {
+            // a model writes from the plain reading of styled text, and must not replace it without anyone asking (nd-render plain.rs)
+            let id = input.get("ref").and_then(Value::as_str).and_then(|r| r.trim().parse::<i64>().ok()).unwrap_or(0);
+            let now = drafts::entity_now(db, wid, id);
+            for key in ["name", "summary", "body", "aliases"] {
+                if let (Some(old), Some(new)) = (now[key].as_str(), payload.get(key).and_then(Value::as_str)) {
+                    let kept = nd_render::plain::restyle(old, new);
+                    if kept != new {
+                        payload.insert(key.into(), json!(kept));
+                    }
+                }
+            }
             let id = input.get("ref").and_then(Value::as_str).and_then(|r| r.trim().parse::<i64>().ok()).unwrap_or(0);
             let old: String = db.query_row("SELECT COALESCE(body,'') FROM entities WHERE id=?1 AND world_id=?2", params![id, wid], |r| r.get(0)).unwrap_or_default();
             if let Some(new) = payload.get("body").and_then(Value::as_str).map(str::to_string) {

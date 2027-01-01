@@ -22,8 +22,8 @@ pub(super) const MENTIONED: &str = "mentioned";
 
 /// The words of a text with whether each could start a name: capitalised, or in a script without capitals
 fn cased_words(text: &str) -> Vec<(String, bool)> {
-    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
-        .map(|w| (w.to_lowercase(), w.chars().next().is_some_and(|c| !c.is_lowercase())))
+    nd_render::plain::plain(text).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
+        .map(|w| (nd_render::plain::skeleton(w), w.chars().next().is_some_and(|c| !c.is_lowercase())))
         .collect()
 }
 

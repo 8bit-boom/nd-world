@@ -320,7 +320,7 @@ pub(super) fn summary(db: &Connection, wid: i64, d: &Draft) -> (String, usize, b
 // ── what a replacement would lose ───────────────────────────────────────────────────────────────────────────────────────
 
 fn words(s: &str) -> Vec<String> {
-    s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+    nd_render::plain::skeleton(s).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
 }
 
 /// The text a player could read of it: hidden blocks out

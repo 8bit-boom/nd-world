@@ -44,10 +44,13 @@ function ndEntityPicker(containerEl, searchInputEl, opts) {
     return root;
   }
 
+  // names are matched as plain text (static/js/nd-text.js): a name under combining marks is found by typing it plainly
+  function fold(s) { return window.ndText ? window.ndText.skeleton(s) : String(s).toLowerCase(); }
+
   function entityRow(e) {
     const row = document.createElement(mode === "single" ? "div" : "label");
     row.className = "entity-picker-row";
-    row.dataset.name = e.name.toLowerCase();
+    row.dataset.name = fold(e.name);
     row.style.cssText = "display:flex;align-items:center;gap:.5rem;font-size:.82rem;padding:.15rem 0";
     const icon = opts.kindIcons && e.kind ? (opts.kindIcons[e.kind] || "") : "";
     const label = icon ? icon + " " + e.name : e.name;
@@ -101,7 +104,7 @@ function ndEntityPicker(containerEl, searchInputEl, opts) {
   }
 
   function filter(query) {
-    const q = (query || "").trim().toLowerCase();
+    const q = fold((query || "").trim());
     const rows = containerEl.querySelectorAll(".entity-picker-row");
     const folders = containerEl.querySelectorAll(".entity-picker-folder");
     if (!q) {

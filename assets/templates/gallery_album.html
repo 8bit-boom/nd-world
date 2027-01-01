@@ -88,7 +88,7 @@
   {{ view_bar("album", "album-grid", request) }}
   <div id="album-grid" class="gallery-img-grid nd-collection" data-view="grid">
     {% for url in image_urls %}
-    <div class="gallery-album-img-cell nd-item" data-name="{{ image_names.get(url, url)|lower }}" data-uses="0" data-date="{{ image_facts[url].mtime }}" data-size="{{ image_facts[url].size }}">
+    <div class="gallery-album-img-cell nd-item" data-name="{{ image_names.get(url, url)|skeleton }}" data-uses="0" data-date="{{ image_facts[url].mtime }}" data-size="{{ image_facts[url].size }}">
       <input type="checkbox" class="album-img-check" value="{{ url }}" aria-label="Select {{ image_names.get(url, url) }}" onchange="albumSelChanged()"/>
       <img src="{{ url|thumb }}" data-full="{{ url }}" data-rename-img="{{ url }}" alt="{{ image_names.get(url, url) }}" loading="lazy" onclick="openLightbox(this.dataset.full, this.alt)"/>
       <div class="gallery-img-actions">

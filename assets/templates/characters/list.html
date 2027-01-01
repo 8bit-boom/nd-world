@@ -65,7 +65,7 @@
   {% set ppt = pc_party.get(pc.id) %}
   {# The card is a <div> with ONE stretched link (.pc-card-main::after covers it). Links inside
      a link (the party badge) are invalid HTML and browsers tear the card apart. #}
-  <div class="pc-card nd-item" data-name="{{ pc.name|lower }}" data-num="{{ pc.level or 0 }}" data-g-party="{{ ppt.name if ppt else '' }}" data-g-owner="{{ owner_names.get(pc.owner_user_id, '') if (user and user.is_gm and pc.owner_user_id) else '' }}" data-g-system="{{ pc.sheet_template.name if pc.sheet_template else 'N&D sheet' }}"
+  <div class="pc-card nd-item" data-name="{{ pc.name|skeleton }}" data-num="{{ pc.level or 0 }}" data-g-party="{{ ppt.name if ppt else '' }}" data-g-owner="{{ owner_names.get(pc.owner_user_id, '') if (user and user.is_gm and pc.owner_user_id) else '' }}" data-g-system="{{ pc.sheet_template.name if pc.sheet_template else 'N&D sheet' }}"
      {% if pc.id in my_character_ids %}style="outline:2px solid var(--neon);outline-offset:-2px"{% endif %}>
     <div class="pc-card-portrait">
       {# The initial is ALWAYS the backdrop and the image overlays it when

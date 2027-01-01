@@ -71,7 +71,7 @@
       return r.ok ? r.json() : { entities: [] };
     }).then(function (d) {
       entityIndex = (d.entities || []).map(function (e) {
-        return { label: e.name, href: '/entity/' + e.id, sub: e.folder ? e.folder : e.kind, entity: { id: e.id, name: e.name, kind: e.kind } };
+        return { label: e.name, plain: e.plain, href: '/entity/' + e.id, sub: e.folder ? e.folder : e.kind, entity: { id: e.id, name: e.name, kind: e.kind } };
       });
       cb();
     }).catch(function () { entityIndex = []; cb(); });
@@ -119,9 +119,11 @@
     return true;
   }
   function score(q, it) {
-    var words = String(q).toLowerCase().split(/\s+/).filter(Boolean), total = 0;
+    // what is typed and what is listed are compared as plain text (static/js/nd-text.js): "moerte" finds the name under its marks
+    var fold = window.ndText ? window.ndText.skeleton : function (s) { return String(s).toLowerCase(); };
+    var words = fold(q).split(/\s+/).filter(Boolean), total = 0;
     if (!words.length) return 1;
-    var label = String(it.label).toLowerCase(), more = ((it.sub || '') + ' ' + (it.kw || '')).toLowerCase();
+    var label = fold(it.label), more = fold((it.sub || '') + ' ' + (it.kw || ''));
     for (var i = 0; i < words.length; i++) {
       var w = words[i], at = label.indexOf(w), s = 0;
       if (at === 0) s = 100;

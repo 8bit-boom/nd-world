@@ -46,14 +46,25 @@ fn snippet(text: &str, q: &str) -> String {
     if text.is_empty() || q.is_empty() {
         return String::new();
     }
-    let low: Vec<char> = py_lower(text).chars().collect();
-    let ql: Vec<char> = py_lower(q).chars().collect();
-    let Some(idx) = low.windows(ql.len()).position(|w| w == ql.as_slice()) else { return String::new() };
-    let chars: Vec<char> = text.chars().collect();
-    let start = idx.saturating_sub(60);
-    let end = (idx + 60).min(chars.len());
-    let mid: String = chars[start.min(chars.len())..end.max(start.min(chars.len()))].iter().collect();
-    let snip = format!("{}{}{}", if start > 0 { "…" } else { "" }, nd_render::text::py_strip(&mid), if end < chars.len() { "…" } else { "" });
+    use unicode_segmentation::UnicodeSegmentation;
+    // counted by grapheme cluster and matched in the match form, so the excerpt keeps every letter with its marks
+    let parts: Vec<&str> = text.graphemes(true).collect();
+    let ql = nd_render::plain::skeleton(q);
+    if ql.is_empty() {
+        return String::new();
+    }
+    let mut low = String::new();
+    let mut starts = Vec::with_capacity(parts.len());
+    for g in &parts {
+        starts.push(low.len());
+        low.push_str(&nd_render::plain::skeleton(g));
+    }
+    let Some(at) = low.find(&ql) else { return String::new() };
+    let first = starts.partition_point(|s| *s <= at).saturating_sub(1);
+    let start = first.saturating_sub(60);
+    let end = (first + 60).min(parts.len());
+    let mid: String = parts[start..end].concat();
+    let snip = format!("{}{}{}", if start > 0 { "…" } else { "" }, nd_render::text::py_strip(&mid), if end < parts.len() { "…" } else { "" });
     let escaped = nd_render::rules::html_escape(&snip);
     let pat = format!("(?i){}", regex::escape(&nd_render::rules::html_escape(q)));
     match Regex::new(&pat) {
@@ -127,6 +138,21 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
                 rows(&db, &sql, &[&fts, &wid, &kind, &fetch, &count_offset, &uid])?
             };
             results.extend(found);
+            // the index holds text as written, so it cannot see a word under combining marks: look at styled entries by their match form (textfold.rs)
+            if offset == 0 {
+                let all = "(coalesce(name,'') || ' ' || coalesce(aliases,'') || ' ' || coalesce(tags,'') || ' ' || coalesce(summary,'') || ' ' || coalesce(body,''))";
+                let seen = if is_gm { "" } else { " AND (visible_to_players IS NOT 0 OR id IN (SELECT entity_id FROM entity_player_access WHERE user_id = ?4))" };
+                let sql = format!("SELECT * FROM entities WHERE world_id = ?1 AND (?2 = '' OR kind = ?2) AND nd_styled({all}) AND {all} LIKE ?3{seen} ORDER BY nd_sort(name) LIMIT {CAP}");
+                let like = format!("%{q}%");
+                let more = if is_gm { rows(&db, &sql, &[&wid, &kind, &like])? } else { rows(&db, &sql, &[&wid, &kind, &like, &uid])? };
+                let have: std::collections::HashSet<i64> = results.iter().filter_map(|e| e.get("id").and_then(Value::as_i64)).collect();
+                for e in more.into_iter().filter(|e| !e.get("id").and_then(Value::as_i64).is_some_and(|i| have.contains(&i))) {
+                    results.insert(0, e);
+                    if is_gm {
+                        entity_total += 1;
+                    }
+                }
+            }
             probe = words.clone();
         } else {
             let like = format!("%{q}%");
@@ -146,7 +172,7 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
             }
             let count_sql = sql.replace("SELECT * FROM entities", "SELECT COUNT(*) FROM entities");
             entity_total = db.query_row(&count_sql, rusqlite::params![wid, like, uid, kind], |r| r.get(0)).ok()?;
-            sql.push_str(" ORDER BY entities.kind, entities.name LIMIT ?5 OFFSET ?6");
+            sql.push_str(" ORDER BY entities.kind, nd_sort(entities.name) LIMIT ?5 OFFSET ?6");
             let fetch: i64 = if is_gm { CAP as i64 } else { -1 };
             let count_offset = if is_gm { offset as i64 } else { 0 };
             results = rows(&db, &sql, &[&wid, &like, &uid, &kind, &fetch, &count_offset])?;
@@ -154,7 +180,7 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
         }
         // retrieval.drop_secret_only_matches: a player never sees an entity whose only match is text they cannot see
         if !is_gm {
-            let tag = Regex::new(r"(?i)\[(?:gmonly|for=|reveal=)").ok()?;
+            let tag = Regex::new(r"(?i)\[(?:gmonly|for=|reveal=|redacted)").ok()?;
             let mut keep = vec![];
             for e in results {
                 let raw = format!("{}\n{}", s(&e, "summary"), s(&e, "body"));
@@ -163,7 +189,8 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
                     continue;
                 }
                 let seen = py_lower(&[s(&e, "name").to_string(), s(&e, "tags").to_string(), s(&e, "aliases").to_string(), strip(s(&e, "summary"))?, strip(s(&e, "body"))?].join(" "));
-                if probe.iter().any(|w| seen.contains(w.as_str()) || seen.contains(stem(w).as_str())) {
+                let plainly = nd_render::plain::skeleton(&seen);
+                if probe.iter().any(|w| seen.contains(w.as_str()) || seen.contains(stem(w).as_str()) || plainly.contains(&nd_render::plain::skeleton(&stem(w)))) {
                     keep.push(e);
                 }
             }
@@ -261,7 +288,7 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
                 let fact_sql = format!("{fact_base} ORDER BY id DESC LIMIT ?3 OFFSET ?4");
                 for f in rows(&db, &fact_sql, &[&wid, &like, &(CAP as i64), &(offset as i64)])? {
                     let content = s(&f, "content");
-                    let title: String = content.chars().take(80).collect();
+                    let title: String = nd_render::plain::clip(content, 80).to_string();
                     let snip = snippet(content, &q);
                     facts.push(json!({"title": title, "subtitle": s(&f, "tags"), "url": format!("/facts#fact-view-{}", f.get("id")?), "icon": "📌", "snippet": snip}));
                 }

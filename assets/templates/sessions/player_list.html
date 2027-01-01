@@ -12,7 +12,7 @@
   <div id="sl-list" class="sl-list nd-collection" data-view="timeline">
     {% for s in sessions %}
     {% set marker = recap_markers.get(s.id) if recap_markers else None %}
-    <a href="{{ ('/session-log/' + s.id|string)|wq }}" class="sl-card nd-item" data-name="{{ s.title|lower }}" data-num="{{ s.session_num or 0 }}" data-g-recap="{{ 'Published recap' if marker == 'published' else ('Recap from facts' if marker == 'auto' else 'No recap yet') }}"
+    <a href="{{ ('/session-log/' + s.id|string)|wq }}" class="sl-card nd-item" data-name="{{ s.title|skeleton }}" data-num="{{ s.session_num or 0 }}" data-g-recap="{{ 'Published recap' if marker == 'published' else ('Recap from facts' if marker == 'auto' else 'No recap yet') }}"
        style="display:block;background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:.8rem 1rem;text-decoration:none;color:var(--text);transition:border-color .15s">
       <div style="font-weight:bold">#{{ s.session_num }} {{ s.title }}</div>
       {% if s.session_date %}<div style="font-size:.78rem;color:var(--text-dim);margin-top:.2rem">{{ s.session_date }}</div>{% endif %}

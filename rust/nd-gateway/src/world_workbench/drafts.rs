@@ -550,7 +550,7 @@ pub(crate) fn drop_self_report(item: &mut Map<String, Value>) {
 }
 
 fn chip_text(s: &str) -> String {
-    s.replace(['|', ']', '[', '\n'], " ").trim().chars().take(80).collect()
+    nd_render::plain::clip(s.replace(['|', ']', '[', '\n'], " ").trim(), 80).to_string()
 }
 
 /// A short stable tag for an operation id, so choosing another take of the same turn stages its own draft

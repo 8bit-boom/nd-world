@@ -14,7 +14,7 @@
 {{ view_bar("sessions", "session-cards", request) }}
 <div id="session-cards" class="card-grid nd-collection session-list" data-view="grid">
   {% for s in sessions %}
-  <a href="{{ ('/sessions/' + s.id|string)|wq }}" class="entity-card session-card nd-item" data-name="{{ s.title|lower }}" data-num="{{ s.session_num or 0 }}" data-g-party="{{ party_names.get(s.party_id, '') }}">
+  <a href="{{ ('/sessions/' + s.id|string)|wq }}" class="entity-card session-card nd-item" data-name="{{ s.title|skeleton }}" data-num="{{ s.session_num or 0 }}" data-g-party="{{ party_names.get(s.party_id, '') }}">
     <div class="entity-card-body">
       <span class="entity-kind">📓 Session #{{ s.session_num }}</span>
       <h3>{{ s.title }}</h3>

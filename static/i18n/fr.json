@@ -1183,5 +1183,11 @@
  "Draft made: connected when both exist.": "Brouillon créé : relié quand les deux existeront.",
  "Also make a draft": "Créer aussi un brouillon",
  "Filled by AI": "Complété par l’IA",
- "Entries are already being filled in this project: wait for it, or cancel it first": "Des entrées sont déjà en cours de complétion : attendez ou annulez d’abord"
+ "Entries are already being filled in this project: wait for it, or cancel it first": "Des entrées sont déjà en cours de complétion : attendez ou annulez d’abord",
+ "✦ Text effects: on": "✦ Effets de texte : oui",
+ "✦ Text effects: off": "✦ Effets de texte : non",
+ "Let stacked marks spill": "Laisser déborder les marques empilées",
+ "Text buried under combining marks normally stays inside its own line. Tick this to let it run over the page.": "Le texte couvert de signes combinants reste normalement sur sa ligne. Cochez pour le laisser déborder sur la page.",
+ "Redacted": "Caviardé",
+ "Redacted text - activate to read it": "Texte caviardé : activez pour le lire"
 }

@@ -304,8 +304,13 @@ pub fn read_lines(raw: &str) -> Option<Value> {
 
 // ── turning the regular answer into proposals ────────────────────────────────────────────────────────────────────────
 
+/// At most `n` characters, never ending between a letter and its marks (nd-render plain.rs).
 fn clip(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
+    let Some((end, _)) = s.char_indices().nth(n) else { return s.to_string() };
+    use unicode_segmentation::UnicodeSegmentation;
+    let whole = s.grapheme_indices(true).map(|(i, _)| i).take_while(|i| *i <= end).last().unwrap_or(0);
+    // one letter longer than the whole limit is cut: the limit is what the database takes
+    s[..if whole == 0 { end } else { whole }].to_string()
 }
 
 /// A line of text for a name, a tag: control characters out, spaces folded.

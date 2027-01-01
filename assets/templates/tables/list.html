@@ -31,7 +31,7 @@
 <div id="table-cards" class="card-grid nd-collection tbl-list" data-view="grid">
 {% for category, tables in grouped.items() %}
   {% for t in tables %}
-  <div class="entity-card nd-item tbl-card" style="cursor:default" data-name="{{ t.name|lower }}" data-g-category="{{ category|capitalize }}" data-title="{{ t.name }}">
+  <div class="entity-card nd-item tbl-card" style="cursor:default" data-name="{{ t.name|skeleton }}" data-g-category="{{ category|capitalize }}" data-title="{{ t.name }}">
     <div class="entity-card-body">
       <span class="entity-kind">🎲 {{ t.category }}{% if t.is_builtin %} · built-in{% endif %}</span>
       <h3>{{ t.name }}</h3>

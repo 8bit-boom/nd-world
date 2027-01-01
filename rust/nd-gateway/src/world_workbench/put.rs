@@ -233,6 +233,8 @@ fn final_of(db: &Connection, e: &Entity, t: &Target, mode: &str, text: &str, hea
             c
         }
     };
+    // text that came out of a chat answer was written from the plain reading: the GM's styled words stay styled
+    let after = if mode == "replace" { nd_render::plain::restyle(&cur, &after) } else { after };
     let (after, hidden) = match t {
         Target::Summary if mode == "replace" => keeping_hidden(&cur, after, drop_hidden, drafts::MAX_SUMMARY, true),
         Target::Description | Target::Field(_) if mode == "replace" => keeping_hidden(&cur, after, drop_hidden, drafts::MAX_BODY, false),
@@ -512,7 +514,7 @@ fn translit(c: char) -> &'static str {
 /// A search key that is the same for a name in Cyrillic and its Latin spelling: lower case, Cyrillic letters turned into Latin ones, only letters and digits kept
 pub(crate) fn search_key(s: &str) -> String {
     let mut out = String::new();
-    for c in s.to_lowercase().chars() {
+    for c in nd_render::plain::skeleton(s).chars() {
         if c.is_ascii_alphanumeric() { out.push(c); } else if ('а'..='я').contains(&c) || c == 'ё' || c == 'і' { out.push_str(translit(c)); } else if c.is_alphanumeric() { out.push(c); }
     }
     // the spellings differ between transliterations (ck/k/c, y/i, double letters): fold them

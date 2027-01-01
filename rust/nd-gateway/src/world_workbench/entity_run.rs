@@ -334,6 +334,11 @@ fn fill_or_offer(d: &mut Draft, key: &str, value: Value, cut: bool, note: &str) 
         return;
     }
     if !steps::is_empty(&now) {
+        // the model was given the plain reading: styled words the GM wrote come back (nd-render plain.rs restyle)
+        let value = restyled(&now, value);
+        if now == value {
+            return;
+        }
         d.offers.insert(key.to_string(), offer_of(vec![value], cut, note));
         return;
     }
@@ -341,6 +346,13 @@ fn fill_or_offer(d: &mut Draft, key: &str, value: Value, cut: bool, note: &str) 
     match key.strip_prefix("tf:") {
         Some(id) => set_template_value(d, id, value),
         None => set_by_ai(d, key, value),
+    }
+}
+
+fn restyled(old: &Value, new: Value) -> Value {
+    match (old.as_str(), new.as_str()) {
+        (Some(o), Some(n)) => json!(nd_render::plain::restyle(o, n)),
+        _ => new,
     }
 }
 
@@ -783,6 +795,10 @@ async fn field(cfg: &Config, q: &Request, m: &Model) {
         if empty {
             let first = options.remove(0);
             fill_or_offer(d, &target.key, first, cut, &note);
+        }
+        if !empty {
+            let old = json!(steps::current(d, &target.key));
+            options = std::mem::take(&mut options).into_iter().map(|o| restyled(&old, o)).collect();
         }
         options.retain(|o| o.as_str() != Some(steps::current(d, &target.key).as_str()));
         if !options.is_empty() {

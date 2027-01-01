@@ -217,9 +217,61 @@ fn apply_inline_styles(html: &str) -> String {
     h.into_owned()
 }
 
+/// The effect tags (docs/TEXT_STYLES.md): `[glitch]` `[whisper]` `[flicker]` `[bleed]` `[runic]` `[spill]` `[redacted]` and `[font=Name]`.
+/// They become classed elements that CSS draws; the text inside stays as written. Nothing from a tag reaches the HTML but a fixed class
+/// and a font name of letters, digits, spaces, `_` and `-`.
+pub fn apply_fx(html: &str) -> String {
+    if !html.contains('[') {
+        return html.to_string();
+    }
+    let tag_of = |inner: &str| if block(inner) { "div" } else { "span" };
+    let mut h = html.to_string();
+    for (name, rx) in [
+        ("glitch", re!(r"(?si)\[glitch\](.*?)\[/glitch\]")),
+        ("whisper", re!(r"(?si)\[whisper\](.*?)\[/whisper\]")),
+        ("flicker", re!(r"(?si)\[flicker\](.*?)\[/flicker\]")),
+        ("bleed", re!(r"(?si)\[bleed\](.*?)\[/bleed\]")),
+        ("runic", re!(r"(?si)\[runic\](.*?)\[/runic\]")),
+        ("spill", re!(r"(?si)\[spill\](.*?)\[/spill\]")),
+    ] {
+        h = rx
+            .replace_all(&h, |c: &Captures| {
+                let t = tag_of(&c[1]);
+                let class = if name == "spill" { "nd-spill".to_string() } else { format!("nd-fx nd-fx-{name}") };
+                format!(r#"<{t} class="{class}">{}</{t}>"#, &c[1])
+            })
+            .into_owned();
+    }
+    h = re!(r"(?si)\[redacted\](.*?)\[/redacted\]")
+        .replace_all(&h, |c: &Captures| {
+            if c[1].trim().is_empty() {
+                // what a player gets: the hidden words never left the server (nd-perm strips them)
+                return r#"<span class="nd-redacted nd-sealed" role="img" aria-label="Redacted">████████</span>"#.to_string();
+            }
+            let t = tag_of(&c[1]);
+            format!(r#"<{t} class="nd-redacted" data-redacted tabindex="0" role="button" aria-label="Redacted text - activate to read it">{}</{t}>"#, &c[1])
+        })
+        .into_owned();
+    re!(r"(?si)\[font=([^\]\n]{1,60})\](.*?)\[/font\]")
+        .replace_all(&h, |c: &Captures| {
+            let name = c[1].trim();
+            if !safe_font_name(name) {
+                return c[2].to_string();
+            }
+            let t = tag_of(&c[2]);
+            format!(r#"<{t} class="nd-font" data-nd-font="{name}" style="font-family:'ndf-{name}',serif">{}</{t}>"#, &c[2])
+        })
+        .into_owned()
+}
+
+/// A world font's name: ASCII letters, digits, spaces, `_` and `-`, 40 at most (so it can go into CSS as it is).
+pub fn safe_font_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 40 && name.trim() == name && name.bytes().all(|b| b.is_ascii_alphanumeric() || b" _-".contains(&b))
+}
+
 pub fn render_md(text: &str) -> String {
     if text.is_empty() {
         return String::new();
     }
-    apply_inline_styles(&mark_prose_code_blocks(&transform_media_tags(&markdown(text))))
+    apply_fx(&apply_inline_styles(&mark_prose_code_blocks(&transform_media_tags(&markdown(text)))))
 }

@@ -248,7 +248,7 @@
     {% set media_kind = "video" %}{% include "_media_bulk.html" %}
     <div id="video-clips" class="video-clip-list nd-collection" data-view="rows">
       {% for c in clips %}
-      <div class="video-clip-row nd-item" data-clip-id="{{ c.id }}" data-name="{{ c.name|lower }}" data-date="{{ clip_facts[c.id].date }}" data-size="{{ clip_facts[c.id].size }}" data-vis="{{ '' if c.visible_to_players else 'hidden' }}">
+      <div class="video-clip-row nd-item" data-clip-id="{{ c.id }}" data-name="{{ c.name|skeleton }}" data-date="{{ clip_facts[c.id].date }}" data-size="{{ clip_facts[c.id].size }}" data-vis="{{ '' if c.visible_to_players else 'hidden' }}">
         {% if can_edit(request) %}<label class="media-bulk-check" title="Select {{ c.name }}"><input type="checkbox" data-media-id="{{ c.id }}"></label>{% endif %}
         <div class="video-clip-info">
           <div class="video-clip-name">

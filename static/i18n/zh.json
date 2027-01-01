@@ -1183,5 +1183,11 @@
  "Draft made: connected when both exist.": "草稿已生成：两者都存在后即会关联。",
  "Also make a draft": "同时生成草稿",
  "Filled by AI": "由 AI 填写",
- "Entries are already being filled in this project: wait for it, or cancel it first": "本项目正在补全条目：请等待完成或先取消"
+ "Entries are already being filled in this project: wait for it, or cancel it first": "本项目正在补全条目：请等待完成或先取消",
+ "✦ Text effects: on": "✦ 文字效果：开",
+ "✦ Text effects: off": "✦ 文字效果：关",
+ "Let stacked marks spill": "允许叠加符号溢出",
+ "Text buried under combining marks normally stays inside its own line. Tick this to let it run over the page.": "被大量组合符号覆盖的文字通常限制在自己的行内。勾选后可让其蔓延到页面上。",
+ "Redacted": "已隐去",
+ "Redacted text - activate to read it": "隐去的文字——点击查看"
 }

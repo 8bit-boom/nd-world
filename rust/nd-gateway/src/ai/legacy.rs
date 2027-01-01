@@ -2,7 +2,7 @@
 use super::*;
 
 pub(super) async fn legacy_http_json(method: &str, url: &str, body: Option<&Value>, timeout: Duration) -> Option<(u16, Value)> {
-    let data = body.map(|v| serde_json::to_vec(v).unwrap_or_default()).unwrap_or_default();
+    let data = body.map(|v| serde_json::to_vec(&plain_prompts(v)).unwrap_or_default()).unwrap_or_default();
     let mut b = hyper::Request::builder().method(method).uri(url);
     if body.is_some() { b = b.header(header::CONTENT_TYPE, "application/json"); }
     let req = b.body(http_body_util::Full::new(bytes::Bytes::from(data))).ok()?;
@@ -164,6 +164,60 @@ pub async fn legacy_imagegen_read(cfg: Arc<Config>, uri: Uri, headers: HeaderMap
             }
         }
         _ => None,
+    }
+}
+
+/// What a model is sent, in the plain reading (nd-render plain.rs): a flood of combining marks costs thousands of tokens and reads as
+/// noise. Only the words of the request are touched (message text, prompts), never the stored text; ordinary writing is sent as it is.
+fn plain_prompts(body: &Value) -> std::borrow::Cow<'_, Value> {
+    fn dirty(v: &Value) -> bool {
+        match v {
+            Value::String(s) => !s.is_ascii() && !s.starts_with("data:") && matches!(nd_render::plain::plain(s), std::borrow::Cow::Owned(_)),
+            Value::Array(a) => a.iter().any(dirty),
+            Value::Object(o) => o.values().any(dirty),
+            _ => false,
+        }
+    }
+    fn clean(v: &mut Value) {
+        match v {
+            Value::String(s) if !s.is_ascii() && !s.starts_with("data:") => {
+                if let std::borrow::Cow::Owned(p) = nd_render::plain::plain(s) {
+                    *s = p;
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(clean),
+            Value::Object(o) => o.values_mut().for_each(clean),
+            _ => {}
+        }
+    }
+    const KEYS: [&str; 4] = ["messages", "prompt", "input", "text"];
+    if !KEYS.iter().any(|k| body.get(*k).is_some_and(dirty)) {
+        return std::borrow::Cow::Borrowed(body);
+    }
+    let mut out = body.clone();
+    for k in KEYS {
+        if let Some(v) = out.get_mut(k) {
+            clean(v);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+#[cfg(test)]
+mod plain_prompt_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn prompts_go_out_plain_and_ordinary_text_untouched() {
+        let z = "M\u{301}\u{316}\u{489}\u{30d}oe";
+        let body = json!({"messages": [{"role": "user", "content": z}, {"role": "user", "content": [{"type": "text", "text": "𝔊𝔬𝔡"}, {"type": "image_url", "image_url": {"url": "data:x"}}]}], "model": "m"});
+        let sent = plain_prompts(&body);
+        assert_eq!(sent["messages"][0]["content"], "Moe");
+        assert_eq!(sent["messages"][1]["content"][0]["text"], "God");
+        assert_eq!(body["messages"][0]["content"], z);
+        let fine = json!({"messages": [{"content": "Crème brûlée"}]});
+        assert!(matches!(plain_prompts(&fine), std::borrow::Cow::Borrowed(_)));
     }
 }
 

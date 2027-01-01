@@ -102,9 +102,10 @@ pub(super) fn save_route(db: &Connection, wid: i64, pid: i64, cid: i64, input: &
 /// How well an entry's name or one of its other names matches `q`, in Latin or Cyrillic spelling: (rank, the other name that matched, if it was one).
 /// The rank is lowest for the best: the whole name, then its start, then anywhere; a name before an other name. None: no match.
 pub(crate) fn name_match(name: &str, aliases: &str, q: &str) -> Option<(u8, Option<String>)> {
-    let (low, key) = (q.trim().to_lowercase(), super::put::search_key(q));
+    // both sides in the match form (nd-render plain.rs): "moerte" finds the name written under marks or in fraktur
+    let (low, key) = (nd_render::plain::skeleton(q.trim()), super::put::search_key(q));
     std::iter::once(name).chain(aliases.split([',', ';'])).map(str::trim).enumerate().filter(|(_, n)| !n.is_empty()).filter_map(|(i, n)| {
-        let (l, k) = (n.to_lowercase(), super::put::search_key(n));
+        let (l, k) = (nd_render::plain::skeleton(n), super::put::search_key(n));
         let base = if l == low { 0 } else if l.starts_with(&low) || (!key.is_empty() && k.starts_with(&key)) { 1 } else if l.contains(&low) || (!key.is_empty() && k.contains(&key)) { 2 } else { return None };
         Some((base * 2 + u8::from(i > 0), (i > 0).then(|| n.to_string())))
     }).min_by_key(|x| x.0)
@@ -116,7 +117,7 @@ pub(super) fn search(db: &Connection, wid: i64, q: &str) -> Response<Body> {
         .and_then(|mut s| s.query_map(params![wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map(|it| it.flatten().collect())).unwrap_or_default();
     let mut found: Vec<(u8, String, Value)> = rows.into_iter().filter_map(|(id, name, kind, aliases)| {
         let rank = if q.trim().is_empty() { 3 } else { name_match(&name, &aliases, q)?.0 };
-        Some((rank, name.to_lowercase(), json!({"id": id, "name": name, "kind": kind, "aliases": aliases})))
+        Some((rank, nd_render::plain::skeleton(&name), json!({"id": id, "name": name, "kind": kind, "aliases": aliases})))
     }).collect();
     found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     reply(StatusCode::OK, &json!({"ok": true, "entities": found.into_iter().take(RESULTS).map(|x| x.2).collect::<Vec<_>>()}))

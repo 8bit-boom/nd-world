@@ -56,7 +56,7 @@
         {{ view_bar("notes", "pn-notes", request) }}
         <div id="pn-notes" class="pn-notes nd-collection" data-view="timeline">
         {% for n in notes %}
-        <div class="pn-note nd-item" id="note-{{ n.id }}" data-name="{{ toc[loop.index0].text|lower }}" data-date="{{ n.created_at.timestamp()|int if n.created_at else 0 }}" data-g-month="{{ n.created_at.strftime('%Y-%m') if n.created_at else '' }}" data-title="{{ toc[loop.index0].text }}">
+        <div class="pn-note nd-item" id="note-{{ n.id }}" data-name="{{ toc[loop.index0].text|skeleton }}" data-date="{{ n.created_at.timestamp()|int if n.created_at else 0 }}" data-g-month="{{ n.created_at.strftime('%Y-%m') if n.created_at else '' }}" data-title="{{ toc[loop.index0].text }}">
           {% if n.title %}<div class="pn-note-title">{{ n.title }}</div>{% endif %}
           <div class="pn-note-date">{{ n.created_at.strftime('%Y-%m-%d %H:%M') if n.created_at else '' }}</div>
           <div class="pn-note-content rendered-md">{{ n.content_html | safe }}</div>

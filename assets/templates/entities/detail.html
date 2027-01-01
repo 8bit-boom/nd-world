@@ -454,7 +454,7 @@
     {{ view_bar("connections", "conn-items", request) }}
     <div id="conn-items" class="card-grid small nd-collection" data-view="grid" data-center-icon="{{ kind_icons[entity.kind] }}" data-center-name="{{ entity.name }}">
       {% for r in visible_related %}
-      <div class="entity-card kind-{{ r.kind }} rel-card nd-item" data-name="{{ r.name|lower }}" data-label="{{ r.name }}" data-dir="out" data-icon="{{ kind_icons[r.kind] }}" data-g-dir="Links to" data-g-kind="{{ r.kind }}">
+      <div class="entity-card kind-{{ r.kind }} rel-card nd-item" data-name="{{ r.name|skeleton }}" data-label="{{ r.name }}" data-dir="out" data-icon="{{ kind_icons[r.kind] }}" data-g-dir="Links to" data-g-kind="{{ r.kind }}">
         <a href="{{ ('/entity/' + r.id|string)|wq }}" class="rel-link">
           <span class="entity-kind">{{ kind_icons[r.kind] }}</span>
           <span>{{ r.name }}</span>
@@ -466,7 +466,7 @@
       </div>
       {% endfor %}
       {% for r in backlinks %}
-      <div class="entity-card kind-{{ r.kind }} rel-card nd-item rel-back" data-name="{{ r.name|lower }}" data-label="{{ r.name }}" data-dir="in" data-icon="{{ kind_icons[r.kind] }}" data-g-dir="Referenced by" data-g-kind="{{ r.kind }}">
+      <div class="entity-card kind-{{ r.kind }} rel-card nd-item rel-back" data-name="{{ r.name|skeleton }}" data-label="{{ r.name }}" data-dir="in" data-icon="{{ kind_icons[r.kind] }}" data-g-dir="Referenced by" data-g-kind="{{ r.kind }}">
         <a href="{{ ('/entity/' + r.id|string)|wq }}" class="rel-link" title="Links to {{ entity.name }}">
           <span class="entity-kind">{{ kind_icons[r.kind] }}</span>
           <span>{{ r.name }}</span>

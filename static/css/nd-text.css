@@ -1,0 +1,55 @@
+/* Unusual text and text effects (docs/TEXT_STYLES.md). Works in every theme: nothing here sets a colour the theme does not. */
+
+/* Bundled fallback fonts for rare signs (SIL Open Font Licence, static/fonts/noto/OFL.txt). A browser fetches one only when a
+   character in its range is on the page. */
+@font-face { font-family: "ND Noto Runic"; src: url("/static/fonts/noto/runic.woff2") format("woff2"); unicode-range: U+16A0-16F8; font-display: swap; }
+@font-face { font-family: "ND Noto Ogham"; src: url("/static/fonts/noto/ogham.woff2") format("woff2"); unicode-range: U+1680-169C; font-display: swap; }
+@font-face { font-family: "ND Noto Symbols"; src: url("/static/fonts/noto/symbols.woff2") format("woff2"); font-display: swap;
+  unicode-range: U+20DD-20E4, U+2160-2188, U+2190-2199, U+2300-2335, U+237C-239A, U+23AF-23E8, U+2460-24FF, U+25CC, U+260A-2613, U+2624-2653, U+2669-267E, U+2690-269D, U+26A2-26BC, U+26CE, U+26E2-26FF, U+271D-2721, U+2776-2793, U+1F100-1F1AC, U+1F546-1F54F, U+1F700-1F773; }
+@font-face { font-family: "ND Noto Symbols 2"; src: url("/static/fonts/noto/symbols2.woff2") format("woff2"); font-display: swap;
+  unicode-range: U+2394-2426, U+2440-244A, U+25A0-2609, U+260E-2623, U+2630-2637, U+263C, U+2654-2668, U+267F-268F, U+269E-26A1, U+26AA-26AC, U+26BD-26E1, U+2700-27BE, U+2800-28FF, U+29BF-29EB, U+2B00-2BFF, U+4DC0-4DFF, U+10140-101FD, U+1D2C0-1D378, U+1F000-1F0F5, U+1F650-1F67F, U+1F774-1F7EB, U+1F800-1F8B1, U+1FA00-1FA6D; }
+@font-face { font-family: "ND Noto Symbols 2m"; src: url("/static/fonts/noto/symbols2-math.woff2") format("woff2"); unicode-range: U+2212-2219, U+2299, U+22C4-22C6, U+25AF-25FB, U+2981, U+29BF, U+29EB; font-display: swap; }
+@font-face { font-family: "ND Noto Math"; src: url("/static/fonts/noto/math.woff2") format("woff2"); font-display: swap;
+  unicode-range: U+2102-214B, U+2190-2300, U+2336-237A, U+239B-23E7, U+27C0-27FF, U+2900-2AFF, U+1D400-1D7FF, U+1EE00-1EEF1; }
+.nd-glyph { font-family: "ND Noto Runic", "ND Noto Ogham", "ND Noto Symbols", "ND Noto Symbols 2", "ND Noto Symbols 2m", "ND Noto Math", sans-serif; }
+
+/* Containment: a flooded word keeps a little head and foot room for its marks and no more, so they cannot cover other text. */
+.nd-zalgo { display: inline-block; max-width: 100%; vertical-align: baseline; overflow: hidden; overflow: clip; padding: .55em .06em; margin: -.35em 0; line-height: 1.25; overflow-wrap: anywhere; }
+/* ... unless the GM lets them spill (the world's setting, or [spill] around a passage); a reader with effects off gets them contained. */
+body[data-text-spill="1"] .nd-zalgo, .nd-spill .nd-zalgo { display: inline; overflow: visible; padding: 0; margin: 0; }
+html[data-textfx="off"] .nd-zalgo { display: inline-block; overflow: hidden; overflow: clip; padding: .15em .06em; margin: -.1em 0; }
+
+/* Effects: drawn over ordinary text, which stays selectable, searchable and readable aloud. */
+.nd-fx-glitch { text-shadow: .06em 0 rgba(255, 0, 100, .75), -.06em 0 rgba(0, 230, 255, .75); animation: nd-glitch 2.8s steps(1) infinite; }
+@keyframes nd-glitch { 0%, 88%, 100% { text-shadow: .06em 0 rgba(255,0,100,.75), -.06em 0 rgba(0,230,255,.75); transform: none; } 90% { text-shadow: -.2em 0 rgba(255,0,100,.9), .18em 0 rgba(0,230,255,.9); transform: translateX(.07em) skewX(-6deg); } 94% { text-shadow: .16em .03em rgba(255,0,100,.9), -.14em -.03em rgba(0,230,255,.9); transform: translateX(-.05em); } }
+span.nd-fx-glitch { display: inline-block; max-width: 100%; }
+.nd-fx-whisper { opacity: .72; font-style: italic; letter-spacing: .12em; font-size: .93em; text-shadow: 0 0 .35em currentColor; }
+.nd-fx-flicker { animation: nd-flicker 3.4s linear infinite; }
+@keyframes nd-flicker { 0%, 19%, 23%, 61%, 66%, 100% { opacity: 1; } 20% { opacity: .35; } 22% { opacity: .8; } 63% { opacity: .15; } 65% { opacity: .9; } }
+.nd-fx-bleed { color: #c3101e; text-shadow: 0 .06em 0 #7a0a12, 0 .16em .12em rgba(150, 0, 10, .75), 0 .34em .2em rgba(120, 0, 8, .45); }
+html[data-theme="light"] .nd-fx-bleed { color: #9b0d17; }
+.nd-fx-runic { font-family: "ND Noto Runic", "ND Noto Symbols", serif; letter-spacing: .18em; text-transform: uppercase; }
+.nd-fx-static { background: repeating-linear-gradient(0deg, transparent 0 2px, rgba(127, 127, 127, .28) 2px 3px); text-shadow: .04em 0 rgba(180,180,180,.6), -.05em 0 rgba(120,120,120,.5); animation: nd-static .9s steps(3) infinite; }
+@keyframes nd-static { 0% { background-position: 0 0; } 50% { background-position: 0 2px; transform: translateX(.02em); } 100% { background-position: 0 5px; } }
+.nd-fx-holo { background: linear-gradient(100deg, #39d5ff, #b58cff, #5dffc8, #39d5ff); background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 .25em rgba(80, 200, 255, .6)); animation: nd-sheen 6s linear infinite; }
+.nd-fx-fae { text-shadow: 0 0 .4em #9dffb0, 0 0 .9em #7ad0ff; font-style: italic; animation: nd-fae 4s ease-in-out infinite; }
+@keyframes nd-sheen { to { background-position: -250% 0; } }
+@keyframes nd-fae { 50% { text-shadow: 0 0 .6em #ffb8f0, 0 0 1.2em #b9ff7a; } }
+.nd-fx-eldritch { font-variant: small-caps; letter-spacing: .06em; text-shadow: 0 0 .3em rgba(110, 255, 150, .55), .05em .09em .25em rgba(60, 0, 90, .9); animation: nd-eldritch 7s ease-in-out infinite; }
+span.nd-fx-eldritch { display: inline-block; max-width: 100%; }
+@keyframes nd-eldritch { 50% { transform: skewX(2deg) scaleY(1.04); text-shadow: 0 0 .55em rgba(110,255,150,.8), -.06em .12em .3em rgba(60,0,90,.95); } }
+
+/* Redacted: a black bar the GM opens; a player's page never holds the words. */
+.nd-redacted { background: #000; color: transparent; border-radius: 2px; padding: 0 .15em; cursor: pointer; user-select: none; outline-offset: 2px; box-shadow: 0 0 0 1px rgba(160,160,160,.35); }
+.nd-redacted * { color: transparent !important; background: transparent !important; visibility: hidden; }
+.nd-redacted.is-open { color: inherit; background: rgba(0,0,0,.25); user-select: text; }
+.nd-redacted.is-open * { color: inherit !important; visibility: visible; }
+.nd-sealed { color: #000; cursor: default; font-size: .9em; }
+
+#nd-textfx-toggle { display: inline-block; margin: .3rem; background: transparent; color: var(--text-dim, #999); border: 1px solid var(--border, #444); border-radius: 4px; padding: .25rem .6rem; font: inherit; font-size: .75rem; cursor: pointer; min-height: 2rem; }
+
+/* effects off: the reader's choice, the site's own "reduce motion", and the system's */
+html[data-textfx="off"] [class*="nd-fx-"] { animation: none !important; text-shadow: none !important; transform: none !important; filter: none !important; background: none !important; color: inherit !important; opacity: 1 !important; letter-spacing: normal !important; }
+html[data-motion="reduced"] [class*="nd-fx-"] { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { html:not([data-motion="full"]) [class*="nd-fx-"] { animation: none !important; } }
+@media print { [class*="nd-fx-"] { animation: none !important; } .nd-zalgo { break-inside: avoid; } }

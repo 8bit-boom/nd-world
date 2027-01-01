@@ -17,3 +17,5 @@ fancy-regex = "0.14"
 html-escape = "0.2"
 nd-perm = { path = "../nd-perm" }
 libc = "0.2"
+unicode-normalization = "0.1.26"
+unicode-segmentation = "1.14.0"

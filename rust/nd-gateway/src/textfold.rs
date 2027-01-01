@@ -6,10 +6,15 @@
 /// Lower-case ASCII form of `s`: ASCII characters keep their (lowercased) selves, letters of other scripts are transliterated where there is a standard
 /// way, everything else becomes a space (a separator for the slug code that follows).
 pub fn ascii_fold(s: &str) -> String {
+    // the plain reading first (nd-render plain.rs): a name under combining marks must not become a row of dashes
+    let s = nd_render::plain::title(s);
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         if ch.is_ascii() {
             out.push(ch.to_ascii_lowercase());
+            continue;
+        }
+        if nd_render::plain::is_diacritic(ch) {
             continue;
         }
         for lc in ch.to_lowercase() {
@@ -67,7 +72,12 @@ fn lc(c: char) -> char {
 }
 
 /// SQL `LIKE` with Unicode case-insensitivity: `%` any run, `_` any one character, `esc` (when given) makes the next pattern character literal.
+/// Text that is not plain ASCII is also compared in its match form (nd-render plain.rs `skeleton`), so "moerte" finds a name under marks.
 pub fn like_match(pattern: &str, text: &str, esc: Option<char>) -> bool {
+    like_raw(pattern, text, esc) || ((!text.is_ascii() || !pattern.is_ascii()) && like_raw(&nd_render::plain::skeleton(pattern), &nd_render::plain::skeleton(text), esc))
+}
+
+fn like_raw(pattern: &str, text: &str, esc: Option<char>) -> bool {
     #[derive(Clone, Copy, PartialEq)]
     enum P { Any, One, Lit(char) }
     let mut pat: Vec<P> = Vec::new();
@@ -118,6 +128,10 @@ pub fn install_unicode_sql(db: &rusqlite::Connection) {
     use rusqlite::functions::FunctionFlags;
     let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
     let _ = db.create_scalar_function("lower", 1, flags, |ctx| Ok(text_of(ctx.get_raw(0)).map(|s| s.to_lowercase())));
+    // a name in its plain reading, for ORDER BY: only a styled name sorts differently from how it is written
+    let _ = db.create_scalar_function("nd_sort", 1, flags, |ctx| Ok(text_of(ctx.get_raw(0)).map(|s| nd_render::plain::plain(&s).into_owned())));
+    // whether a text reads differently plainly (the search's extra pass looks only at those)
+    let _ = db.create_scalar_function("nd_styled", 1, flags, |ctx| Ok(text_of(ctx.get_raw(0)).is_some_and(|s| nd_render::plain::is_styled(&s))));
     let _ = db.create_scalar_function("upper", 1, flags, |ctx| Ok(text_of(ctx.get_raw(0)).map(|s| s.to_uppercase())));
     let _ = db.create_scalar_function("like", 2, flags, |ctx| {
         Ok(match (text_of(ctx.get_raw(0)), text_of(ctx.get_raw(1))) {

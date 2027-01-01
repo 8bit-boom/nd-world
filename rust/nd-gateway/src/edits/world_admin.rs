@@ -268,6 +268,7 @@ pub(super) fn world_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     };
     set.push(("font_size", Sql::Integer(size)));
     set.push(("players_see_party", flag("players_see_party")));
+    set.push(("text_spill", flag("text_spill")));
     if let Some(raw) = f.get("max_characters_per_player").filter(|v| !v.is_empty()) {
         let n = match digits_or_none(raw).ok()? {
             Some(n) => n.clamp(1, 20),

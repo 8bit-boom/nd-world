@@ -67,7 +67,7 @@
     {{ view_bar("images", "gallery-all", request) }}
     <div id="gallery-all" class="gallery-img-grid nd-collection" data-view="grid">
       {% for img in images %}
-      <label class="gallery-img-cell nd-item" data-name="{{ img.name|lower }}" data-uses="{{ img.uses|length }}" data-date="{{ img.mtime }}" data-size="{{ img.size }}" data-source="{{ img.uses[0].label if img.uses else '' }}">
+      <label class="gallery-img-cell nd-item" data-name="{{ img.name|skeleton }}" data-uses="{{ img.uses|length }}" data-date="{{ img.mtime }}" data-size="{{ img.size }}" data-source="{{ img.uses[0].label if img.uses else '' }}">
         <input type="checkbox" class="gallery-img-check" value="{{ img.url }}"/>
         <div class="gallery-img-actions">
           <button type="button" class="gallery-img-send" title="Send to players"

@@ -330,7 +330,7 @@
   <section id="kind-{{ k }}" class="kind-section">
     <h2>{{ kind_icons[k] }} {{ k|capitalize }} <span class="count">({{ entities_by_kind[k]|length }})</span></h2>
     {% for ent in entities_by_kind[k] %}
-    <div class="entity-card" data-name="{{ ent.name|lower }}">
+    <div class="entity-card" data-name="{{ ent.name|skeleton }}">
       {% if ent.image_rel %}<img class="ent-img" src="{{ ent.image_rel }}" width="200" alt="{{ ent.name }}"/>{% endif %}
       <h3 id="entity-{{ ent.id }}">{{ ent.name|md_line }}</h3>
       {% if ent.subtype %}<div class="ent-sub">{{ ent.subtype }}</div>{% endif %}

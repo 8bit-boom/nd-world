@@ -156,12 +156,23 @@ pub fn render_with(pages: &Pages, template: &str, ctx: serde_json::Map<String, s
             return None;
         }
     };
-    let mut r = html(StatusCode::OK, page, headers);
+    let mut r = html(StatusCode::OK, plain_title(page), headers);
     r.headers_mut().insert("x-nd-served-by", axum::http::HeaderValue::from_static("gateway"));
     if preview {
         r.headers_mut().insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
     }
     Some(r)
+}
+
+/// The browser tab shows the plain reading of a styled name (nd-render plain.rs); the page itself keeps the text as written.
+pub(crate) fn plain_title(page: String) -> String {
+    let Some(start) = page.find("<title>").map(|i| i + 7) else { return page };
+    let Some(end) = page[start..].find("</title>").map(|i| i + start) else { return page };
+    if page[start..end].is_ascii() {
+        return page;
+    }
+    let title = nd_render::plain::title(&page[start..end]);
+    format!("{}{title}{}", &page[..start], &page[end..])
 }
 
 /// `GET /dice` (app/routers/dice.py `dice_page`).
@@ -533,9 +544,9 @@ pub fn kind_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) ->
     let flike = format!("{fval}/%");
     let entities = if folder.is_some() {
         let a: [&dyn rusqlite::ToSql; 6] = [&kind, &wid, &p.user_id, &like, &fval, &flike];
-        rows(&format!("SELECT entities.* {base}{extra} ORDER BY entities.folder NULLS LAST, entities.name"), &a)?
+        rows(&format!("SELECT entities.* {base}{extra} ORDER BY entities.folder NULLS LAST, nd_sort(entities.name)"), &a)?
     } else {
-        rows(&format!("SELECT entities.* {base} ORDER BY entities.folder NULLS LAST, entities.name"), &args)?
+        rows(&format!("SELECT entities.* {base} ORDER BY entities.folder NULLS LAST, nd_sort(entities.name)"), &args)?
     };
     let efolder = |e: &Map<String, Value>| e.get("folder").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let mut grouped: Vec<(String, Vec<Value>)> = vec![];
@@ -738,7 +749,7 @@ pub fn entity_detail(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
     let strip = |t: &str| -> Option<String> { crate::audience::text_for(t, page_viewer) };
     // the request's own visibility rule (filter_visible_entities) goes by the REAL viewer, not the preview
     let vis = if p.is_gm { "1".to_string() } else { format!("(e.visible_to_players IS NOT 0 OR e.id IN (SELECT entity_id FROM entity_player_access WHERE user_id = {}))", p.user_id) };
-    let backlinks = rows(&format!("SELECT e.* FROM entities e JOIN entity_links l ON l.source_id = e.id WHERE l.target_id = ?1 AND {vis} ORDER BY e.kind, e.name"), &[&id]).or_else(|| dtrace(714))?;
+    let backlinks = rows(&format!("SELECT e.* FROM entities e JOIN entity_links l ON l.source_id = e.id WHERE l.target_id = ?1 AND {vis} ORDER BY e.kind, nd_sort(e.name)"), &[&id]).or_else(|| dtrace(714))?;
     let map_placements: Vec<Value> = if is_gm {
         match db.prepare_cached(
             "SELECT binding_id, project_id, floor_id, object_id, relation, visibility_policy, revision
@@ -822,7 +833,7 @@ pub fn entity_detail(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
         body_sections = text::split_sections_h123(&h);
     }
     let related = rows(
-        &format!("SELECT e.* FROM entities e WHERE e.id IN (SELECT target_id FROM entity_links WHERE source_id = ?1) AND {vis} ORDER BY e.kind, e.name"),
+        &format!("SELECT e.* FROM entities e WHERE e.id IN (SELECT target_id FROM entity_links WHERE source_id = ?1) AND {vis} ORDER BY e.kind, nd_sort(e.name)"),
         &[&id],
     ).or_else(|| dtrace(762))?;
     let related_ids: Vec<i64> = related.iter().filter_map(|e| e.get("id").and_then(|v| v.as_i64())).collect();
@@ -1964,7 +1975,7 @@ pub fn schematic_editor(pages: &Pages, cfg: &Config, uri: &Uri, headers: &Header
         let r = st.query_map([wid], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
         Some(r)
     };
-    let items: Vec<Value> = rows("SELECT * FROM entities WHERE world_id = ?1 AND kind = 'item' ORDER BY name")?.iter().map(|e| json!({
+    let items: Vec<Value> = rows("SELECT * FROM entities WHERE world_id = ?1 AND kind = 'item' ORDER BY nd_sort(name)")?.iter().map(|e| json!({
         "id": e.get("id"), "name": e.get("name"), "summary": e.get("summary").and_then(|v| v.as_str()).unwrap_or(""),
         "image_url": e.get("image_url").and_then(|v| v.as_str()).unwrap_or("")})).collect();
     let fights: Vec<Value> = rows("SELECT * FROM combat_sessions WHERE world_id = ?1 AND (is_template IS NULL OR is_template != 1) ORDER BY updated_at DESC")?
@@ -2414,7 +2425,7 @@ pub fn import_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
         .ok()?.collect::<Result<_, _>>().ok()?;
     let maps: Vec<Value> = crate::maps::world_maps(&db, cfg, wid)?.into_iter()
         .map(|(slug, d)| { let name = d.get("name").cloned().unwrap_or_else(|| json!(slug)); json!({"slug": slug, "name": name}) }).collect();
-    let mut st = db.prepare_cached("SELECT id, name, kind, image_url FROM entities WHERE world_id = ?1 ORDER BY kind, name, id").ok()?;
+    let mut st = db.prepare_cached("SELECT id, name, kind, image_url FROM entities WHERE world_id = ?1 ORDER BY kind, nd_sort(name), id").ok()?;
     let entities: Vec<Value> = st.query_map([wid], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, Option<String>>(1)?,
         "kind": r.get::<_, Option<String>>(2)?, "has_image": r.get::<_, Option<String>>(3)?.map_or(false, |s| !s.is_empty())})))
         .ok()?.collect::<Result<_, _>>().ok()?;

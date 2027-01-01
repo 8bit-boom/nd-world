@@ -977,8 +977,15 @@ fn entities_picker(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Respo
     };
     let ex = exclude.map(|e| format!(" AND id != {e}")).unwrap_or_default();
     let mut st = db.prepare_cached(&format!("SELECT id, name, kind, folder FROM entities WHERE world_id = ?1{ex}{vis} ORDER BY kind, folder, name, id")).ok()?;
-    let rows: Vec<Value> = st.query_map([wid], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, Option<String>>(1)?,
+    let mut rows: Vec<Value> = st.query_map([wid], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, Option<String>>(1)?,
         "kind": r.get::<_, Option<String>>(2)?, "folder": r.get::<_, Option<String>>(3)?.unwrap_or_default()}))).ok()?.collect::<Result<_, _>>().ok()?;
+    // what a name is typed as, when it is written differently (nd-render plain.rs): @ suggestions and the palette match on it
+    for row in rows.iter_mut() {
+        let plain = row["name"].as_str().and_then(|n| match nd_render::plain::plain(n) { std::borrow::Cow::Owned(p) => Some(p), _ => None });
+        if let Some(p) = plain {
+            row["plain"] = json!(p);
+        }
+    }
     let payload = dumps_ascii_compact(&json!({"entities": rows}));
     let etag = format!("\"{:x}\"", md5::Md5::digest(payload.as_bytes()));
     let b = Response::builder().header("etag", &etag).header("cache-control", "private, no-cache").header("x-nd-served-by", "gateway");
@@ -1403,6 +1410,9 @@ fn export_name(name: Option<&str>) -> Option<String> {
 /// The `Content-Disposition` of a download named `<name>.<ext>`: an ASCII `filename` every browser takes and, when the name has other letters
 /// (accents, other alphabets), the real one as `filename*` (RFC 5987), so the saved file keeps the character's name.
 fn attachment_header(name: &str, ext: &str) -> Option<axum::http::HeaderValue> {
+    // a file is named by the plain reading (nd-render plain.rs)
+    let plain = nd_render::plain::title(name);
+    let name: &str = &plain;
     let ascii: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ' || *c == '-' || *c == '_').collect();
     let ascii = if ascii.trim().is_empty() { "character".to_string() } else { ascii };
     let mut v = format!("attachment; filename=\"{ascii}.{ext}\"");

@@ -1183,5 +1183,11 @@
  "Draft made: connected when both exist.": "Entwurf erstellt: wird verbunden, sobald beide existieren.",
  "Also make a draft": "Auch dafür einen Entwurf",
  "Filled by AI": "Von der KI ergänzt",
- "Entries are already being filled in this project: wait for it, or cancel it first": "In diesem Projekt werden schon Einträge ergänzt: warte darauf oder brich es zuerst ab"
+ "Entries are already being filled in this project: wait for it, or cancel it first": "In diesem Projekt werden schon Einträge ergänzt: warte darauf oder brich es zuerst ab",
+ "✦ Text effects: on": "✦ Texteffekte: an",
+ "✦ Text effects: off": "✦ Texteffekte: aus",
+ "Let stacked marks spill": "Gestapelte Zeichen überlaufen lassen",
+ "Text buried under combining marks normally stays inside its own line. Tick this to let it run over the page.": "Text unter Kombinationszeichen bleibt normalerweise in seiner Zeile. Ankreuzen, damit er über die Seite läuft.",
+ "Redacted": "Geschwärzt",
+ "Redacted text - activate to read it": "Geschwärzter Text – zum Lesen aktivieren"
 }

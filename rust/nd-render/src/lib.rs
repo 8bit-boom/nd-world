@@ -8,6 +8,7 @@ pub mod pyvalue;
 pub mod html5_entities;
 pub mod rules;
 pub mod md;
+pub mod plain;
 pub mod text;
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
@@ -77,11 +78,11 @@ fn nd_perm_now() -> nd_perm::gmonly::Minute {
 /// Jinja2's `truncate(s, length=255, killwords=False, end="...", leeway=5)`.
 fn jinja_truncate(s: String, length: Option<usize>, killwords: Option<bool>, end: Option<String>, leeway: Option<usize>) -> String {
     let (length, killwords, end, leeway) = (length.unwrap_or(255), killwords.unwrap_or(false), end.unwrap_or_else(|| "...".into()), leeway.unwrap_or(5));
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() <= length + leeway {
+    // counted and cut by grapheme cluster (plain.rs): a letter is never parted from its marks
+    if plain::len(&s) <= length + leeway {
         return s;
     }
-    let cut: String = chars[..length.saturating_sub(end.chars().count())].iter().collect();
+    let cut: String = plain::clip(&s, length.saturating_sub(end.chars().count())).to_string();
     if killwords {
         return cut + &end;
     }
@@ -501,6 +502,10 @@ pub fn environment(templates_dir: &Path, static_dir: &Path) -> Environment<'stat
     env.add_filter("entry_text", |t: Option<String>| text::entry_text(t.as_deref().unwrap_or("")));
     env.add_filter("parse_stats", |t: Option<String>| Value::from_serialize(text::parse_stats(t.as_deref().unwrap_or(""))));
     env.add_filter("truncate", jinja_truncate);
+    // unusual text (plain.rs, docs/TEXT_STYLES.md): a plain reading for titles, a match key for list filters, a cut that keeps letters whole
+    env.add_filter("plain", |t: Option<String>| plain::title(t.as_deref().unwrap_or("")));
+    env.add_filter("skeleton", |t: Option<String>| plain::skeleton(t.as_deref().unwrap_or("")));
+    env.add_filter("clip", |t: Option<String>, n: usize| plain::clip(t.as_deref().unwrap_or(""), n).to_string());
     // markupsafe's striptags: comments and tags out, whitespace collapsed, entities decoded
     env.add_filter("striptags", |v: String| -> String {
         static C: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();

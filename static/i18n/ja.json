@@ -1183,5 +1183,11 @@
  "Draft made: connected when both exist.": "下書きを作成しました。両方ができるとつながります。",
  "Also make a draft": "こちらの下書きも作る",
  "Filled by AI": "AIが記入",
- "Entries are already being filled in this project: wait for it, or cancel it first": "このプロジェクトではすでに記入中です。完了を待つか、先に中止してください"
+ "Entries are already being filled in this project: wait for it, or cancel it first": "このプロジェクトではすでに記入中です。完了を待つか、先に中止してください",
+ "✦ Text effects: on": "✦ 文字エフェクト：オン",
+ "✦ Text effects: off": "✦ 文字エフェクト：オフ",
+ "Let stacked marks spill": "重ねた記号をはみ出させる",
+ "Text buried under combining marks normally stays inside its own line. Tick this to let it run over the page.": "結合記号に埋もれた文字は通常その行内に収まります。オンにするとページにはみ出します。",
+ "Redacted": "伏字",
+ "Redacted text - activate to read it": "伏字のテキスト（選択して表示）"
 }

@@ -70,7 +70,7 @@
 {{ view_bar("quests", "quest-cards", request) }}
 <div id="quest-cards" class="nd-collection quest-list" data-view="board" data-can-edit="{{ '1' if can_create else '' }}" data-statuses='{{ statuses|tojson }}'>
   {% for status in statuses %}{% for q in grouped.get(status, []) %}
-  <a href="{{ ('/quests/' + q.id|string)|wq }}" class="quest-card nd-item" data-id="{{ q.id }}" data-name="{{ q.title|lower }}" data-date="{{ q.created_at.timestamp()|int if q.created_at else 0 }}" data-g-status="{{ status }}" data-g-category="{{ q.category or '' }}">
+  <a href="{{ ('/quests/' + q.id|string)|wq }}" class="quest-card nd-item" data-id="{{ q.id }}" data-name="{{ q.title|skeleton }}" data-date="{{ q.created_at.timestamp()|int if q.created_at else 0 }}" data-g-status="{{ status }}" data-g-category="{{ q.category or '' }}">
     <div class="quest-title">{{ q.title }}</div>
     <div class="quest-meta">{{ q.category }}{% if q.parent_id %} · sub-quest{% endif %}{% if subs_total.get(q.id) %} · ⬆ {{ subs_done.get(q.id, 0) }}/{{ subs_total[q.id] }} sub-quests done{% endif %}</div>
     {% if q.summary %}<div class="quest-summary">{{ q.summary }}</div>{% endif %}

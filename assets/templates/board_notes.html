@@ -11,7 +11,7 @@
   {# the notes layouts are the private notes page's (static/js/notes-views.js): .pn-note / .pn-note-content / .pn-note-date are its hooks #}
   <div id="bn-notes" class="bn-notes nd-collection" data-view="timeline">
     {% for n in notes %}
-    <div class="pn-note nd-item" id="bn-{{ n.index }}" data-name="{{ n.title|lower }}" data-title="{{ n.title }}" data-date="{{ n.index }}" data-g-type="{{ n.type|capitalize }}" data-g-status="{{ status_names.get(n.status, 'Unknown') }}">
+    <div class="pn-note nd-item" id="bn-{{ n.index }}" data-name="{{ n.title|skeleton }}" data-title="{{ n.title }}" data-date="{{ n.index }}" data-g-type="{{ n.type|capitalize }}" data-g-status="{{ status_names.get(n.status, 'Unknown') }}">
       <div class="pn-note-title">{{ type_icons.get(n.type, '📝') }} {{ n.title }}{% if n.entity_id %} <a href="{{ ('/entity/' + n.entity_id|string)|wq }}" class="bn-entity" title="Open the entity this note is about">↗</a>{% endif %}</div>
       <div class="pn-note-date">{{ n.type|capitalize }}{% if status_marks.get(n.status) %} · {{ status_marks[n.status] }}{% endif %}</div>
       <div class="pn-note-content">

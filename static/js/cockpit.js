@@ -2346,12 +2346,13 @@
   }
 
   function filterEntities(q) {
-    q = q.trim().toLowerCase();
+    var fold = window.ndText ? window.ndText.skeleton : function (s) { return String(s).toLowerCase(); };
+    q = fold(q.trim());
     if (!entityCache.length && pickerRows.length) { fillPicker(pickerRows); return; }
     const kind = kindSelect.value || '';
     const rows = entityCache.filter(function (e) {
       if (kind && e.kind !== kind) return false;
-      return !q || e.name.toLowerCase().indexOf(q) !== -1 || (e.folder || '').toLowerCase().indexOf(q) !== -1;
+      return !q || fold(e.name).indexOf(q) !== -1 || fold(e.folder || '').indexOf(q) !== -1;
     }).slice(0, 60).map(function (e) {
       return { ref: String(e.id), label: (KIND_ICONS[e.kind] || '👤') + ' ' + e.name, sub: e.folder || e.kind };
     });

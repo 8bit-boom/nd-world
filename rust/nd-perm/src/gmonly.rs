@@ -21,6 +21,27 @@ fn reveal_re() -> &'static Regex {
     re!(r"(?si)\[reveal=(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2})?)\]((?:(?!\[reveal=).)*?)\[/reveal\]")
 }
 
+/// `[redacted]…[/redacted]`: the words never reach a player; an empty pair is left so the page can draw a black bar.
+fn redacted_re() -> &'static Regex {
+    re!(r"(?si)\[redacted\](?:(?!\[redacted\]).)*?\[/redacted\]")
+}
+const SEALED: &str = "[redacted][/redacted]";
+
+/// Every redacted passage emptied; one that is never closed takes the rest of the text with it.
+fn seal(text: &str) -> String {
+    let mut t = text.to_string();
+    // innermost first, each marked aside so the pass ends
+    for _ in 0..50 {
+        let new = redacted_re().replace_all(&t, "\u{1}").into_owned();
+        if new == t {
+            break;
+        }
+        t = new;
+    }
+    let t = re!(r"(?si)\[redacted\].*").replace_all(&t, "\u{1}").into_owned();
+    re!(r"(?i)\[/redacted\]").replace_all(&t, "").replace('\u{1}', SEALED)
+}
+
 /// A UTC minute (year, month, day, hour, minute), comparable.
 pub type Minute = (i64, i64, i64, i64, i64);
 
@@ -66,6 +87,9 @@ pub fn strip_gm_only(text: &str, viewer_id: Option<i64>, now: Minute) -> Option<
         return Some(String::new());
     }
     let mut text = gm_only().replace_all(text, "").into_owned();
+    if re!(r"(?i)\[/?redacted\]").is_match(&text).unwrap_or(true) {
+        text = seal(&text);
+    }
     if !text.contains('[') {
         return Some(text);
     }
@@ -96,4 +120,21 @@ pub fn strip_gm_only(text: &str, viewer_id: Option<i64>, now: Minute) -> Option<
     let text = re!(r"(?si)\[for=[^\]]*\].*").replace_all(&text, "").into_owned();
     let text = re!(r"(?si)\[reveal=[^\]]*\].*").replace_all(&text, "").into_owned();
     Some(re!(r"(?i)\[/(?:for|reveal)\]").replace_all(&text, "").into_owned())
+}
+
+#[cfg(test)]
+mod redacted_tests {
+    use super::*;
+    const NOW: Minute = (2030, 1, 1, 0, 0);
+
+    #[test]
+    fn redacted_words_never_leave() {
+        let strip = |t: &str| strip_gm_only(t, Some(5), NOW).unwrap();
+        assert_eq!(strip("a [redacted]the killer[/redacted] b"), "a [redacted][/redacted] b");
+        assert_eq!(strip("a [REDACTED]x [redacted]y[/redacted] z[/redacted] b"), "a [redacted][/redacted] b");
+        assert_eq!(strip("a [redacted]never closed"), "a [redacted][/redacted]");
+        assert_eq!(strip("[gmonly]g [redacted]r[/redacted][/gmonly]ok"), "ok");
+        assert_eq!(strip(&strip("x [redacted]secret[/redacted]")), "x [redacted][/redacted]");
+        assert!(!strip("[redacted]\n\n# secret heading\n\n[/redacted]").contains("secret"));
+    }
 }
