@@ -1,5 +1,26 @@
 # Local Claude Code session: build, test and continue the Rust port
 
+## On this PC, full verification runs on GitHub (this section replaces the build and test steps below)
+The repository is built for Linux, and large builds on the Windows / WSL-mounted `rust/target` have failed with I/O errors. Do not run the full `cargo test`
+or a release build here.
+
+**While editing**, run only what you changed:
+- a Node test: `node --test rust/nd-gateway/tests/<file>.test.js`
+- one Rust test file or a few unit tests (in WSL, if at all): `cargo test --locked --test <name>` or `cargo test --locked -p nd-gateway --lib <filter>`
+- a compile check: `cargo check --locked`
+
+**Full verification**: commit, push the branch, then in PowerShell
+```
+.\scripts\cloud-test.ps1              # the current branch
+.\scripts\cloud-test.ps1 -Ref name    # another branch or tag
+```
+It needs the GitHub CLI (`winget install GitHub.cli`, then `gh auth login`), compiles nothing here, prints the run's address and exits non-zero when it
+fails. It can only start the workflow once `.github/workflows/tests.yml` with "Run workflow" is on `main`.
+
+**What runs when** (`.github/workflows/tests.yml`): three independent jobs, `node`, `rust` and `rar`. A feature-branch push skips `rust` and `rar` only when
+everything the branch changed is a Node test or a document no test reads (`scripts/ci-scope.sh`). `main`, pull requests and manual runs get everything.
+On `main` the tests run inside `docker-publish.yml`: the image is built and smoke-tested next to them and published only when both pass.
+
 > Update 2026-11-02: `rust-fork` is now `main` (the old hybrid-only `main` is `hybrid-python-main`); read `main` wherever this file says `rust-fork`. Sections 2 and 3 (the image build and the real-data crawl) were done by the local session; keep them as the checklist for the next change.
 
 For a Claude Code session on your own PC, with Docker and your real data. Read this first, then `docs/FORK_STATUS.md` (the checklist, kept current) and
