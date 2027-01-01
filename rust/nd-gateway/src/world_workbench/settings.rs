@@ -396,7 +396,7 @@ pub(crate) fn line(effective: &Map<String, Value>) -> String {
 }
 
 /// `GET|POST /api/ai/projects/{pid}/wb-settings`
-pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think: bool, input: &Map<String, Value>) -> Response<Body> {
+pub(super) fn serve(cfg: &crate::config::Config, db: &Connection, wid: i64, pid: i64, post: bool, query_think: bool, input: &Map<String, Value>) -> Response<Body> {
     if !project_exists(db, wid, pid) {
         return detail(StatusCode::NOT_FOUND, "No such project in this world");
     }
@@ -465,7 +465,7 @@ pub(super) fn serve(db: &Connection, wid: i64, pid: i64, post: bool, query_think
     let prof = crate::model_profile::by_id(&chosen).or(auto);
     let off = chosen.is_empty() && b.as_ref().is_some_and(|b| crate::model_profile::is_off(&b.per_model, &b.model));
     reply(StatusCode::OK, &json!({
-        "ok": true, "model": model, "detected": loaded, "automatic": auto.map(|p| p.name), "choice": if chosen.is_empty() { "auto" } else { &chosen },
+        "ok": true, "model": model, "writers": super::world_fit::writers(cfg, db), "kinds": super::entity_draft::kinds(db, wid), "detected": loaded, "automatic": auto.map(|p| p.name), "choice": if chosen.is_empty() { "auto" } else { &chosen },
         "profiles": crate::model_profile::all().into_iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>(),
         "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline, "auto_compact": compact.enabled, "compact_at": compact.at, "compact_keep": compact.keep, "prefs": project_prefs(db, wid, pid), "composer": project_composer(db, wid, pid), "entity_tab": project_entity_tab(db, wid, pid), "output_language": output_language(db, wid, pid).unwrap_or_else(|| "auto".into()), "entity_output_language": entity_output_language(db, wid, pid), "look_pictures": look_pictures(db, wid, pid)},
         "effective": eff, "line": line(&eff), "notices": b.as_ref().map(|b| notices(b, &model, think, &Map::new(), &project)).unwrap_or_default(),

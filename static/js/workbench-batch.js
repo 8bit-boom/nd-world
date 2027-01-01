@@ -21,7 +21,26 @@
     if (folder) out.folder = folder.slice(0, 256);
     const tags = String(v.tags || "").split(/[,;\n]/).map((t) => t.trim()).filter(Boolean).slice(0, 12);
     if (tags.length) out.tags = tags;
+    // what the composer holds: the tagged entries, how much to add, how long, "Look at pictures" and the model size
+    if (v.primary && v.primary.length) out.primary = v.primary;
+    ["creativity", "length_words", "look", "light"].forEach((k) => { if (v[k]) out[k] = v[k]; });
     return out;
+  }
+  // Which model writes, and a warning when the chat uses another one (switching means a reload). writers: {chat, make, differ}
+  function writerLines(writers, say) {
+    const t = say || ((s) => (root.ndI18n ? root.ndI18n.t(s) : s));
+    if (!writers || !writers.make) return [];
+    const out = [t("Written by {model}.").split("{model}").join(writers.make)];
+    if (writers.differ) out.push(t("The chat uses {model}. Switching models means a reload, which takes a while.").split("{model}").join(writers.chat));
+    return out;
+  }
+  function drawWriter(node, writers) {
+    if (!node) return;
+    const lines = writerLines(writers);
+    node.hidden = !lines.length;
+    node.textContent = lines.join(" ");
+    node.classList.toggle("wb-writer-warn", !!(writers && writers.differ));
+    node.setAttribute("data-i18n-skip", "");
   }
   const items = (job) => (job && job.result && Array.isArray(job.result.items)) ? job.result.items : [];
   const total = (job) => Number(job && job.result && job.result.total) || items(job).length || 0;
@@ -35,6 +54,7 @@
     const bits = [m + " of " + t + (job.playbook === "long_text" ? " sections written" : " made")];
     if (failed && !running(job)) bits.push(failed + " failed");
     const words = { running: "working…", completed: "finished", cancelled: "cancelled", interrupted: "stopped by a restart", error: "stopped", failed: "failed" };
+    if (job.result && job.result.looking && running(job) && !made(job)) bits.push(job.result.looking);
     bits.push(job.waiting_for_chat ? "waiting for the chat" : words[job.status] || job.status);
     return bits.join(" · ");
   }
@@ -71,7 +91,7 @@
   }
 
   let poll = null;
-  // The form, inside `host`. prefill: {brief, kind}
+  // The form, inside `host`. prefill: {brief, kind, primary, creativity, length_words, look, light}
   function mount(host, pid, prefill) {
     if (!host) return;
     host.replaceChildren();
@@ -100,6 +120,8 @@
     const tags = el("input", "wb-input"); tags.type = "text"; tags.placeholder = "optional, comma separated";
     field("Tags", tags);
     wrap.appendChild(row);
+    const writer = el("p", "wb-writer"); writer.hidden = true;
+    wrap.appendChild(writer);
     const bar = el("div", "wb-batch-actions");
     const go = el("button", "new-chat-btn wb-batch-go", "Start the batch"); go.type = "button";
     const close = el("button", "new-chat-btn", "Close"); close.type = "button";
@@ -107,7 +129,20 @@
     wrap.appendChild(bar);
     const status = el("div", "wb-batch-status"); status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
     wrap.appendChild(status);
+    const readBox = el("div", "wb-batch-read");
+    wrap.appendChild(readBox);
     host.appendChild(wrap);
+    // the world's own kinds, and which model writes
+    fetch("/api/ai/projects/" + pid + "/wb-settings", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (!d) return;
+      if (d.kinds && d.kinds.length) {
+        const keep = kind.value;
+        kind.replaceChildren();
+        [["", "Any kind"]].concat(d.kinds.map((k) => [k.id, k.id === "organization" ? "Faction" : k.label])).forEach(([v, t]) => { const o = el("option", "", t); o.value = v; kind.appendChild(o); });
+        kind.value = [...kind.options].some((o) => o.value === keep) ? keep : "";
+      }
+      drawWriter(writer, d.writers);
+    }).catch(() => {});
     close.onclick = () => { clearTimeout(poll); host.replaceChildren(); host.hidden = true; };
 
     const follow = (jid) => {
@@ -120,6 +155,13 @@
         } catch (_) { /* the next tick tries again */ }
         if (job) {
           status.textContent = progressLine(job) + (running(job) ? "" : " — open Drafts & Changes to review.");
+          // what the batch read and looked at
+          const read = (job.result && job.result.context) || {};
+          readBox.replaceChildren();
+          const line = root.wbTags && root.wbTags.readLine(read.read);
+          if (line) readBox.appendChild(line);
+          const pics = root.wbPictures && root.wbPictures.line && root.wbPictures.line(read.pictures, pid, (s) => { status.textContent = s; });
+          if (pics) readBox.appendChild(pics);
           if (typeof root.loadProjectChanges === "function") root.loadProjectChanges(pid);
           if (typeof root.loadProjectJobs === "function") root.loadProjectJobs(pid);
         }
@@ -128,7 +170,7 @@
       tick();
     };
     go.onclick = async () => {
-      const values = { brief: brief.value, count: count.value, kind: kind.value, folder: folder.value, tags: tags.value };
+      const values = Object.assign({}, prefill && prefill.composer ? prefill.composer() : {}, { brief: brief.value, count: count.value, kind: kind.value, folder: folder.value, tags: tags.value });
       const c = check(values);
       if (!c.ok) { status.textContent = "⚠ " + c.error; return; }
       go.disabled = true; status.textContent = "Starting…";
@@ -143,7 +185,7 @@
     brief.focus();
   }
 
-  const api = { check, body, progressLine, itemLines, canContinue, mount, MAX, DEFAULT, running };
+  const api = { check, body, progressLine, itemLines, canContinue, mount, writerLines, drawWriter, MAX, DEFAULT, running };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbBatch = api;
 })(typeof window !== "undefined" ? window : globalThis);

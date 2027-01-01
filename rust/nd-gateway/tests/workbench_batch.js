@@ -76,3 +76,12 @@ test('Drafts & Changes keeps a batch together, newest batch first, before the ot
   assert.strictEqual(lines[lines.length - 1], '⚠ Имя меняется: Odo / Otto “Otto”');
   delete globalThis.ndI18n;
 }
+
+test('the request takes the composer choices, and the writing model is said', () => {
+  assert.deepEqual(B.body({ brief: 'x', count: 1, primary: [3], creativity: 'inventive', length_words: 250, look: 'off', light: 'on' }), { brief: 'x', count: 1, primary: [3], creativity: 'inventive', length_words: 250, look: 'off', light: 'on' });
+  assert.deepEqual(B.body({ brief: 'x', count: 1, primary: [], creativity: undefined, length_words: 0 }), { brief: 'x', count: 1 });
+  const say = (s) => s;
+  assert.deepEqual(B.writerLines(undefined, say), []);
+  assert.deepEqual(B.writerLines({ make: 'a', chat: 'a', differ: false }, say), ['Written by a.']);
+  assert.match(B.writerLines({ make: 'b', chat: 'a', differ: true }, say)[1], /^The chat uses a\. /);
+});

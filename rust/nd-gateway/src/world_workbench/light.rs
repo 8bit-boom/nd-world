@@ -79,7 +79,7 @@ pub(crate) fn of_name(name: &str) -> Option<Caps> {
 const COMPACT_BELOW: &str = "iq3_s";
 
 /// The size in the name: "9b", "0.8b", "12b" (the smallest named; "8x7b" style names are unknown)
-pub(super) fn size_in_name(model: &str) -> Option<f64> {
+pub(crate) fn size_in_name(model: &str) -> Option<f64> {
     model.to_lowercase().split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
         .filter_map(|part| part.strip_suffix('b').and_then(|n| n.parse::<f64>().ok()))
         .reduce(f64::min)

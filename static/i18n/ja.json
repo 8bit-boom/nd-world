@@ -1141,5 +1141,7 @@
  "Undo all {n} changes of this set? Entries edited since stay.": "このセットの{n}件の変更を元に戻しますか？その後編集された項目は残ります。",
  "Applied together ({n})": "まとめて適用（{n}）",
  "Undone: {n}.": "元に戻した数：{n}。",
- "Kept: {list}": "残ったもの：{list}"
+ "Kept: {list}": "残ったもの：{list}",
+ "Written by {model}.": "執筆モデル：{model}。",
+ "The chat uses {model}. Switching models means a reload, which takes a while.": "チャットは {model} を使っています。モデルの切り替えには再読み込みが必要で、少し時間がかかります。"
 }

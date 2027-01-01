@@ -1141,5 +1141,7 @@
  "Undo all {n} changes of this set? Entries edited since stay.": "¿Deshacer los {n} cambios de este grupo? Las entradas editadas desde entonces se quedan.",
  "Applied together ({n})": "Aplicados juntos ({n})",
  "Undone: {n}.": "Deshechos: {n}.",
- "Kept: {list}": "Se quedan: {list}"
+ "Kept: {list}": "Se quedan: {list}",
+ "Written by {model}.": "Lo escribe {model}.",
+ "The chat uses {model}. Switching models means a reload, which takes a while.": "El chat usa {model}. Cambiar de modelo implica recargarlo, y tarda un poco."
 }

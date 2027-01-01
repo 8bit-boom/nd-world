@@ -52,6 +52,8 @@ for (const look of W.LOOKS) {
     assert.match(await page.locator('.wb-batch-status').innerText(), /1 to 12/);
     assert.equal(studio.requests.length, 0, 'nothing was sent');
     await page.fill('.wb-batch-field input[type=number]', '2');
+    await page.locator('.wb-batch .wb-writer').waitFor({ state: 'visible' });
+    assert.match(await page.locator('.wb-batch .wb-writer').innerText(), /Written by qwen-test\./);
     await W.shotOf(page, '.wb-batch', 'wb24-form-' + look.name);
     if (look.width < 600) {
       const small = await page.evaluate(() => [...document.querySelectorAll('.wb-batch button, .wb-batch input, .wb-batch select')].filter((e) => e.offsetParent && e.getBoundingClientRect().height < 43).map((e) => e.tagName + '.' + e.className));

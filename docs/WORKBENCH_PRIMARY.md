@@ -29,8 +29,8 @@ entry is left out only when its share would be under 200 tokens. The line under 
 
 **@ Tag entries** under the idea (or `@` in the idea) tags entries for a draft (`ai_entity_drafts.primary_json`). Entries the idea, wish or answers name are
 read as well, never the entry being made or edited. Questions and writing get the full text; a step that writes a public field, ideas and the lore check get
-the open text only, and no entry players cannot see unless it was tagged. The line above the steps says what the last step read. Batch making does not use
-tags yet.
+the open text only, and no entry players cannot see unless it was tagged. The line above the steps says what the last step read. "Make several" and "Make
+drafts from this" read the tagged and named entries too (docs/WORKBENCH_TOOLS.md, "Entries that fit the world").
 
 ## Asking after reading
 

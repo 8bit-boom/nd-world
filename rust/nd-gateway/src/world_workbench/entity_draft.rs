@@ -274,7 +274,7 @@ pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, d: &Draf
 // ── routes ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /// `GET …/entity-drafts`: the drafts in progress, the entities made here, and what the form needs from the world
-pub(super) fn list(db: &Connection, wid: i64, pid: i64) -> Response<Body> {
+pub(super) fn list(cfg: &Config, db: &Connection, wid: i64, pid: i64) -> Response<Body> {
     let ids = |status: &str| -> Vec<i64> {
         db.prepare("SELECT id FROM ai_entity_drafts WHERE project_id=?1 AND world_id=?2 AND status=?3 ORDER BY updated_at DESC, id DESC LIMIT 200")
             .and_then(|mut s| s.query_map(params![pid, wid, status], |r| r.get(0)).map(|it| it.flatten().collect())).unwrap_or_default()
@@ -305,7 +305,7 @@ pub(super) fn list(db: &Connection, wid: i64, pid: i64) -> Response<Body> {
     let kinds = kinds(db, wid);
     let defaults: Map<String, Value> = kinds.iter().filter_map(|k| k["id"].as_str()).filter_map(|k| di_apply::default_template(db, wid, k).map(|t| (k.to_string(), json!(t)))).collect();
     super::reply(StatusCode::OK, &json!({"ok": true, "drafts": open, "made": made, "kinds": kinds, "templates": templates(db, wid), "default_templates": defaults, "folders": folders(db, wid),
-        "ai": entity_run::ai_state(db, wid, pid), "settings": super::settings::project_entity_tab(db, wid, pid), "output_language": super::settings::entity_output_language(db, wid, pid), "look_pictures": super::settings::look_pictures(db, wid, pid)}))
+        "ai": entity_run::ai_state(db, wid, pid), "writers": super::world_fit::writers(cfg, db), "settings": super::settings::project_entity_tab(db, wid, pid), "output_language": super::settings::entity_output_language(db, wid, pid), "look_pictures": super::settings::look_pictures(db, wid, pid)}))
 }
 
 /// `POST …/entity-drafts` `{idea?, kind?}`

@@ -45,6 +45,7 @@ mod entity_edit;
 mod entity_run;
 mod entity_steps;
 mod entity_ideas;
+mod world_fit;
 pub(crate) mod ask;
 mod ask_first;
 pub(crate) mod docs;
@@ -2840,7 +2841,7 @@ fn blocking(
         Route::EntityDrafts(pid) | Route::EntityDraftNew(pid) | Route::EntityDraft(pid, _) | Route::EntityDraftSave(pid, _) | Route::EntityDraftPreview(pid, _) | Route::EntityDraftCreate(pid, _) | Route::EntityDraftDelete(pid, _) | Route::EntityDraftRun(pid, _) | Route::EntityDraftStop(pid, _) | Route::EntityDraftOffer(pid, _) | Route::EntityDraftAnswers(pid, _) | Route::EntityDraftIdea(pid, _) | Route::EntityDraftEdit(pid) | Route::EntityDraftReview(pid, _) | Route::EntityDraftApply(pid, _) | Route::EntityDraftUnsave(pid, _) | Route::EntityDraftRebase(pid, _) if !project_exists(&db, wid, pid) => {
             detail(StatusCode::NOT_FOUND, "No such project in this world")
         }
-        Route::EntityDrafts(pid) => entity_draft::list(&db, wid, pid),
+        Route::EntityDrafts(pid) => entity_draft::list(cfg, &db, wid, pid),
         Route::EntityDraftNew(pid) => entity_draft::create_draft(cfg, &db, wid, pid, actor.user_id, &input),
         Route::EntityDraft(pid, did) => entity_draft::read(cfg, &db, wid, pid, did),
         Route::EntityDraftRun(pid, did) => entity_run::start(cfg, &db, wid, pid, did, &input, &crate::i18n::page_code(headers)),
@@ -3235,7 +3236,7 @@ fn blocking(
         }
         Route::WbSettings(pid) => {
             let think = crate::pages::query_param(uri, "think").is_some_and(|v| v == "1" || v == "true");
-            settings::serve(&db, wid, pid, method == Method::POST, think, &input)
+            settings::serve(cfg, &db, wid, pid, method == Method::POST, think, &input)
         }
         Route::ThinkLevels(pid) => {
             if !project_exists(&db, wid, pid) {

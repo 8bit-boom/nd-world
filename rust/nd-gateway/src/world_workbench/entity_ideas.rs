@@ -110,12 +110,12 @@ fn without_names(db: &Connection, wid: i64, idea: &str) -> String {
     text.join(" ")
 }
 
-struct Target {
-    id: i64,
-    name: String,
-    kind: String,
-    summary: String,
-    hidden: bool,
+pub(super) struct Target {
+    pub(super) id: i64,
+    pub(super) name: String,
+    pub(super) kind: String,
+    pub(super) summary: String,
+    pub(super) hidden: bool,
 }
 
 fn entity(db: &Connection, wid: i64, id: i64) -> Option<Target> {
@@ -126,15 +126,20 @@ fn entity(db: &Connection, wid: i64, id: i64) -> Option<Target> {
 
 /// Up to 20 entities the model may connect to: those named first, then those the source search finds. Not the draft itself, not what is connected already.
 fn candidates(db: &Connection, wid: i64, pid: i64, d: &Draft) -> Vec<Target> {
-    let mut ids = named(db, wid, d);
+    let ids = named(db, wid, d);
     let query: String = format!("{} {} {}", d.idea, d.text("name"), d.text("summary")).chars().take(400).collect();
-    let found = super::evidence(db, wid, pid, &query, 30);
-    ids.extend(found["citations"].as_array().into_iter().flatten().filter(|c| c["kind"] == "entity").filter_map(|c| c["ref"].as_str()?.parse::<i64>().ok()));
     let (mut have, own) = (connected(d), own_name(d));
     have.extend(already(db, wid, d));
+    found(db, wid, pid, ids, &query, &have).into_iter().filter(|t| dupes::norm_name(&t.name) != own).take(MAX_CANDIDATES).collect()
+}
+
+/// The entries `named`, then those the source search finds for `query`, once each and without `skip`
+pub(super) fn found(db: &Connection, wid: i64, pid: i64, named: Vec<i64>, query: &str, skip: &[i64]) -> Vec<Target> {
+    let mut ids = named;
+    let hits = super::evidence(db, wid, pid, query, 30);
+    ids.extend(hits["citations"].as_array().into_iter().flatten().filter(|c| c["kind"] == "entity").filter_map(|c| c["ref"].as_str()?.parse::<i64>().ok()));
     let mut seen = Vec::new();
-    ids.into_iter().filter(|id| !have.contains(id) && !seen.contains(id) && { seen.push(*id); true })
-        .filter_map(|id| entity(db, wid, id)).filter(|t| dupes::norm_name(&t.name) != own).take(MAX_CANDIDATES).collect()
+    ids.into_iter().filter(|id| !skip.contains(id) && !seen.contains(id) && { seen.push(*id); true }).filter_map(|id| entity(db, wid, id)).collect()
 }
 
 /// While editing: the entity itself and what it is connected to already

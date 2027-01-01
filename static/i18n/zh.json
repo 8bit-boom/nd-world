@@ -1141,5 +1141,7 @@
  "Undo all {n} changes of this set? Entries edited since stay.": "撤销本组的 {n} 项更改？之后编辑过的条目会保留。",
  "Applied together ({n})": "一起应用（{n}）",
  "Undone: {n}.": "已撤销：{n}。",
- "Kept: {list}": "保留：{list}"
+ "Kept: {list}": "保留：{list}",
+ "Written by {model}.": "撰写模型：{model}。",
+ "The chat uses {model}. Switching models means a reload, which takes a while.": "聊天使用 {model}。切换模型需要重新加载，要花一些时间。"
 }

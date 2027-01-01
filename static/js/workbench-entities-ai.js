@@ -260,6 +260,7 @@
         if (chosen) words.push(chosen.textContent);
       });
       $("wb-ent-set-look").value = ui.world().look_pictures || "auto";
+      if (root.wbBatch) root.wbBatch.drawWriter($("wb-ent-writer"), ui.world().writers);
       $("wb-ent-settings-line").textContent = t("Settings") + ": " + words.join(" · ");
     }
     function drawAvailability() {

@@ -3,7 +3,8 @@
 //! * **Local checks, no model**, on every draft as it is staged or edited (`local_checks`): capitalised names the world has never heard of, relations that name nothing
 //!   the world or a pending draft has, and an unclosed hiding block. They are hints ("Names not in your world: Captain Hale"), never refusals, and they are heuristic:
 //!   a name in another case ending is matched by its beginning (Russian inflection), a single capitalised word that opens a sentence is skipped.
-//! * **A model check on request** (`POST …/changes/{cid}/check`, a button, never automatic: OD-10): one structured request that reads the draft against up to
+//! * **A model check** (`POST …/changes/{cid}/check`, a button; by itself after a batch, drafts from a text or a chat's new entry only for a model known to be
+//!   large, `auto_check`): one structured request that reads the draft against up to
 //!   [`PASSAGES`] passages of the project's evidence and lists contradictions as `{claim, passage_label, quote}`. A conflict whose quote is not in the passage it names
 //!   is dropped, so nothing the model made up is shown as a quote.
 use super::*;
@@ -318,6 +319,82 @@ pub(crate) fn verified(conflicts: &[Value], passages: &[(String, String, String)
 
 /// `POST …/changes/{cid}/check`: read the draft against the project's evidence once. `(status, body)`: `{ok, conflicts, passages, ...}`. The result is saved in the
 /// draft's `checks.lore_check`, so it is there on reload; an edit of the draft clears it (it was about the old text).
+/// A draft as the check reads it: (its text, what the passages are looked for with); None when it has no text
+fn checked_of(change: &Value) -> Option<(String, String)> {
+    let payload = change["payload"].as_object().cloned().unwrap_or_default();
+    let s = |k: &str| payload.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if s("name").is_empty() && s("body").is_empty() && s("summary").is_empty() {
+        return None;
+    }
+    let draft_text: String = format!("Name: {}\nKind: {}\nSummary: {}\n{}", s("name"), s("kind"), s("summary"), s("body")).chars().take(DRAFT_CHARS).collect();
+    let query: String = format!("{} {} {}", s("name"), s("summary"), s("body")).chars().take(400).collect();
+    Some((draft_text, query))
+}
+
+/// Does `model` check new drafts by itself? Only one that is known to be large: by its name or profile, or because "small model" is switched off. A model
+/// of unknown size is treated as large elsewhere, but not given requests nobody asked for.
+fn checks_itself(backend: &crate::ai::Backend, model: &str, setting: &str, window: i64) -> bool {
+    if super::light::caps_for(backend, model, Some(setting), window).tier != super::light::Tier::Large {
+        return false;
+    }
+    let billions = crate::model_profile::active(&backend.per_model, model).and_then(|p| p.layout).map(|l| l.billions).or_else(|| super::light::size_in_name(&crate::model_profile::detected(model)));
+    setting == "off" || billions.is_some_and(|b| b > 12.0)
+}
+
+/// (Pass 4) The new drafts `ids` are checked against the world, one after another, on a thread of their own: it waits for the chat, blocks nothing and
+/// only adds the result to each draft's card. Nothing happens for a model that is not known to be large, or when there is nothing to check against.
+pub(super) fn auto_check(cfg: &Config, wid: i64, pid: i64, ids: Vec<i64>, lang: String) {
+    if ids.is_empty() {
+        return;
+    }
+    let cfg = cfg.clone();
+    std::thread::spawn(move || {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+        rt.block_on(async move {
+            let (backend, setting) = {
+                let Some(db) = writes::open(&cfg) else { return };
+                let Some(b) = super::settings::backend_for(&db, wid, pid) else { return };
+                (b, super::light::setting_of(&db, wid, pid, None))
+            };
+            let model = crate::ai::resolve_model(&backend, &crate::ai::import_model_choice(&cfg, "")).await.0;
+            super::refresh_levels(&backend, &model).await;
+            let window = super::light::window_now(&backend);
+            if !checks_itself(&backend, &model, &setting, window) {
+                return;
+            }
+            let wide = super::light::wide(&backend, &model, Some(&setting), window);
+            for cid in ids {
+                if !super::priority::wait_for_chat(&cfg.db_path, None, || true).await {
+                    return;
+                }
+                let (draft_text, passages) = {
+                    let Some(db) = writes::open(&cfg) else { return };
+                    let Some(change) = super::change_row(&db, wid, pid, cid) else { continue };
+                    // applied, discarded or checked by hand meanwhile
+                    if change["status"] != "draft" || change["kind"] != "entity" || !change["checks"]["lore_check"].is_null() {
+                        continue;
+                    }
+                    let Some((draft_text, query)) = checked_of(&change) else { continue };
+                    let own = change["ref"].as_str().unwrap_or("").to_string();
+                    let update = change["action"] == "update";
+                    (draft_text, passages_for(&db, wid, pid, &query, wide, &|kind, reference| update && kind == "entity" && reference == own))
+                };
+                if passages.is_empty() {
+                    continue;
+                }
+                let Ok(found) = read_against(&backend, &model, &passages, &draft_text, false, &lang, &|| true).await else { return };
+                let mut lore = json!({"conflicts": found.conflicts, "passages": passages.len(), "dropped": found.dropped, "auto": true});
+                if found.partial {
+                    lore["note"] = json!(PARTLY);
+                }
+                if let Some(db) = writes::open(&cfg) {
+                    save(&db, cid, &lore);
+                }
+            }
+        });
+    });
+}
+
 pub(crate) fn model_check(cfg: &Config, db: &Connection, wid: i64, pid: i64, cid: i64, lang: &str) -> (u16, Value) {
     let Some(change) = super::change_row(db, wid, pid, cid) else { return (404, json!({"ok": false, "detail": "No such change"})) };
     if change["status"].as_str() != Some("draft") {
@@ -326,13 +403,9 @@ pub(crate) fn model_check(cfg: &Config, db: &Connection, wid: i64, pid: i64, cid
     if change["kind"].as_str() != Some("entity") {
         return (400, json!({"ok": false, "detail": "Only an entity draft can be checked against the world"}));
     }
-    let payload = change["payload"].as_object().cloned().unwrap_or_default();
-    let s = |k: &str| payload.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let draft_text: String = format!("Name: {}\nKind: {}\nSummary: {}\n{}", s("name"), s("kind"), s("summary"), s("body")).chars().take(DRAFT_CHARS).collect();
-    if s("name").is_empty() && s("body").is_empty() && s("summary").is_empty() {
+    let Some((draft_text, query)) = checked_of(&change) else {
         return (400, json!({"ok": false, "detail": "The draft has no text to check"}));
-    }
-    let query: String = format!("{} {} {}", s("name"), s("summary"), s("body")).chars().take(400).collect();
+    };
     let Ok(handle) = tokio::runtime::Handle::try_current() else { return (500, json!({"ok": false, "detail": "The server could not start the check"})) };
     // the model first: its size decides how much it is shown. Without one there is still an answer when there is nothing to check against.
     let ready = handle.block_on(async {

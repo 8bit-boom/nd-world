@@ -591,7 +591,8 @@ async fn write(cfg: &Config, q: &Request, m: &Model) {
         let Some((db, d, style)) = draft_and_style(cfg, q) else { return };
         let kind = kind_of(&db, q.wid, &d);
         let query = format!("{} {}", d.idea, d.text("name"));
-        let world = steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window) + entries.as_str();
+        let links = super::world_fit::connections(&db, q.wid, q.pid, &format!("{query} {}", q.wish), m.tier);
+        let world = steps::brief(&db, q.wid, q.pid, &kind, &query, m.tier, m.wide, m.window) + links.as_str() + entries.as_str();
         (steps::write_request(&db, q.wid, &d, &kind, &world, &style), steps::temperature(&style), steps::write_budget(&style), kind)
     };
     let (text, cut, looped) = match ask_shown(cfg, q, m, steps::write_system(), &user, &shown, temperature, budget).await {

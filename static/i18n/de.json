@@ -1141,5 +1141,7 @@
  "Undo all {n} changes of this set? Entries edited since stay.": "Alle {n} Änderungen dieses Satzes rückgängig machen? Seitdem bearbeitete Einträge bleiben.",
  "Applied together ({n})": "Zusammen übernommen ({n})",
  "Undone: {n}.": "Rückgängig gemacht: {n}.",
- "Kept: {list}": "Geblieben: {list}"
+ "Kept: {list}": "Geblieben: {list}",
+ "Written by {model}.": "Geschrieben von {model}.",
+ "The chat uses {model}. Switching models means a reload, which takes a while.": "Der Chat nutzt {model}. Ein Modellwechsel bedeutet Neuladen, das dauert etwas."
 }

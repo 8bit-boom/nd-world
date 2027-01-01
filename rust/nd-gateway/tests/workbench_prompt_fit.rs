@@ -48,4 +48,15 @@ async fn a_prompt_too_long_for_the_window_loses_passages_and_keeps_the_rules() {
     assert!(sent.iter().any(condensing) && last.len() < 20_000, "{}", last.len());
     assert!(last.contains("PLEASE LOOK AT THIS") && last.contains("AND SAY WHO RULES THE GATE") && last.contains("PASTE-READY ENTITY TEXT"), "{last}");
     assert!(last.ends_with("Write in English.") && last.contains(CONTRACT_END), "{last}");
+
+    // (Pass 4) making an entry with a small model: the list of entries to connect to stays short and everything still fits
+    let mut making = ask.clone();
+    making["light"] = json!("on");
+    making["create"] = json!(true);
+    making["text"] = json!("Make a guard of the Iron Guild");
+    let (sent, _) = r.turn(making).await;
+    let last = last_message(sent.iter().rev().find(|b| !condensing(b)).unwrap());
+    let at = last.find("ENTRIES OF THE WORLD").expect("the list of entries");
+    let listed = last[at..].lines().skip(1).take_while(|l| l.starts_with("- ")).count();
+    assert!((1..=8).contains(&listed) && last.len() < 30_000, "{listed} listed, {} characters", last.len());
 }

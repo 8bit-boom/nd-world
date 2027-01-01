@@ -811,7 +811,12 @@ async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req)
         }
         Ok(()) => {
             let (status, error) = if p.text.trim().is_empty() { ("error", "The model sent back an empty answer".to_string()) } else { ("done", String::new()) };
-            p.finish(&db.c(), status, &error);
+            if p.finish(&db.c(), status, &error) && status == "done" {
+                // (Pass 4) a model known to be large checks the entry drafts of this answer against the world, once the answer is there
+                let made: Vec<i64> = db.c().prepare("SELECT id FROM ai_project_changes WHERE project_id=?1 AND world_id=?2 AND status='draft' AND kind='entity' AND operation_id LIKE ?3")
+                    .and_then(|mut s| s.query_map(params![pid, wid, format!("chat-{tid}-%")], |r| r.get(0)).map(|it| it.flatten().collect())).unwrap_or_default();
+                super::lore::auto_check(&cfg, wid, pid, made, p.lang.tail());
+            }
         }
         Err(e) if e == "gone" => {}
         Err(e) => { p.finish(&db.c(), "error", &e); }
@@ -1201,6 +1206,10 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         }
         Output::EntityText => {
             contract.push_str(&super::paste::prompt(if req.paste_kind.is_empty() { &req.create_kind } else { &req.paste_kind }, &req.question, &req.paste_format, asking, inline || requested, small, req.length_words, russian));
+            // (Pass 4) the kind's template fields by name, and the tags in use
+            let named = if req.paste_kind.is_empty() { &req.create_kind } else { &req.paste_kind };
+            let facts = { let g = db.c(); let kind = if named.is_empty() { super::create_ctx::kind_hint_of(&g, wid, &req.question).unwrap_or_default() } else { named.clone() }; super::create_ctx::entity_text_facts(&g, wid, &kind) };
+            contract.push_str(&facts);
             // (WB-42) how much to add beyond the world's text, and how long the text should be
             contract.push_str(&super::tune::creativity_text(&req.creativity, super::tune::Aside::NotesBlock));
             contract.push_str(&super::tune::length_text(req.length_words, russian, !matches!(req.paste_format.as_str(), super::paste::FORMAT_PLAIN | super::paste::FORMAT_SHORT) && !small));
@@ -1211,10 +1220,10 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
             contract.push_str(if p.two_step { super::tools::DRAFT_PROSE } else if small { super::tools::DRAFT_SHORT } else { super::tools::DRAFT_TEXT });
             contract.push_str(&super::paste::layout_line(if req.create_kind.is_empty() { &req.question } else { &req.create_kind }, russian, req.length_words));
             // (SM-15) a small model is not told what to ask about when it may not ask
-            contract.push_str(&creation_text(&db.c(), wid, pid, req, if small { asking } else { asks_ok }, small));
+            contract.push_str(&creation_text(&db.c(), wid, pid, req, if small { asking } else { asks_ok }, small, caps.tier));
         }
         Output::Confirm => {
-            contract.push_str(&creation_text(&db.c(), wid, pid, req, false, small));
+            contract.push_str(&creation_text(&db.c(), wid, pid, req, false, small, caps.tier));
             contract.push_str(super::ask::CONFIRM_TEXT);
         }
     }
@@ -1889,7 +1898,7 @@ async fn repair_ask(backend: Option<crate::ai::Backend>, raw: &str) -> Option<su
 const REPAIR_TOKENS: i64 = 600;
 
 /// The brief of a creation turn (WB-12, WB-37) and what to ask about for this kind.
-fn creation_text(db: &Connection, wid: i64, pid: i64, req: &Req, asks_ok: bool, short: bool) -> String {
+fn creation_text(db: &Connection, wid: i64, pid: i64, req: &Req, asks_ok: bool, short: bool, tier: super::light::Tier) -> String {
     let hint = if req.create_kind.is_empty() { super::create_ctx::kind_hint_of(db, wid, &req.question).unwrap_or_default() } else { super::normalize_entity_kind(db, wid, &req.create_kind).unwrap_or_default() };
     let mut out = String::from("\n\n");
     out.push_str(&if short {
@@ -1898,6 +1907,8 @@ fn creation_text(db: &Connection, wid: i64, pid: i64, req: &Req, asks_ok: bool, 
         // `short` is off for a Large model only
         super::create_ctx::brief_sized(db, wid, pid, &hint, &req.question, req.window >= super::light::WIDE_FROM, req.window, 1)
     });
+    // (Pass 4) real entries the new one can be connected to
+    out.push_str(&super::world_fit::connections(db, wid, pid, &req.question, tier));
     if asks_ok {
         out.push_str(&super::create_ctx::question_hints(&hint, req.out_lang.as_ref().map_or_else(|| super::tune::is_russian(&req.question), |l| l.russian())));
     }

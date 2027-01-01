@@ -155,3 +155,22 @@ async fn suggest_refuses_bad_fields_and_other_people() {
     let (st, _, _) = common::send(&r.t.app, "POST", "/api/ai/projects/11/suggest", "", Some(json!({"field": "name"})), &[]).await;
     assert_eq!(st.as_u16(), 401);
 }
+
+// (Pass 4) drafts from a text are told about the world too, and creativity opens what may be added
+#[tokio::test]
+async fn drafts_from_text_are_told_about_the_world() {
+    let r = rig("gen_from_text_world", vec![FOUND, FOUND]).await;
+    let text = "Mara Voss now works for the Iron Guild.";
+    let (st, v) = r.call("POST", "/api/ai/projects/11/drafts/from-text", None, Some(json!({"text": text}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["model"], "qwen-test", "{v}");
+    assert!(v["read"].as_array().unwrap().iter().any(|e| e["id"] == 901), "the named entry was read: {v}");
+    let (st, v) = r.call("POST", "/api/ai/projects/11/drafts/from-text", None, Some(json!({"text": text, "creativity": "inventive", "length_words": 400}))).await;
+    assert_eq!(st, 200, "{v}");
+    let seen = r.s.seen.lock().unwrap();
+    let plain = common::prompt_of(&seen[0]);
+    assert!(plain.contains("The Iron Guild rules the north gate.") && plain.contains("ENTRIES OF THE WORLD") && plain.contains("make no entry of it"), "{plain}");
+    assert!(plain.contains("Never invent facts") && !plain.contains("HOW MUCH TO ADD"), "{plain}");
+    let free = common::prompt_of(&seen[1]);
+    assert!(!free.contains("Never invent facts") && free.contains("HOW MUCH TO ADD") && free.contains("LENGTH"), "{free}");
+}

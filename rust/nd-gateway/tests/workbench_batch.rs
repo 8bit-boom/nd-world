@@ -350,3 +350,85 @@ async fn a_group_that_comes_back_short_is_finished_one_at_a_time() {
     assert_eq!(r.drafts().len(), 3);
     assert_eq!(res["done"], 3);
 }
+
+// ── (Pass 4) entries that fit the world ───────────────────────────────────────────────────────────────────────────
+
+impl Rig {
+    fn entry(&self, id: i64, kind: &str, name: &str, body: &str, visible: i64, tags: &str) {
+        self.db().execute("INSERT INTO entities (id, world_id, kind, name, summary, body, tags, visible_to_players, created_at, updated_at) VALUES (?1, 1, ?2, ?3, ?3 || ' of the harbour', ?4, ?5, ?6, '2026-12-01 10:00:00', '2026-12-01 10:00:00')",
+            rusqlite::params![id, kind, name, body, tags, visible]).unwrap();
+    }
+    fn asked(&self, i: usize) -> String {
+        common::prompt_of(&self.s.seen.lock().unwrap()[i])
+    }
+    async fn batch(&self, body: Value) -> (i64, Value) {
+        let (st, v) = self.call("POST", "/api/ai/projects/11/batch", None, Some(body)).await;
+        assert_eq!(st, 200, "{v}");
+        let jid = v["job_id"].as_i64().unwrap();
+        let (status, res, err) = self.wait_status(jid, &["completed", "failed", "error"]).await;
+        assert_eq!(status, "completed", "{err} {res}");
+        (jid, res)
+    }
+}
+
+fn links(prompt: &str) -> String {
+    let Some(at) = prompt.find("ENTRIES OF THE WORLD") else { return String::new() };
+    prompt[at..].lines().skip(1).take_while(|l| l.starts_with("- ")).collect::<Vec<_>>().join("\n")
+}
+
+#[tokio::test]
+async fn a_batch_is_told_about_the_world_and_offers_no_hidden_connection() {
+    let r = rig("batch_context", vec![one("Mara Voss", "A guard."), one("Old Tolliver", "Another guard.")]).await;
+    r.entry(801, "organization", "Iron Guild", "The Iron Guild holds the north gate and pays its guards in salt.", 1, "harbour");
+    r.entry(802, "character", "Quiet Broker", "The Quiet Broker sells gate passes. [gmonly]The broker is the warden.[/gmonly]", 0, "harbour");
+    r.entry(803, "location", "Salt Warehouse", "Where the guild keeps its salt.", 1, "");
+    let (_, res) = r.batch(json!({"brief": "two gate guards who answer to the Iron Guild", "count": 2, "primary": [803], "length_words": 600, "creativity": "inventive"})).await;
+    for i in 0..2 {
+        let p = r.asked(i);
+        assert!(p.contains("ENTRIES TO READ FIRST") && p.contains("Where the guild keeps its salt."), "the tagged entry: {p}");
+        assert!(p.contains("The Iron Guild holds the north gate"), "the named entry is read: {p}");
+        let l = links(&p);
+        assert!(l.contains("Iron Guild (organization)") && !l.contains("Quiet Broker"), "no hidden entry is offered: {l}");
+        assert!(p.contains("\"secrets\", never into a name, summary or body"), "{p}");
+        assert!(p.contains("HOW MUCH TO ADD") && p.contains("LENGTH"), "{p}");
+    }
+    let seen = r.s.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2, "a model of unknown size is asked nothing it was not asked before");
+    assert!(seen[0]["response_format"].to_string().find("1900").is_none(), "a long description is not cut by the grammar: {}", seen[0]["response_format"]);
+    drop(seen);
+    let read: Vec<i64> = res["context"]["read"].as_array().unwrap().iter().filter_map(|e| e["id"].as_i64()).collect();
+    assert!(read.contains(&803) && read.contains(&801), "{res}");
+    assert_eq!(res["context"]["model"], "qwen-test");
+    assert_eq!((res["length_words"].as_i64(), res["creativity"].as_str()), (Some(600), Some("inventive")), "Continue keeps them: {res}");
+
+    let (st, v) = r.call("POST", "/api/ai/projects/11/batch", None, Some(json!({"brief": "x", "count": 1, "primary": [99_999]}))).await;
+    assert_eq!(st, 404, "{v}");
+    let (st, v) = r.call("POST", "/api/ai/projects/11/batch", None, Some(json!({"brief": "x", "count": 1, "look": "always"}))).await;
+    assert_eq!(st, 422, "{v}");
+
+    let (st, v) = r.call("GET", "/api/ai/projects/11/wb-settings", None, None).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["writers"], json!({"chat": "qwen-test", "make": "qwen-test", "differ": false}));
+    assert!(v["kinds"].as_array().unwrap().iter().any(|k| k["id"] == "location"), "{v}");
+    let (st, v) = r.call("GET", "/api/ai/projects/11/entity-drafts", None, None).await;
+    assert_eq!((st, v["writers"]["make"].as_str()), (200, Some("qwen-test")), "{v}");
+}
+
+#[tokio::test]
+async fn a_large_model_checks_the_new_drafts_without_being_asked() {
+    let r = rig("batch_auto_check", vec![one("Mara Voss", "A guard of the Iron Guild."), "{\"conflicts\":[]}".into()]).await;
+    r.entry(801, "organization", "Iron Guild", "The Iron Guild holds the north gate.", 1, "");
+    r.db().execute("UPDATE app_settings SET llm_model = 'llama-3.3-70b'", []).unwrap();
+    r.batch(json!({"brief": "one guard of the Iron Guild", "count": 1})).await;
+    let t0 = Instant::now();
+    loop {
+        let d = r.drafts();
+        if d[0].2["lore_check"].is_object() {
+            assert_eq!(d[0].2["lore_check"]["auto"], true, "{:?}", d[0].2);
+            break;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(20), "no check: {:?}", d[0].2);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+    assert_eq!(r.s.seen.lock().unwrap().len(), 2);
+}

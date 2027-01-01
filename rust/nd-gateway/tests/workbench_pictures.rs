@@ -400,3 +400,18 @@ async fn looking_can_be_skipped() {
     }
     panic!("the turn never finished");
 }
+
+/// (Pass 4) A batch and drafts from a text look at a tagged entry's picture first and are told what is on it
+#[tokio::test]
+async fn making_entries_reads_the_pictures_of_tagged_entries() {
+    let made = json!({"entities": [{"name": "Door Keeper", "kind": "character", "summary": "Keeps the door.", "body": "Keeps the red door."}]}).to_string();
+    let r = rig("make_with_pictures", "qwen-vl-make", Some(true), vec![made.clone()]).await;
+    let door = r.png("world1/door.png", 40, 30);
+    r.entity(811, 1, "Red Door", Some(&door));
+    let v = r.send("POST", "/api/ai/projects/11/drafts/from-text", Some(json!({"text": "Someone keeps it.", "primary": [811]}))).await;
+    assert_eq!(v["pictures"][0]["state"], "looked", "{v}");
+    assert_eq!(v["read"][0]["id"], 811, "{v}");
+    let seen = r.seen.lock().unwrap();
+    assert!(picture(&seen[0]).is_some(), "the picture is looked at first");
+    assert!(common::prompt_of(&seen[1]).contains("A red door with the word HARBOUR."), "{}", seen[1]);
+}

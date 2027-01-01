@@ -257,6 +257,24 @@ Added functions: `d(sides)`, `roll("4d6kh3")` (a map with `total` and `detail`),
   world's kinds. Each connection is marked `exists`, `set`, `ambiguous` or `missing` (`links` in the change list), with "Choose entry" and "Make a draft".
   On a phone the open card's Save and apply / Discard bar stays on screen. The Put picker also finds entries by their other names.
 
+## Entries that fit the world (pass 4, `world_workbench/world_fit.rs`)
+
+- **Entries to connect to.** A request that makes entries (✨ Create, the Entities tab's writing step, Make several, Make drafts from this) is given
+  a list of existing entries, those its words name first, then those the source search finds: at most 8 for a Small model, 10 for Compact (names and kinds
+  only for both), 20 for Large (with a short summary), with a token cap each. The agent is not given the list: it searches the world itself. An entry players cannot see is never in the list (a GM who tags or names one has it read as an entry, with the `[gmonly]` rule).
+- **Entity text** is told the names of the kind's template fields and the tags in use.
+- **Make several and Make drafts from this** take the composer's tagged entries, creativity, length (while ✨ Create or entity text is on), "Look at pictures"
+  and model size. Once per run, not per item, they read the tagged and named entries, have their pictures described, and add a few search passages and the list
+  above, all capped by the model's size; the style guide and the project's writing preferences go along. A batch keeps these in its job, so Continue uses them
+  again; the form shows what was read. The description of a picture is used, the picture itself is not attached to the writing requests. Length over 1,500 words
+  is cut to 1,500, and over 250 the grammar's length bound on the description is dropped. Without a chosen creativity above "Stick to the lore", Make drafts
+  from this still invents nothing.
+- **Which model writes.** The batch form, the Entities tab and the drafts under an answer name it. When the chat's model differs, the form and the tab say that
+  switching means a reload, and Make drafts from this asks first.
+- **Check against the world** stays a button on each draft. It also runs by itself after a batch, Make drafts from this and a chat's new drafts, but only for a
+  model known to be large (its name or profile says more than 12B, or "small model" is switched off); a model of unknown size is not sent requests nobody asked
+  for. It waits for the chat, blocks nothing and only adds its result to the draft's card.
+
 ## The Entities tab (docs/ENTITIES_TAB_PLAN.md, passes 1 to 4)
 
 Workbench → **Entities** makes one entity at a time, filled in by hand or with the AI's help. A draft is kept on the server

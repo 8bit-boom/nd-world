@@ -261,9 +261,11 @@
       mk("Make drafts from this", "Read this answer and stage a draft for each new thing it describes (character, place, faction ...). GM-only drafts for you to review; nothing is published", async (ev) => {
         const btn = ev && ev.currentTarget;
         if (busy || (btn && btn.disabled)) return;
+        // another model than the chat's writes them: Studio loads it first
+        if (writers && writers.differ && root.wbBatch && !root.confirm(root.wbBatch.writerLines(writers).join("\n"))) return;
         const old = btn ? btn.textContent : ""; if (btn) { btn.disabled = true; btn.textContent = "Reading…"; }
         let r = null;
-        try { r = await json("POST", API(pid, "/drafts/from-text"), { text: String(m.content || "").slice(0, 20000) }); } catch (_) { r = null; }
+        try { r = await json("POST", API(pid, "/drafts/from-text"), Object.assign(makingWith(), { text: String(m.content || "").slice(0, 20000) })); } catch (_) { r = null; }
         if (btn) { btn.disabled = false; btn.textContent = old; }
         const chips = (r && r.ok && r.data && r.data.staged || []).map((d) => "[[draft:" + d.id + "|" + String(d.name || "").replace(/[|\]\n]/g, " ") + "|" + String(d.kind || "") + "|" + (d.flag || "") + "]]");
         const skipped = (r && r.data && r.data.skipped || []).map((d) => "[not staged: " + String(d.name || "").replace(/[\]\n]/g, " ") + " — " + String(d.reason || "").replace(/[\]\n]/g, " ") + "]");
@@ -271,6 +273,14 @@
           : (r && r.data && r.data.detail) || "Could not make drafts. Is the AI set up?";
         const box = wrap.querySelector(".wb-from-text") || (() => { const d = document.createElement("div"); d.className = "wb-from-text"; wrap.insertBefore(d, bar); return d; })();
         box.innerHTML = md(out, []);
+        // what was read for them, and which model wrote them
+        if (r && r.ok) {
+          const line = root.wbTags && root.wbTags.readLine(r.data.read);
+          if (line) box.appendChild(line);
+          const pics = root.wbPictures && root.wbPictures.line(r.data.pictures, pid, say);
+          if (pics) box.appendChild(pics);
+          if (root.wbBatch && r.data.model) { const p = document.createElement("p"); p.className = "wb-writer"; p.setAttribute("data-i18n-skip", ""); p.textContent = root.wbBatch.writerLines({ make: r.data.model }).join(" "); box.appendChild(p); }
+        }
         if (chips.length && typeof loadProjectChanges === "function") loadProjectChanges(pid);
       });
       mk("Give to the agent…", "Give this to the agent as its goal: it researches the world first and stages drafts (entities, quests, facts ...) for you to review", () => {
@@ -1203,6 +1213,15 @@
   // ── the composer's options stay as the GM set them (WB-42) ──
   // They used to be one-message-only toggles reset after every send. Now they are state: saved in this browser at once and in the project's settings (so they come
   // back on reload, in another chat and on another device), and only "Reset options" puts them back.
+  // what "Make several" and "Make drafts from this" take from the composer: the tagged entries, how much to add and how long (only while ✨ Create or entity
+  // text is on, as for a message), "Look at pictures" and the model size
+  function makingWith() {
+    const on = copts.create || copts.paste;
+    return { primary: root.wbTags ? root.wbTags.ids() : undefined, creativity: on ? copts.creativity : undefined, length_words: (on && copts.length_words) || undefined,
+      look: (root.wbPictures && root.wbPictures.once()) || undefined, light: copts.light !== "auto" ? copts.light : undefined };
+  }
+  // which model makes entries, as the project's settings say
+  let writers = null;
   const O = () => root.wbOptions;
   let copts = { paste: false, ask_first: false, create: false, format: "structured", kind: "", creativity: "gaps", length_words: 0, length_mode: "auto", variants: 1, takes: 3, hints: "", light: "auto", image_mode: false, image_model: "auto", web: false };
   const press = (id, on) => { const b = $(id); if (b) b.setAttribute("aria-pressed", on ? "true" : "false"); };
@@ -1258,6 +1277,7 @@
     const myPid = pid;
     try {
       const r = await json("GET", API(pid, "/wb-settings"));
+      if (r && r.ok && myPid === pid) writers = r.data && r.data.writers;
       if (r && r.ok && myPid === pid && root.ndWbLanguage) root.ndWbLanguage.load(r.data && r.data.settings && r.data.settings.output_language);
       if (r && r.ok && myPid === pid && root.wbPictures) root.wbPictures.load(r.data && r.data.settings && r.data.settings.look_pictures);
       if (r && r.ok && myPid === pid && !saveTimer) applyOpts(O().choose(r.data && r.data.settings && r.data.settings.composer, local));
@@ -1401,7 +1421,7 @@
       const m = $("wb-batch-mount");
       if (!m) return;
       if (!m.hidden) { m.replaceChildren(); m.hidden = true; batchBtn.setAttribute("aria-expanded", "false"); return; }
-      root.wbBatch.mount(m, pid, { brief: ($("wb-chat-input") || {}).value || "", kind: ($("wb-create-kind") || {}).value || "" });
+      root.wbBatch.mount(m, pid, { brief: ($("wb-chat-input") || {}).value || "", kind: ($("wb-create-kind") || {}).value || "", composer: makingWith });
       batchBtn.setAttribute("aria-expanded", "true");
     };
     const pasteBtn = $("wb-paste-ready");

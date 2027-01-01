@@ -1141,5 +1141,7 @@
  "Undo all {n} changes of this set? Entries edited since stay.": "Annuler les {n} changements de ce lot ? Les fiches modifiées depuis restent.",
  "Applied together ({n})": "Appliqués ensemble ({n})",
  "Undone: {n}.": "Annulés : {n}.",
- "Kept: {list}": "Restent : {list}"
+ "Kept: {list}": "Restent : {list}",
+ "Written by {model}.": "Rédigé par {model}.",
+ "The chat uses {model}. Switching models means a reload, which takes a while.": "Le chat utilise {model}. Changer de modèle impose un rechargement, qui prend un moment."
 }

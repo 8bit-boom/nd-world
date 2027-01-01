@@ -195,6 +195,38 @@ fn template_lines(db: &Connection, wid: i64, kind: &str) -> Vec<String> {
     }).collect()
 }
 
+/// The tags the world's entries carry, the most used first
+fn tags_in_use(db: &Connection, wid: i64, most: usize) -> Vec<String> {
+    let not_summary = crate::campaign_summary::NOT_SUMMARY_SQL;
+    let mut tag_count: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    if let Ok(mut st) = db.prepare(&format!("SELECT COALESCE(tags,'') FROM entities WHERE world_id=?1 AND COALESCE(tags,'')<>'' AND {not_summary}")) {
+        for t in st.query_map(params![wid], |r| r.get::<_, String>(0)).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
+            for one in t.split([',', ';']).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                *tag_count.entry(one).or_default() += 1;
+            }
+        }
+    }
+    let mut tags: Vec<(String, usize)> = tag_count.into_iter().collect();
+    tags.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    tags.into_iter().take(most).map(|t| t.0).collect()
+}
+
+/// (Pass 4) What "Write as entity text" is told about this world: the kind's template fields by name and the tags in use ("" when there is neither)
+pub(crate) fn entity_text_facts(db: &Connection, wid: i64, kind: &str) -> String {
+    let kind = kind.trim().to_lowercase();
+    let kind = super::normalize_entity_kind(db, wid, &kind).unwrap_or(kind);
+    let mut out = String::new();
+    let fields = if kind.is_empty() { vec![] } else { template_lines(db, wid, &kind) };
+    if !fields.is_empty() {
+        out.push_str(&format!("\nTEMPLATE FIELDS OF {} (a block for one uses exactly this name): {}", kind.to_uppercase(), fields.join("; ")));
+    }
+    let tags = tags_in_use(db, wid, MAX_TAGS);
+    if !tags.is_empty() {
+        out.push_str(&format!("\nTAGS IN USE (prefer these when you name tags): {}", tags.join(", ")));
+    }
+    if out.is_empty() { out } else { format!("\n{out}") }
+}
+
 /// The brief for a new entity. `kind_hint` may be empty; `query` ranks the same-kind names (names sharing a word with it come first). At most `budget_tokens`.
 pub(crate) fn brief(db: &Connection, wid: i64, pid: i64, kind_hint: &str, query: &str, budget_tokens: i64) -> String {
     brief_of(db, wid, pid, kind_hint, query, budget_tokens, &FULL_BRIEF)
@@ -255,17 +287,7 @@ fn brief_of(db: &Connection, wid: i64, pid: i64, kind_hint: &str, query: &str, b
     if let Ok(mut st) = db.prepare(&format!("SELECT folder, COUNT(*) c FROM entities WHERE world_id=?1 AND COALESCE(folder,'')<>'' AND {not_summary} GROUP BY folder ORDER BY c DESC, folder LIMIT ?2")) {
         folders = st.query_map(params![wid, limit.folders as i64], |r| r.get::<_, String>(0)).map(|it| it.flatten().collect()).unwrap_or_default();
     }
-    let mut tag_count: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    if let Ok(mut st) = db.prepare(&format!("SELECT COALESCE(tags,'') FROM entities WHERE world_id=?1 AND COALESCE(tags,'')<>'' AND {not_summary}")) {
-        for t in st.query_map(params![wid], |r| r.get::<_, String>(0)).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default() {
-            for one in t.split([',', ';']).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
-                *tag_count.entry(one).or_default() += 1;
-            }
-        }
-    }
-    let mut tags: Vec<(String, usize)> = tag_count.into_iter().collect();
-    tags.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let tags: Vec<String> = tags.into_iter().take(limit.tags).map(|t| t.0).collect();
+    let tags = tags_in_use(db, wid, limit.tags);
     // NAMES OF THIS KIND, the most relevant first
     let kind = kind_hint.trim().to_lowercase();
     let q = words_of(query);

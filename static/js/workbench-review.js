@@ -285,7 +285,7 @@
     return box;
   }
 
-  // (WB-26) what the world says about this draft: new names, unresolved relations, quoted conflicts, and the button that asks the model (never automatic)
+  // (WB-26) what the world says about this draft: new names, unresolved relations, quoted conflicts, and the button that asks the model (it also runs by itself after making drafts, for a model known to be large)
   const checking = new Set();
   function loreBox(pid, change, m, reload) {
     const L = m.lore;

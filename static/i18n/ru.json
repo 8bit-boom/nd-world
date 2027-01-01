@@ -1543,5 +1543,7 @@
  "Undo all {n} changes of this set? Entries edited since stay.": "Отменить все изменения набора ({n})? Отредактированные с тех пор записи останутся.",
  "Applied together ({n})": "Применены вместе ({n})",
  "Undone: {n}.": "Отменено: {n}.",
- "Kept: {list}": "Осталось: {list}"
+ "Kept: {list}": "Осталось: {list}",
+ "Written by {model}.": "Пишет модель {model}.",
+ "The chat uses {model}. Switching models means a reload, which takes a while.": "В чате используется {model}. Смена модели требует перезагрузки и занимает время."
 }
