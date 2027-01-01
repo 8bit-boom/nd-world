@@ -87,6 +87,32 @@ test('the Entities scripts load only when that workflow opens', () => {
   assert.match(html, /<script src="\/static\/js\/workbench-pictures\.js/, 'chat picture notes remain eagerly available');
 });
 
+test('hidden panel data and advanced settings are loaded on demand', () => {
+  const page = read('static/js/workbench.js');
+  const panels = read('static/js/workbench-panels.js');
+  const chat = read('static/js/workbench-chat.js');
+  const select = /function wbSelect\(id\) \{([\s\S]*?)\n\}/.exec(page)[1];
+  for (const call of ['loadProjectSources', 'loadProjectJobs', 'loadProjectChanges', 'loadProjectMedia', 'loadProjectSchedule', 'loadProjectReports', 'wbChatLoad']) {
+    assert.doesNotMatch(select, new RegExp(call + '\\('), call + ' is not loaded for every project');
+  }
+  assert.match(panels, /const wbPanelData = window\.wbData[\s\S]*chat:.*wbChatLoad/);
+  assert.match(panels, /await window\.wbLoadPanelData\(name, name === 'plan'\)/);
+  assert.match(panels, /wbSamplingCancel\(\)[\s\S]*wbImage\.cancel[\s\S]*wbStyle\.cancel/);
+  assert.match(panels, /wbAnswerSettingsBusy\(true\)[\s\S]*Promise\.all\(modules/);
+  assert.match(panels, /const mine = \+\+_wbThinkSeq[\s\S]*wbProjectId\(\) !== pid/);
+  assert.doesNotMatch(chat, /wbImage\.load\(pid\)|wbStyle\.load\(pid\)/);
+  assert.match(read('static/js/workbench-layout.js'), /if \(\$\("wb-answer-body"\)\.getClientRects\(\)\.length\) loadAnswerSettings\(\)/);
+  assert.ok([...panels.matchAll(/wbProjectId\(\) !== pid/g)].length >= 7, 'each deferred panel drops a stale project response');
+  assert.match(read('static/js/workbench-review.js'), /if \(valid && !valid\(\)\) return false/);
+  assert.match(read('static/js/workbench-sampling.js'), /mine === requestSeq && p === projectId/);
+  assert.match(read('static/js/workbench-image.js'), /mine !== requestSeq \|\| p !== pid/);
+  assert.match(chat, /projectSeq !== chatProjectSeq \|\| openSeq !== chatOpenSeq/);
+  assert.match(chat, /API\(requestedPid, "\/turns"\)/, 'a turn keeps the project it was started in');
+  assert.match(panels, /_projectSourcesCache !== cache \|\| wbProjectId\(\) !== pid/, 'source mutations do not update another project');
+  assert.match(read('static/js/workbench-image.js'), /const p = pid[\s\S]*if \(p !== pid\) return/);
+  assert.match(read('static/js/workbench-style.js'), /api\.cancel = function/);
+});
+
 test('the page has one of each control, and every slot, block and option the script uses', () => {
   const all = html.replace('{% include "workbench/_panels.html" %}', panels);
   const ids = [...all.matchAll(/\sid="([^"{]+)"/g)].map((m) => m[1]);

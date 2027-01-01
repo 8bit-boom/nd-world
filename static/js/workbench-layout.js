@@ -90,6 +90,7 @@
     open = name;
     d.el.hidden = false;
     $("wb-backdrop").hidden = false;
+    if (name === "nav" || name === "set") loadAnswerSettings();
     d.btn.setAttribute("aria-expanded", "true");
     html.setAttribute("data-wb-open", name);
     const close = d.el.querySelector("[data-wb-close]");
@@ -120,7 +121,11 @@
     const body = what === "answer" ? $("wb-answer-body") : $("wb-chat-bar");
     btn.setAttribute("aria-expanded", String(!folded));
     body.classList.toggle("wb-folded", folded);
+    if (what === "answer" && !folded) loadAnswerSettings();
     if (remember) store.set(foldKey(what), folded ? "1" : "0");
+  }
+  function loadAnswerSettings() {
+    if (root.wbLoadAnswerSettings) root.wbLoadAnswerSettings();
   }
 
   // ── what is switched on ──────────────────────────────────────────────────────────────────────────────────────────
@@ -212,6 +217,7 @@
     const fold = (what) => { const v = store.get(foldKey(what)); return v ? v === "1" : defaultFold(m, name, what, p.folded); };
     setFold("answer", p.slots.answer === "top" && fold("answer"));
     setFold("chat", !!p.folded && fold("chat"));
+    if ($("wb-answer-body").getClientRects().length) loadAnswerSettings();
     $("wb-look-desktop").value = chosen.desktop;
     $("wb-look-phone").value = chosen.phone;
     $("wb-look-desktop").closest("label").classList.toggle("wb-look-other", m !== "desktop");

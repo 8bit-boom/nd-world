@@ -10,7 +10,7 @@ const vm = require('node:vm');
 const SOURCE = fs.readFileSync(path.join(__dirname, '../../../static/js/workbench.js'), 'utf8');
 
 async function load(search) {
-  const posted = [], opened = [], drafts = [], goal = { value: '' };
+  const posted = [], opened = [], drafts = [], hiddenLoads = [], goal = { value: '' };
   const element = () => new Proxy({ style: {}, dataset: {}, classList: { toggle() {} } }, {
     get: (o, k) => (k in o ? o[k] : () => element()),
   });
@@ -29,11 +29,11 @@ async function load(search) {
       return { ok: true, json: async () => (url === '/api/ai/projects' ? { projects: [{ id: 7, name: 'P' }] } : { asks: [] }) };
     },
   };
-  for (const name of ['loadProjectSources', 'loadProjectJobs', 'loadProjectChanges', 'loadProjectMedia', 'loadProjectSchedule', 'loadProjectReports']) sandbox[name] = async () => {};
+  for (const name of ['loadProjectSources', 'loadProjectJobs', 'loadProjectChanges', 'loadProjectMedia', 'loadProjectSchedule', 'loadProjectReports']) sandbox[name] = async () => { hiddenLoads.push(name); };
   vm.createContext(sandbox);
   vm.runInContext(SOURCE, sandbox);
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
-  return { sandbox, posted, opened, drafts, goal, loc };
+  return { sandbox, posted, opened, drafts, hiddenLoads, goal, loc };
 }
 
 test('the link handlers are top-level functions', async () => {
@@ -41,10 +41,17 @@ test('the link handlers are top-level functions', async () => {
   for (const name of ['wbAddSourceFromUrl', 'wbAskFromUrl', 'wbEntitiesFromUrl', 'deleteWorkbenchProject']) assert.equal(typeof sandbox[name], 'function', name);
 });
 
+test('the default project opens without loading hidden panels', async () => {
+  const { hiddenLoads, opened } = await load('');
+  assert.deepEqual(hiddenLoads, []);
+  assert.equal(opened.at(-1), 'chat');
+});
+
 test('?source= pins the page on load and opens Sources', async () => {
   const r = await load('?source=entity:12');
   assert.deepEqual(r.posted, [['/api/ai/projects/7/sources', { kind: 'entity', ref: '12', pinned: true }]]);
   assert.equal(r.opened.at(-1), 'sources');
+  assert.deepEqual(r.hiddenLoads, []);
   assert.equal(r.loc.search, '');
 });
 

@@ -99,6 +99,7 @@ function wbSelect(id) {
   const p = _wbProjects.find((x) => x.id === id);
   if (!p) return;
   _wbProject = p;
+  if (window.wbResetPanelData) window.wbResetPanelData();
   if (typeof wbThinkInit === 'function') wbThinkInit(p);
   if (typeof wbRestoreAgentGoal === 'function') wbRestoreAgentGoal(id);
   try { localStorage.setItem('wb-project', String(id)); } catch (_) {}
@@ -107,17 +108,11 @@ function wbSelect(id) {
   const chat = _wbEl('wb-chat-link');
   if (chat) chat.href = '/ai';
   wbFillSettings(p);
+  const answer = _wbEl('wb-answer-body');
+  if (window.wbLoadAnswerSettings && answer && answer.getClientRects().length) window.wbLoadAnswerSettings();
   _wbEl('project-audit-list').replaceChildren();
   _wbEl('project-agent-status').textContent = '';
   _wbEl('project-workbench-tabs').style.display = 'flex';
-  loadProjectSources(id);
-  loadProjectJobs(id);
-  loadProjectChanges(id);
-  loadProjectMedia(id);
-  loadProjectSchedule(id);
-  loadProjectReports(id);
-  if (window.wbEntities) window.wbEntities.load(id);
-  if (typeof wbChatLoad === 'function') wbChatLoad(id, Number(new URLSearchParams(location.search).get('chat')) || 0);
   const hash = (location.hash || '').replace('#', '');
   showProjectWorkbenchPanel(document.querySelector('[data-wb-section="' + hash + '"]') ? hash : 'chat');
 }
@@ -267,7 +262,7 @@ async function wbAddSourceFromUrl() {
   if (parts.length === 2 && ['entity', 'quest', 'fact', 'session', 'rule'].includes(parts[0]) && /^\d+$/.test(parts[1])) {
     await fetch('/api/ai/projects/' + _wbProject.id + '/sources', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
       body: JSON.stringify({ kind: parts[0], ref: parts[1], pinned: true }) }).catch(() => {});
-    await loadProjectSources(_wbProject.id);
+    if (window.wbInvalidatePanelData) window.wbInvalidatePanelData('sources');
   }
   // party:…, map:suggest, fact:suggest pin nothing (no such source kind), but still land on Sources
   showProjectWorkbenchPanel('sources');

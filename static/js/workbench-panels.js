@@ -1,6 +1,84 @@
 // The World Workbench page's panels (static/js/workbench.js drives the page; the markup is templates/workbench/_panels.html). Every panel talks to
-// /api/ai/projects/{id}/... and works on the project in `_projectSourcesCache.id` (set by loadProjectSources).
+// /api/ai/projects/{id}/...; `_projectSourcesCache` belongs only to the Sources panel.
 let _projectSourcesCache = null;
+let _jobPoll = null;
+let _wbAnswerSettingsPid = 0;
+let _wbAnswerSettingsPromise = null;
+
+function wbProjectId() {
+  return typeof _wbProject !== 'undefined' && _wbProject ? Number(_wbProject.id) || 0 : 0;
+}
+window.wbProjectId = wbProjectId;
+
+const wbPanelData = window.wbData && window.wbData.create({
+  chat: (pid) => typeof wbChatLoad === 'function'
+    ? wbChatLoad(pid, Number(new URLSearchParams(location.search).get('chat')) || 0).then(() => true)
+    : true,
+  sources: loadProjectSources,
+  plan: loadProjectJobs,
+  changes: loadProjectChanges,
+  media: loadProjectMedia,
+  audit: loadProjectSchedule,
+  reports: loadProjectReports,
+}, wbProjectId);
+
+function wbLoadPanelData(name, force) {
+  return wbPanelData ? wbPanelData.load(name, force) : Promise.resolve(true);
+}
+function wbInvalidatePanelData(name) {
+  if (wbPanelData) wbPanelData.invalidate(name);
+}
+function wbResetPanelData() {
+  clearTimeout(_jobPoll);
+  _jobPoll = null;
+  _projectSourcesCache = null;
+  _wbAnswerSettingsPid = 0;
+  _wbAnswerSettingsPromise = null;
+  wbAnswerSettingsBusy(true);
+  if (window.wbSamplingCancel) window.wbSamplingCancel();
+  if (window.wbImage && window.wbImage.cancel) window.wbImage.cancel();
+  if (window.wbStyle && window.wbStyle.cancel) window.wbStyle.cancel();
+  if (wbPanelData) wbPanelData.reset();
+}
+window.wbLoadPanelData = wbLoadPanelData;
+window.wbInvalidatePanelData = wbInvalidatePanelData;
+window.wbResetPanelData = wbResetPanelData;
+
+function wbAnswerSettingsBusy(on, ids) {
+  (ids || ['wb-sampling', 'wb-ig', 'wb-sg']).forEach((id) => {
+    const box = document.getElementById(id);
+    if (!box) return;
+    box.inert = on;
+    box.classList.toggle('wb-settings-loading', on);
+    if (on) box.setAttribute('aria-busy', 'true');
+    else box.removeAttribute('aria-busy');
+  });
+}
+
+async function wbLoadAnswerSettings() {
+  const pid = wbProjectId();
+  if (!pid) return false;
+  if (_wbAnswerSettingsPid === pid && _wbAnswerSettingsPromise) return _wbAnswerSettingsPromise;
+  _wbAnswerSettingsPid = pid;
+  wbAnswerSettingsBusy(true);
+  const modules = [
+    ['wb-sampling', window.wbSamplingLoad ? window.wbSamplingLoad(pid) : true],
+    ['wb-ig', window.wbImage ? window.wbImage.load(pid) : true],
+    ['wb-sg', window.wbStyle ? window.wbStyle.load(pid) : true],
+  ];
+  const promise = Promise.all(modules.map(([id, task]) => Promise.resolve(task).then((result) => {
+    if (wbProjectId() === pid && _wbAnswerSettingsPid === pid) wbAnswerSettingsBusy(result === false, [id]);
+    return result !== false;
+  }))).then((results) => {
+    if (wbProjectId() !== pid || _wbAnswerSettingsPid !== pid) return false;
+    const ok = results.every((result) => result !== false);
+    if (!ok) _wbAnswerSettingsPromise = null;
+    return ok;
+  });
+  _wbAnswerSettingsPromise = promise;
+  return promise;
+}
+window.wbLoadAnswerSettings = wbLoadAnswerSettings;
 
 // a short message at the bottom of the page (a job finished, something was saved)
 function wbToast(msg, bad) {
@@ -26,7 +104,7 @@ function wbPageLink(change) {
   return { entity: '/entity/' + id, quest: '/quests/' + id, session: '/sessions/' + id, fact: '/facts', rule: '/rules', random_table: '/tables' }[change.kind] || '';
 }
 
-async function loadProjectSources(pid) {
+async function loadProjectSources(pid, valid) {
   const editor = document.getElementById('project-source-editor');
   const list = document.getElementById('project-source-list');
   if (!pid) {
@@ -39,12 +117,16 @@ async function loadProjectSources(pid) {
   try {
     const r = await fetch('/api/ai/projects/' + pid + '/sources', { credentials: 'same-origin' });
     const d = await r.json();
+    if ((valid && !valid()) || wbProjectId() !== pid) return false;
     if (!r.ok) throw new Error(d.detail || 'Could not load sources');
     _projectSourcesCache = { id: pid, sources: d.sources || [] };
     renderProjectSources();
     loadMediaCoverage(pid);
+    return true;
   } catch (e) {
+    if (valid && !valid()) return false;
     list.textContent = 'Could not load sources';
+    return false;
   }
 }
 
@@ -107,41 +189,44 @@ function renderProjectSources() {
 // read every source again (a page that changed since it was added)
 async function refreshAllSources() {
   if (!_projectSourcesCache) return;
-  const pid = _projectSourcesCache.id;
+  const cache = _projectSourcesCache, pid = cache.id;
   const r = await fetch('/api/ai/projects/' + pid + '/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: '{}' });
   const d = await r.json().catch(() => ({}));
+  if (_projectSourcesCache !== cache || wbProjectId() !== pid) return;
   if (!r.ok) { wbToast(d.detail || 'Could not refresh', true); return; }
-  _projectSourcesCache.sources = d.sources || _projectSourcesCache.sources;
+  cache.sources = d.sources || cache.sources;
   renderProjectSources();
   wbToast('Sources refreshed.');
 }
 
 async function updateProjectSource(id, patch) {
   if (!_projectSourcesCache) return;
-  const pid = _projectSourcesCache.id;
+  const cache = _projectSourcesCache, pid = cache.id;
   const r = await fetch('/api/ai/projects/' + pid + '/sources/' + id, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'same-origin',
     body: JSON.stringify(patch),
   });
+  if (_projectSourcesCache !== cache || wbProjectId() !== pid) return;
   if (r.ok) {
     const d = await r.json();
-    _projectSourcesCache.sources = d.sources || [];
+    cache.sources = d.sources || [];
     renderProjectSources();
   }
 }
 
 async function deleteProjectSource(id) {
   if (!_projectSourcesCache) return;
-  const pid = _projectSourcesCache.id;
+  const cache = _projectSourcesCache, pid = cache.id;
   const r = await fetch('/api/ai/projects/' + pid + '/sources/' + id + '/delete', {
     method: 'POST',
     credentials: 'same-origin',
   });
+  if (_projectSourcesCache !== cache || wbProjectId() !== pid) return;
   if (r.ok) {
     const d = await r.json();
-    _projectSourcesCache.sources = d.sources || [];
+    cache.sources = d.sources || [];
     renderProjectSources();
   }
 }
@@ -194,39 +279,43 @@ async function addProjectSource() {
   const kind = document.getElementById('project-source-kind').value;
   const ref = document.getElementById('project-source-ref').value.trim();
   if (!ref) return;
-  const pid = _projectSourcesCache.id;
+  const cache = _projectSourcesCache, pid = cache.id;
   const r = await fetch('/api/ai/projects/' + pid + '/sources', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'same-origin',
     body: JSON.stringify({ kind, ref }),
   });
+  if (_projectSourcesCache !== cache || wbProjectId() !== pid) return;
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
     alert(d.detail || 'Could not add source');
     return;
   }
   document.getElementById('project-source-ref').value = '';
-  _projectSourcesCache.sources = d.sources || [];
+  cache.sources = d.sources || [];
   renderProjectSources();
 }
 
-async function loadProjectSchedule(pid) {
+async function loadProjectSchedule(pid, valid) {
   const editor=document.getElementById('project-schedule-editor');
   if(!pid){editor.style.display='none';return;}
   wbShowSection(editor);
   try{
     const r=await fetch('/api/ai/projects/'+pid+'/schedule',{credentials:'same-origin'});
     const d=await r.json();
+    if ((valid && !valid()) || wbProjectId() !== pid) return false;
+    if (!r.ok) return false;
     document.getElementById('project-schedule-enabled').checked=!!d.enabled;
     document.getElementById('project-schedule-mode').value=d.mode||'refresh';
     document.getElementById('project-schedule-hours').value=d.interval_hours||24;
-  }catch(_){}
+    return true;
+  }catch(_){if (valid && !valid()) return false;return false;}
 }
 
 async function saveProjectSchedule(){
-  if(!_projectSourcesCache)return;
-  const pid=_projectSourcesCache.id;
+  const pid=wbProjectId();
+  if(!pid)return;
   await fetch('/api/ai/projects/'+pid+'/schedule',{
     method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
     body:JSON.stringify({
@@ -239,8 +328,8 @@ async function saveProjectSchedule(){
 }
 
 async function retrieveProjectEvidence() {
-  if (!_projectSourcesCache) return;
-  const pid = _projectSourcesCache.id;
+  const pid = wbProjectId();
+  if (!pid) return;
   const box = document.getElementById('project-evidence-list');
   const query = prompt('Evidence search');
   if (!query) return;
@@ -252,6 +341,7 @@ async function retrieveProjectEvidence() {
     body: JSON.stringify({query, limit: 12}),
   });
   const d = await r.json().catch(() => ({}));
+  if (wbProjectId() !== pid) return;
   box.replaceChildren();
   if (!r.ok) { box.textContent = d.detail || 'Evidence retrieval failed'; return; }
   (d.matches || []).forEach((match) => {
@@ -264,14 +354,15 @@ async function retrieveProjectEvidence() {
 }
 
 async function runProjectAudit() {
-  if (!_projectSourcesCache) return;
-  const pid = _projectSourcesCache.id;
+  const pid = wbProjectId();
+  if (!pid) return;
   const box = document.getElementById('project-audit-list');
   box.textContent = 'Auditing…';
   const r = await fetch('/api/ai/projects/' + pid + '/audit', {
     method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin', body:'{}'
   });
   const d = await r.json().catch(() => ({}));
+  if (wbProjectId() !== pid) return;
   box.replaceChildren();
   if (!r.ok) { box.textContent = d.detail || 'Audit failed'; return; }
   (d.findings || []).slice(0, 30).forEach((finding) => {
@@ -285,18 +376,19 @@ async function runProjectAudit() {
 
 // Start a background job (the deep audit or the agent), follow its progress in the job list, and say what it produced when it ends.
 async function _runProjectJob(path, body, label, statusEl) {
-  if (!_projectSourcesCache) return;
-  const pid = _projectSourcesCache.id;
+  const pid = wbProjectId();
+  if (!pid) return;
   statusEl.textContent = label + ' starting…';
   const r = await fetch('/api/ai/projects/' + pid + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body),
   });
   const d = await r.json().catch(() => ({}));
+  if (wbProjectId() !== pid) return;
   if (!r.ok) { statusEl.textContent = d.detail || (label + ' failed to start'); return; }
   loadProjectJobs(pid);
   for (let i = 0; i < 900; i++) {
     await new Promise((res) => setTimeout(res, 2000));
-    if (!_projectSourcesCache || _projectSourcesCache.id !== pid) return;
+    if (wbProjectId() !== pid) return;
     const jr = await fetch('/api/ai/projects/' + pid + '/jobs', { credentials: 'same-origin' }).then((x) => x.json()).catch(() => ({}));
     const job = (jr.jobs || []).find((j) => j.id === d.job_id);
     if (!job) return;
@@ -350,6 +442,7 @@ function wbExtraPasses() { const c = document.getElementById('wb-extra-passes');
 function wbThink() { return _wbThinkLevel; }
 function wbPreserve() { const c = document.getElementById('wb-preserve'); return !!(c && c.checked && _wbThinkLevel !== 'off'); }
 let _wbReport = {};      // the server's think-levels report: off_sends, same_strength
+let _wbThinkSeq = 0;
 // the level's name as Studio shows it (Minimal, Low, Medium, High, XHigh, Max) and the tier it does extra work at (static/js/effort-levels.js, tested in Node)
 function wbLevelLabel(l) { return window.NdEffort ? window.NdEffort.levelLabel(l, _wbReport) : l.charAt(0).toUpperCase() + l.slice(1); }
 function wbThinkTier(level) { return window.NdEffort ? window.NdEffort.tier(level, _wbLevels) : (level && level !== 'off' && _wbLevels.includes(level) ? 'medium' : 'off'); }
@@ -385,15 +478,17 @@ function wbThinkSet(level, remember) {
   if (remember && typeof _wbProject !== 'undefined' && _wbProject) { try { localStorage.setItem('wb_think:' + _wbProject.id, level); } catch (e) { /* ok */ } }
 }
 async function wbThinkInit(project) {
-  if (window.wbSamplingLoad) window.wbSamplingLoad(project.id);
+  const mine = ++_wbThinkSeq, pid = Number(project.id) || 0;
+  let d = null;
   try {
     const r = await fetch('/api/ai/projects/' + project.id + '/think-levels', { credentials: 'same-origin' });
-    const d = r.ok ? await r.json() : null;
-    if (d && Array.isArray(d.levels) && d.levels.length) _wbLevels = window.NdEffort ? window.NdEffort.normalize(d.levels) : d.levels;
-    _wbReport = d || {};
-    _wbNative = !!(d && d.native);
-    const extra = document.getElementById('wb-extra-passes-wrap'); if (extra) extra.style.display = _wbNative ? '' : 'none';
+    d = r.ok ? await r.json() : null;
   } catch (e) { /* the usual four */ }
+  if (mine !== _wbThinkSeq || wbProjectId() !== pid) return;
+  if (d && Array.isArray(d.levels) && d.levels.length) _wbLevels = window.NdEffort ? window.NdEffort.normalize(d.levels) : d.levels;
+  _wbReport = d || {};
+  _wbNative = !!(d && d.native);
+  const extra = document.getElementById('wb-extra-passes-wrap'); if (extra) extra.style.display = _wbNative ? '' : 'none';
   let saved = null;
   try { saved = localStorage.getItem('wb_think:' + project.id); } catch (e) { /* ok */ }
   const want = [saved, project.instructions && project.instructions.think].map((l) => (l ? wbLevelFor(l) : '')).find((l) => l) || 'off';
@@ -424,13 +519,14 @@ function wbText(text, values) {
 }
 // (LM-15) the full audit reads every piece: say how many and how long first
 async function runProjectFullAudit() {
-  if (!_projectSourcesCache) return;
-  const pid = _projectSourcesCache.id;
+  const pid = wbProjectId();
+  if (!pid) return;
   const box = document.getElementById('project-audit-list');
   const body = { mode: 'full', think: wbThink(), preserve_thinking: wbPreserve(), extra_passes: wbExtraPasses() };
   box.textContent = 'Measuring the world…';
   const r = await fetch('/api/ai/projects/' + pid + '/audit/deep/estimate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) });
   const d = await r.json().catch(() => ({}));
+  if (wbProjectId() !== pid) return;
   if (!r.ok || !d.full) { box.textContent = d.detail || wbText('Could not estimate the audit'); return; }
   box.textContent = '';
   const ask = [wbText('The full audit reads {pieces} piece(s): about {requests} requests, roughly {minutes} minutes.', d.full), wbText(d.assumption || ''), wbText('Start it?')];
@@ -448,7 +544,7 @@ function runProjectAgent() {
 }
 
 // The reports a project has produced (plans, agent runs, audits): newest first, each opens to its text, findings and citations.
-async function loadProjectReports(pid) {
+async function loadProjectReports(pid, valid) {
   const box = document.getElementById('project-report-list');
   if (!box) return;
   if (!pid) { box.replaceChildren(); return; }
@@ -456,8 +552,11 @@ async function loadProjectReports(pid) {
   let list = [];
   try {
     const r = await fetch('/api/ai/projects/' + pid + '/artifacts', { credentials: 'same-origin' });
-    list = (await r.json()).artifacts || [];
-  } catch (_) { box.textContent = 'Could not load reports'; return; }
+    const d = await r.json().catch(() => ({}));
+    if ((valid && !valid()) || wbProjectId() !== pid) return false;
+    if (!r.ok) throw new Error(d.detail || 'Could not load reports');
+    list = d.artifacts || [];
+  } catch (_) { if (valid && !valid()) return false; box.textContent = 'Could not load reports'; return false; }
   box.replaceChildren();
   if (!list.length) { box.textContent = 'No reports yet. Run the agent, a plan or an audit.'; return; }
   list.forEach((a) => {
@@ -530,9 +629,9 @@ async function loadProjectReports(pid) {
     }
     box.appendChild(det);
   });
+  return true;
 }
 
-let _jobPoll = null;
 function _jobLine(job) {
   const r = job.result || {};
   if ((job.playbook === 'create_batch' || job.playbook === 'long_text') && window.wbBatch) return [job.playbook === 'long_text' ? 'long text' : 'batch', (r.goal || '').slice(0, 80), window.wbBatch.progressLine(job)].filter(Boolean).join(' · ');
@@ -563,7 +662,7 @@ function _jobDetails(job) {
     const mk = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'new-chat-btn'; b.style.cssText = 'margin:0;padding:.15rem .45rem'; b.textContent = label; b.onclick = fn; bar.appendChild(b); };
     mk('Copy', () => { try { navigator.clipboard.writeText(r.text); } catch (e) { /* no clipboard */ } });
     mk('Save to Reports', async (ev) => {
-      const pid = _projectSourcesCache && _projectSourcesCache.id;
+      const pid = wbProjectId();
       if (!pid) return;
       ev.target.disabled = true;
       await fetch('/api/ai/projects/' + pid + '/artifacts', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
@@ -576,7 +675,7 @@ function _jobDetails(job) {
   (r.log || []).forEach((l) => {
     if (window.wbFiles && (l.file || l.script)) {
       const d = document.createElement('div');
-      d.innerHTML = window.wbFiles.logHtml(job.project_id || (_projectSourcesCache && _projectSourcesCache.id), l);
+      d.innerHTML = window.wbFiles.logHtml(job.project_id || wbProjectId(), l);
       box.appendChild(d);
     } else add(l.step + '. ' + l.action + (l.summary ? ' — ' + l.summary : ''));
   });
@@ -590,7 +689,7 @@ function _jobDetails(job) {
   if (!box.childNodes.length) add('No details recorded.');
   return box;
 }
-async function loadProjectJobs(pid) {
+async function loadProjectJobs(pid, valid) {
   const box = document.getElementById('project-job-list');
   const editor = document.getElementById('project-playbook-editor');
   clearTimeout(_jobPoll);
@@ -603,6 +702,8 @@ async function loadProjectJobs(pid) {
   try {
     const r = await fetch('/api/ai/projects/' + pid + '/jobs', { credentials: 'same-origin' });
     const d = await r.json();
+    if ((valid && !valid()) || wbProjectId() !== pid) return false;
+    if (!r.ok) throw new Error(d.detail || 'Could not load jobs');
     // keep the details that were open across a refresh
     const open = new Set(Array.from(box.querySelectorAll('[data-job][data-open="1"]')).map((e) => e.dataset.job));
     box.replaceChildren();
@@ -656,16 +757,21 @@ async function loadProjectJobs(pid) {
     if (!jobs.length) box.textContent = 'No jobs yet.';
     // while something runs, look again every few seconds
     if (jobs.some((j) => ['pending', 'generating', 'running'].includes(j.status))) {
-      _jobPoll = setTimeout(() => { if (document.getElementById('project-job-list') === box && _projectSourcesCache && _projectSourcesCache.id === pid) loadProjectJobs(pid); }, 3000);
+      _jobPoll = setTimeout(() => {
+        if (wbProjectId() === pid && document.querySelector("#project-workbench-tabs [data-wb-panel='plan'][aria-selected='true']")) loadProjectJobs(pid);
+      }, 3000);
     }
+    return true;
   } catch (_) {
+    if (valid && !valid()) return false;
     box.textContent = 'Could not load jobs';
+    return false;
   }
 }
 
 async function runProjectPlaybook(name) {
-  if (!_projectSourcesCache) return;
-  const pid = _projectSourcesCache.id;
+  const pid = wbProjectId();
+  if (!pid) return;
   const goalBox = document.getElementById('project-playbook-goal');
   const r = await fetch('/api/ai/projects/' + pid + '/playbooks/' + encodeURIComponent(name) + '/run', {
     method: 'POST',
@@ -673,6 +779,7 @@ async function runProjectPlaybook(name) {
     credentials: 'same-origin',
     body: JSON.stringify({ goal: goalBox ? goalBox.value.trim() : '', think: wbThink(), preserve_thinking: wbPreserve() }),
   });
+  if (wbProjectId() !== pid) return;
   if (!r.ok) {
     const d = await r.json().catch(() => ({}));
     alert(d.detail || 'Could not start playbook');
@@ -682,16 +789,17 @@ async function runProjectPlaybook(name) {
 }
 
 async function createProjectAgentPlan() {
-  if (!_projectSourcesCache) return;
+  const pid = wbProjectId();
+  if (!pid) return;
   const goal = prompt('What should the bounded plan accomplish?');
   if (!goal) return;
-  const pid = _projectSourcesCache.id;
   const mode = document.getElementById('project-role-input').value || 'continuity_sweep';
   const r = await fetch('/api/ai/projects/' + pid + '/plan', {
     method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
     body:JSON.stringify({goal,mode})
   });
   const d = await r.json().catch(() => ({}));
+  if (wbProjectId() !== pid) return;
   if (!r.ok) { alert(d.detail || 'Could not create plan'); return; }
   const box = document.getElementById('project-plan-box');
   box.style.display = '';
@@ -716,6 +824,7 @@ async function createProjectAgentPlan() {
       evidenceResponse.json().catch(()=>({})),
       auditResponse.json().catch(()=>({}))
     ]);
+    if (wbProjectId() !== pid) return;
     await fetch('/api/ai/projects/'+pid+'/artifacts',{...common,body:JSON.stringify({
       kind:mode,title:'Parallel research: '+goal,
       body:JSON.stringify({plan:result,evidence,audit}),
@@ -726,16 +835,19 @@ async function createProjectAgentPlan() {
   box.append(list,approve);
 }
 
-async function loadProjectChanges(pid) {
+async function loadProjectChanges(pid, valid) {
   const box = document.getElementById('project-change-list');
   const editor = document.getElementById('project-change-editor');
   if (!pid) { editor.style.display = 'none'; box.replaceChildren(); return; }
   wbShowSection(editor);
   if (!box.firstChild) box.textContent = 'Loading…';
   try {
-    await wbReview.render(pid, box);   // static/js/workbench-review.js
+    const ok = await wbReview.render(pid, box, () => (!valid || valid()) && wbProjectId() === pid);   // static/js/workbench-review.js
+    return ok !== false;
   } catch (_) {
+    if (valid && !valid()) return false;
     box.textContent = 'Could not load staged changes';
+    return false;
   }
 }
 
@@ -761,7 +873,7 @@ async function undoProjectChange(pid, cid) {
 
 function im_is_image(u) { return /\.(jpe?g|png|webp|avif|gif)(\?|$)/i.test(u || ''); }
 
-async function loadProjectMedia(pid) {
+async function loadProjectMedia(pid, valid) {
   const box = document.getElementById('project-media-list');
   const editor = document.getElementById('project-media-editor');
   if (!pid) { editor.style.display = 'none'; box.replaceChildren(); return; }
@@ -770,6 +882,8 @@ async function loadProjectMedia(pid) {
   try {
     const r = await fetch('/api/ai/projects/' + pid + '/media', { credentials: 'same-origin' });
     const d = await r.json();
+    if ((valid && !valid()) || wbProjectId() !== pid) return false;
+    if (!r.ok) throw new Error(d.detail || 'Could not load media artifacts');
     box.replaceChildren();
     (d.media || []).slice(0, 12).forEach((item) => {
       const row = document.createElement('div');
@@ -820,8 +934,11 @@ async function loadProjectMedia(pid) {
       box.appendChild(row);
     });
     if (!(d.media || []).length) box.textContent = 'No media artifacts yet.';
+    return true;
   } catch (_) {
+    if (valid && !valid()) return false;
     box.textContent = 'Could not load media artifacts';
+    return false;
   }
 }
 
@@ -886,6 +1003,7 @@ async function showProjectWorkbenchPanel(name) {
     }
     if (loadFailed) return;
   }
+  if (window.wbLoadPanelData) await window.wbLoadPanelData(name, name === 'plan');
   if (name === 'entities' && window.wbEntities) window.wbEntities.shown();
 }
 
@@ -897,7 +1015,7 @@ async function loadMediaCoverage(pid) {
   try {
     const r = await fetch('/api/ai/projects/' + pid + '/media/coverage', { credentials: 'same-origin' });
     const d = await r.json();
-    if (!_projectSourcesCache || _projectSourcesCache.id !== pid) return;
+    if (wbProjectId() !== pid) return;
     line.textContent = r.ok ? 'Entity media: ' + wbMedia.coverageLine(d) : (d.detail || 'Could not count the media');
     const btn = document.getElementById('project-media-read-btn');
     if (btn) btn.disabled = !r.ok || !(d.pending > 0) || d.policy_allows === false;
@@ -905,8 +1023,8 @@ async function loadMediaCoverage(pid) {
 }
 
 async function readEntityMedia() {
-  if (!_projectSourcesCache || !window.wbMedia) return;
-  const pid = _projectSourcesCache.id;
+  const pid = wbProjectId();
+  if (!pid || !window.wbMedia) return;
   const status = document.getElementById('project-media-read-status');
   const max = wbMedia.perRun(document.getElementById('project-media-read-max').value, 25, 100);
   status.textContent = 'Starting…';
@@ -919,7 +1037,7 @@ async function readEntityMedia() {
   loadProjectJobs(pid);
   for (let i = 0; i < 900; i++) {
     await new Promise((res) => setTimeout(res, 2000));
-    if (!_projectSourcesCache || _projectSourcesCache.id !== pid) return;
+    if (wbProjectId() !== pid) return;
     const jr = await fetch('/api/ai/projects/' + pid + '/jobs', { credentials: 'same-origin' }).then((x) => x.json()).catch(() => ({}));
     const job = (jr.jobs || []).find((j) => j.id === d.job_id);
     if (!job) return;

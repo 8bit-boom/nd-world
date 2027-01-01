@@ -16,6 +16,7 @@
 
   // Markdown, tables and charts: workbench-markdown.js / workbench-chart.js (pure, shared with the node tests)
   const md = (text, cites) => root.wbMarkdown.render(text, cites, { pid });
+  let chatProjectSeq = 0, chatOpenSeq = 0;
 
   // where a cited source lives, for the chip's link
   function urlFor(c) {
@@ -888,8 +889,10 @@
   }
 
   // ── the saved chats of the project ──
-  async function loadList(selectId, q) {
-    const r = await json("GET", API(pid, "/chats" + (q ? "?q=" + encodeURIComponent(q) : "")));
+  async function loadList(selectId, q, expectedProject, expectedSeq) {
+    const requestedPid = expectedProject || pid;
+    const r = await json("GET", API(requestedPid, "/chats" + (q ? "?q=" + encodeURIComponent(q) : "")));
+    if (requestedPid !== pid || (expectedSeq && expectedSeq !== chatProjectSeq)) return false;
     const sel = $("wb-chat-list");
     sel.replaceChildren();
     const fresh = document.createElement("option"); fresh.value = ""; fresh.textContent = "＋ New chat"; sel.appendChild(fresh);
@@ -899,13 +902,17 @@
     sel.value = want != null ? String(want) : "";
     return want;
   }
-  async function open(cid) {
+  async function open(cid, expectedProject, expectedProjectSeq, expectedOpenSeq) {
+    const requestedPid = expectedProject || pid;
+    const projectSeq = expectedProjectSeq || chatProjectSeq;
+    const openSeq = expectedOpenSeq || ++chatOpenSeq;
     stopFollowing(); setBusy(false); say("");
     chatId = cid || null; messages = []; chatMeta = { start: 0, total: 0, summaries: 0 };
-    if (root.wbTags) { if (cid) root.wbTags.forget(); else root.wbTags.open(pid, 0, []); }
+    if (root.wbTags) { if (cid) root.wbTags.forget(); else root.wbTags.open(requestedPid, 0, []); }
     if (cid) {
-      const r = await json("GET", API(pid, "/chats/" + cid + (root.wbCompact ? root.wbCompact.pageQuery() : "")));
-      if (r.ok && root.wbTags && chatId === cid) root.wbTags.open(pid, cid, r.data.primary);
+      const r = await json("GET", API(requestedPid, "/chats/" + cid + (root.wbCompact ? root.wbCompact.pageQuery() : "")));
+      if (requestedPid !== pid || projectSeq !== chatProjectSeq || openSeq !== chatOpenSeq) return;
+      if (r.ok && root.wbTags && chatId === cid) root.wbTags.open(requestedPid, cid, r.data.primary);
       if (r.ok) { messages = (r.data.messages || []).map((m) => Object.assign({ citations: [] }, m)); chatMeta = root.wbCompact ? root.wbCompact.fresh(r.data) : chatMeta; }
     }
     render();
@@ -1134,6 +1141,8 @@
   }
   async function ask(text, opts) {
     opts = opts || {};
+    const requestedPid = pid, requestedChat = chatId, requestedProjectSeq = chatProjectSeq, requestedOpenSeq = chatOpenSeq;
+    const requestStillCurrent = () => pid === requestedPid && chatId === requestedChat && chatProjectSeq === requestedProjectSeq && chatOpenSeq === requestedOpenSeq;
     const regen = !!opts.regenerate;
     const atts = regen || !attach ? [] : attach.take();
     if (regen) messages.pop();   // the old answer; the question stays
@@ -1149,11 +1158,13 @@
     setBusy(true);
     say("Sending…");
     const tier = wbThinkTier(wbThink());
+    const tokenWindow = await windowTokens();
+    if (!requestStillCurrent()) return;
     const body = {
       client_key: "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
-      chat_id: chatId || undefined, text: regen ? undefined : text, regenerate: regen, attachments: atts.length ? atts : undefined,
+      chat_id: requestedChat || undefined, text: regen ? undefined : text, regenerate: regen, attachments: atts.length ? atts : undefined,
       think: wbThink(), tier, native: typeof _wbNative !== "undefined" && !!_wbNative, extra_passes: typeof wbExtraPasses === "function" && wbExtraPasses(),
-      preserve: wbPreserve(), deep: !!($("wb-deep") && $("wb-deep").checked), add_files_to_sources: !!($("wb-add-files") && $("wb-add-files").checked), window: await windowTokens(), system_template: systemPrompt(null),
+      preserve: wbPreserve(), deep: !!($("wb-deep") && $("wb-deep").checked), add_files_to_sources: !!($("wb-add-files") && $("wb-add-files").checked), window: tokenWindow, system_template: systemPrompt(null),
       ask_first: askFirst || undefined,
       primary: root.wbTags ? root.wbTags.ids() : undefined,
       look: (!regen && root.wbPictures && root.wbPictures.once()) || undefined,
@@ -1174,7 +1185,8 @@
     // submitted (again, with the same key, when the connection drops: the server starts it only once)
     let r = null;
     for (let attempt = 1; attempt <= 7; attempt++) {
-      try { r = await json("POST", API(pid, "/turns"), body); } catch (e) { r = null; }
+      if (!requestStillCurrent()) return;
+      try { r = await json("POST", API(requestedPid, "/turns"), body); } catch (e) { r = null; }
       if (r && !wbTurn.transient(r.status)) break;
       r = null;
       say("Connection lost… trying again (" + attempt + ")");
@@ -1204,19 +1216,19 @@
   // ── wiring ──
   // an unsent question survives a reload (this browser only), per user and project
   function draftKey() { return root.ndComposer && typeof document !== "undefined" ? root.ndComposer.key("wb", document.body.dataset.userId, pid) : ""; }
-  root.wbChatLoad = async function (projectId, chatId) {
-    pid = projectId; chatId = chatId || null; messages = [];
+  root.wbChatLoad = async function (projectId, wantedChat) {
+    const projectSeq = ++chatProjectSeq, openSeq = ++chatOpenSeq;
+    pid = projectId; chatId = null; wantedChat = wantedChat || null; messages = [];
     stopFollowing();
     try {
       const box = $("wb-chat-input");
       if (pid && box && !box.value && root.ndComposer) box.value = root.ndComposer.read(localStorage, draftKey());
     } catch (e) { /* optional */ }
     restoreOpts();
-    if (root.wbImage) root.wbImage.load(pid);
-    if (root.wbStyle) root.wbStyle.load(pid);
     if (!pid) return;
-    const first = await loadList(chatId || undefined);
-    await open(chatId || first);
+    const first = await loadList(wantedChat || undefined, "", pid, projectSeq);
+    if (pid !== projectId || projectSeq !== chatProjectSeq || openSeq !== chatOpenSeq) return;
+    await open(wantedChat || first, pid, projectSeq, openSeq);
   };
   // ── the composer's options stay as the GM set them (WB-42) ──
   // They used to be one-message-only toggles reset after every send. Now they are state: saved in this browser at once and in the project's settings (so they come
@@ -1467,7 +1479,7 @@
     $("wb-chat-search").oninput = (e) => {
       clearTimeout(searchTimer);
       const q = e.target.value.trim();
-      searchTimer = setTimeout(async () => { const cur = chatId; await loadList(q ? undefined : cur, q); if (q) { const first = $("wb-chat-list").value; if (first) await open(+first); } }, 250);
+      searchTimer = setTimeout(async () => { const cur = chatId; const loaded = await loadList(q ? undefined : cur, q); if (loaded === false) return; if (q) { const first = $("wb-chat-list").value; if (first) await open(+first); } }, 250);
     };
     $("wb-chat-list").onchange = (e) => open(e.target.value ? +e.target.value : null);
     $("wb-chat-rename").onclick = async () => {
@@ -1489,6 +1501,7 @@
       if (!chatId || !confirm("Delete this chat?")) return;
       await json("POST", API(pid, "/chats/" + chatId + "/delete"), {});
       const next = await loadList();
+      if (next === false) return;
       await open(next);
     };
   }

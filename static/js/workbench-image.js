@@ -20,7 +20,7 @@
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const tr = (s) => (root.ndI18n && root.ndI18n.t ? root.ndI18n.t(s) : s);
-  let guides = [], pid = 0, wanted = "auto", adding = false;
+  let guides = [], pid = 0, wanted = "auto", adding = false, requestSeq = 0;
 
   // the line under an answer
   api.note = function (pick) {
@@ -83,13 +83,16 @@
     show();
   }
   async function refresh(keep) {
+    const mine = ++requestSeq, p = pid;
     const r = await call("GET").catch(() => null);
-    if (!r || !r.ok) return;
+    if (mine !== requestSeq || p !== pid || !r || !r.ok) return false;
     guides = r.data.guides || [];
     paint(keep);
+    return true;
   }
   const say = (t) => { $("wb-ig-msg").textContent = t; };
-  api.load = function (projectId) { pid = projectId; adding = false; if (pid && $("wb-image-model")) refresh(); };
+  api.load = function (projectId) { pid = projectId; adding = false; return pid && $("wb-image-model") ? refresh() : false; };
+  api.cancel = function () { pid = 0; requestSeq++; adding = false; guides = []; };
 
   function wire() {
     if (!$("wb-ig-pick")) return;
@@ -100,7 +103,9 @@
       const g = adding ? null : current();
       const form = { negative: $("wb-ig-negative").checked };
       FIELDS.forEach((k) => { form[k] = $("wb-ig-" + k).value; });
+      const p = pid;
       const r = await call("POST", "", payload(form, g && g.id)).catch(() => null);
+      if (p !== pid) return;
       if (!r || !r.ok) { say((r && r.data && r.data.detail) || "Could not save the guide."); return; }
       adding = false;
       await refresh(r.data.guide && r.data.guide.id);
@@ -109,7 +114,9 @@
     $("wb-ig-reset").onclick = async () => {
       const g = current();
       if (!g || !root.confirm(tr(g.custom ? "Delete this guide?" : "Put this guide back to the built-in text? Your changes to it are lost."))) return;
+      const p = pid;
       const r = await call("POST", "/" + encodeURIComponent(g.id) + "/reset", {}).catch(() => null);
+      if (p !== pid) return;
       if (!r || !r.ok) { say((r && r.data && r.data.detail) || "Could not reset the guide."); return; }
       if (g.custom && wanted === g.id) { wanted = "auto"; $("wb-image-model").value = "auto"; $("wb-image-model").dispatchEvent(new Event("change")); }
       await refresh(g.custom ? undefined : g.id);
