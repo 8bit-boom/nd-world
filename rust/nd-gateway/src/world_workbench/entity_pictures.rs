@@ -235,6 +235,7 @@ pub(super) async fn look(cfg: &Config, b: &crate::ai::Backend, model: &str, wid:
                     blind = true;
                     (p.state, p.why) = ("blind", BLIND.into());
                 } else {
+                    eprintln!("[pictures] {model}: {} not read: {}", p.url, clean(&why, 240));
                     (p.state, p.why) = ("failed", clean(&why, 160));
                 }
             }

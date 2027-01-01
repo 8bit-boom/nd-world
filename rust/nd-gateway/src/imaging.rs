@@ -105,7 +105,8 @@ pub(crate) fn too_large_for_model(path: &Path) -> bool {
 }
 
 /// (LM-21) A picture as it is sent to a vision model: `(mime, bytes)`, scaled down to at most `max_side` pixels on its long side (upright, whatever its EXIF
-/// says). One that is small enough, or that this build cannot decode (AVIF ...), goes as the file is. None: the file cannot be read, or it is [`too_large_for_model`].
+/// says). One that is small enough, or that this build cannot decode (AVIF ...), goes as the file is, except WebP: llama.cpp (Unsloth Studio) cannot read it, so
+/// it is sent as a lossless PNG. The file itself is never changed. None: the file cannot be read, or it is [`too_large_for_model`].
 pub(crate) fn for_model(path: &Path, max_side: u32) -> Option<(&'static str, Vec<u8>)> {
     if too_large_for_model(path) {
         return None;
@@ -121,12 +122,14 @@ pub(crate) fn for_model(path: &Path, max_side: u32) -> Option<(&'static str, Vec
     Some(scaled(&raw, max_side).unwrap_or((mime, raw)))
 }
 
-/// The smaller copy, when one is needed and can be made
+/// The copy that is sent instead of the file, when one is needed and can be made: smaller, or a PNG of a WebP
 fn scaled(raw: &[u8], max_side: u32) -> Option<(&'static str, Vec<u8>)> {
     use image::ImageDecoder;
     let reader = || image::ImageReader::new(std::io::Cursor::new(raw)).with_guessed_format().ok();
     let (w, h) = reader()?.into_dimensions().ok()?;
-    if w.max(h) <= max_side {
+    let smaller = w.max(h) > max_side;
+    let webp = image::guess_format(raw).is_ok_and(|f| f == image::ImageFormat::WebP);
+    if !smaller && !webp {
         return None;
     }
     let mut decoder = reader()?.into_decoder().ok()?;
@@ -135,8 +138,16 @@ fn scaled(raw: &[u8], max_side: u32) -> Option<(&'static str, Vec<u8>)> {
     if let Some(o) = turned {
         img.apply_orientation(o);
     }
-    let img = img.resize(max_side, max_side, image::imageops::FilterType::Triangle);
+    if smaller {
+        img = img.resize(max_side, max_side, image::imageops::FilterType::Triangle);
+    }
     let mut out = vec![];
+    // a picture that is not made smaller loses nothing more: PNG
+    if !smaller && !img.color().has_alpha() {
+        let img = img.to_rgb8();
+        image::codecs::png::PngEncoder::new(&mut out).write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgb8).ok()?;
+        return Some(("image/png", out));
+    }
     if img.color().has_alpha() {
         let img = img.to_rgba8();
         image::codecs::png::PngEncoder::new(&mut out).write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8).ok()?;
@@ -378,6 +389,19 @@ mod tests {
         assert!(for_model(&path, MODEL_MAP_SIDE).is_none(), "neither decoded nor sent as it is");
         DynamicImage::new_rgb8(2000, 10).save(&path).unwrap();
         assert!(!too_large_for_model(&path) && for_model(&path, MODEL_MAP_SIDE).is_some());
+    }
+
+    #[test]
+    fn a_webp_goes_to_the_model_as_a_lossless_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("portrait.webp");
+        let picture = image::RgbImage::from_fn(64, 48, |x, y| image::Rgb([x as u8, y as u8, 7]));
+        picture.save(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let (mime, bytes) = for_model(&path, MODEL_MAP_SIDE).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(image::load_from_memory(&bytes).unwrap().to_rgb8(), picture, "no pixel changes");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "the file is untouched");
     }
 
     #[test]

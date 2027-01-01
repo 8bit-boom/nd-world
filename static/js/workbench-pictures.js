@@ -7,7 +7,9 @@
   const seen = (p) => p.state === "looked" || p.state === "known";
   // what was looked at first, then what was not
   const sorted = (list) => (list || []).filter(seen).concat((list || []).filter((p) => !seen(p)));
-  const api = { STATE, PLACE, seen, sorted };
+  // why a picture was not read, as the server said it ("" for every other state)
+  const reason = (p) => (p.state === "failed" ? p.why || "" : "");
+  const api = { STATE, PLACE, seen, sorted, reason };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
   root.wbPictures = api;
 
@@ -44,9 +46,10 @@
       const img = own(el("img")); img.src = p.url; img.alt = p.label; img.loading = "lazy"; img.title = p.caption || p.label;
       const what = el("span");
       what.append(el("span", "", PLACE[p.place] || "kept picture"), " ", own(el("b", "", p.entity)), " (", el("span", "", p.how === "tagged" ? "tagged" : "mentioned"), ", ", el("span", "", STATE[p.state] || p.state), ")");
+      if (reason(p)) what.append(": ", el("span", "", reason(p)));
       item.append(img, what);
-      if (p.state !== "blind" && p.state !== "failed") {
-        const b = el("button", "wb-not-this", seen(p) ? "Look again" : "Look at this too"); b.type = "button"; b.onclick = () => look(pid, p, b, say);
+      if (p.state !== "blind") {
+        const b = el("button", "wb-not-this", p.state === "failed" ? "Try again" : seen(p) ? "Look again" : "Look at this too"); b.type = "button"; b.onclick = () => look(pid, p, b, say);
         item.append(b);
       }
       out.append(item);

@@ -11,3 +11,9 @@ test("pictures that were looked at are listed first, and every state has a word"
   ["portrait", "text", "kept", "note"].forEach((s) => assert.ok(p.PLACE[s], s));
   assert.ok(tags.mentionAt("@Ma", 3));
 });
+
+test("a picture that failed says why", () => {
+  assert.strictEqual(p.reason({ state: "failed", why: "the model returned no text" }), "the model returned no text");
+  assert.strictEqual(p.reason({ state: "failed" }), "");
+  assert.strictEqual(p.reason({ state: "limit", why: "limit" }), "");
+});
