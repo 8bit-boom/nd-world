@@ -1,6 +1,20 @@
 {
   "pages": [
     {
+      "id": "text_styles",
+      "paths": ["/text-styles"],
+      "templates": ["text_styles.html"],
+      "title": {"en": "Text styles", "ru": "Стили текста"},
+      "about": {"en": "Turns plain words into marked, strange or ancient lettering, and back.", "ru": "Превращает обычные слова в странное или древнее письмо и обратно."},
+      "items": [
+        {"en": "Type in Your text, pick a preset or a tab, then Copy the result.", "ru": "Впишите текст, выберите стиль или вкладку и скопируйте результат."},
+        {"en": "Re-roll gives another variation at the same strength.", "ru": "«Заново» даёт другой вариант той же силы."},
+        {"en": "Letters and marks survive copy and paste. Effects show only inside this app.", "ru": "Буквы и знаки сохраняются при копировании. Эффекты видны только в этом приложении."},
+        {"who": "edit", "en": "The Text styles button under a field in an editor works on the selected text.", "ru": "Кнопка «Стили текста» под полем в редакторе работает с выделенным текстом."},
+        {"en": "Clean up to plain text restores your words on this device.", "ru": "«Очистить» возвращает ваши слова на этом устройстве."}
+      ]
+    },
+    {
       "id": "home",
       "paths": ["/"],
       "templates": ["index.html", "index_player.html"],

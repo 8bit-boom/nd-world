@@ -173,6 +173,41 @@
     </div>
   </form>
 
+  <h2 id="text-fonts" style="margin-top:2rem">🔤 World fonts</h2>
+  <div class="cf-section" style="background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1rem;margin-bottom:1rem">
+    <p style="color:var(--text-dim);font-size:.85rem;margin-bottom:.75rem">Fonts you can apply to text with [font=Name] or from the Text styles button. WOFF2, WOFF, TTF or OTF, up to 2 MB. Only use fonts whose licence allows it.</p>
+    <form id="nd-font-form" data-world="{{ edit_world.id }}" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
+      <input type="file" name="file" accept=".woff2,.woff,.ttf,.otf" required>
+      <input type="text" name="name" maxlength="40" pattern="[A-Za-z0-9 _\-]*" placeholder="Name (optional)" data-no-textstyles>
+      <button type="submit" class="btn-cancel">Add font</button>
+    </form>
+    <p id="nd-font-note" role="status" style="font-size:.85rem"></p>
+    <ul id="nd-font-list" style="list-style:none;padding:0;margin:0"></ul>
+  </div>
+  <script>
+  (function () {
+    const form = document.getElementById("nd-font-form"), list = document.getElementById("nd-font-list"), note = document.getElementById("nd-font-note");
+    const base = "/worlds/" + form.dataset.world + "/fonts";
+    function draw(d) {
+      list.textContent = "";
+      (d.fonts || []).forEach((f) => {
+        const li = document.createElement("li"), name = document.createElement("code"), rm = document.createElement("button");
+        li.style.cssText = "display:flex;gap:.5rem;align-items:center;margin:.3rem 0";
+        name.textContent = f.name; name.setAttribute("data-i18n-skip", "");
+        rm.type = "button"; rm.className = "btn-cancel"; rm.textContent = "Remove";
+        rm.onclick = () => send(base + "/delete", new URLSearchParams({ name: f.name }));
+        li.append(name, rm); list.append(li);
+      });
+    }
+    function send(url, body) {
+      note.textContent = "";
+      fetch(url, { method: "POST", body, credentials: "same-origin" }).then((r) => r.json().then((d) => { if (r.ok) draw(d); else note.textContent = d.detail || "Failed"; })).catch(() => { note.textContent = "Failed"; });
+    }
+    form.addEventListener("submit", (e) => { e.preventDefault(); send(base, new FormData(form)); form.reset(); });
+    fetch(base, { credentials: "same-origin" }).then((r) => r.json()).then(draw).catch(() => {});
+  })();
+  </script>
+
   {% set edit_theme = edit_world.theme_json|fromjson if edit_world.theme_json else {} %}
   <h2 id="theme" style="margin-top:2rem">🎨 Visual Theme</h2>
   <div class="cf-section" style="background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1rem;margin-bottom:1rem">

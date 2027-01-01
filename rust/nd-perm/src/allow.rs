@@ -19,6 +19,10 @@ pub fn is_player_safe(method: &str, path: &str) -> bool {
     if sw("/characters") || sw("/api/characters/") {
         return true;
     }
+    // the text styles tool and the world's fonts (text_styles.rs answers only for a world the person is in)
+    if method == "GET" && (path == "/text-styles" || path == "/api/text/fonts" || path == "/text/fonts.css" || sw("/text/fonts/")) {
+        return true;
+    }
     if sw("/api/i18n/") {
         return true;
     }

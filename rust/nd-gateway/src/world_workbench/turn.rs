@@ -1163,6 +1163,7 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     if small { contract.push_str(&super::light::tool_text(&asked, cites.iter().any(|c| entity_id_of(c).is_some()))); } else { system.push_str(super::tools::CHAT_TEXT); }
     let primary_text = super::focus::instructions(&cites[..entries_read.min(cites.len())], &report);
     contract.push_str(&primary_text);
+    contract.push_str(effects_note(&req.question));
     contract.push_str(&super::entity_pictures::sent_note(&shown));
     // whether the model may stop and ask the GM questions (the project's setting, the rounds left, "Ask me first"), and whether it may offer inline variants
     // a turn that will write several complete answers does not ask on the way (D4)
@@ -3248,4 +3249,25 @@ pub(super) fn regenerate(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid:
     next.insert("chat_id".into(), json!(row.chat_id));
     next.insert("think".into(), json!(base.level.clone()));
     begin(cfg, db, wid, pid, &next, Begin { text: Some(format!("Rewrite “{label}” with a different take.")), user_extra: None, req: Some(base), parent_id: tid, kind: "regen", no_chat: true, ..Default::default() })
+}
+
+/// The effect tags (docs/TEXT_STYLES.md), told to the model only when the GM asks for such an effect, so no other prompt grows
+pub(super) fn effects_note(asked: &str) -> &'static str {
+    let low = asked.to_lowercase();
+    let wanted = ["zalgo", "glitch", "text effect", "text style", "redact", "flicker", "runic", "залго", "глитч", "эффект текста"].iter().any(|k| low.contains(k));
+    if !wanted { return ""; }
+    "\nTEXT EFFECTS, when asked for: wrap words in [glitch] [whisper] [flicker] [bleed] [runic] [static] [holo] [fae] [eldritch] or [redacted] (closed with [/name]; redacted text is hidden from players). The words inside stay ordinary letters; do not type stacked marks yourself."
+}
+
+#[cfg(test)]
+mod effects_tests {
+    use super::effects_note;
+
+    #[test]
+    fn the_effect_tags_are_told_only_when_asked_for() {
+        assert_eq!(effects_note("Who rules the north gate?"), "");
+        assert_eq!(effects_note("Describe the eldritch god"), "");
+        let note = effects_note("Write the god's warning with a Glitch effect");
+        assert!(note.contains("[glitch]") && note.contains("[redacted]") && note.len() < 400);
+    }
 }

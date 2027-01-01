@@ -131,6 +131,8 @@
         {"en": "Set the name, colours, font and what players may do, then Save changes.", "ru": "Название, цвета, шрифт, права игроков и «Save changes»."},
         {"en": "Links lead to rules, home page, kinds and theme.", "ru": "Отсюда ведут ссылки на правила, главную, виды и тему."},
         {"en": "Create Invite Link lets players join; Revoke stops a link.", "ru": "«Create Invite Link» приглашает игроков, «Revoke» отключает ссылку."},
+        {"en": "World fonts adds a font file that text can use by name. Removing one keeps the file aside.", "ru": "«Шрифты мира» добавляет шрифт, доступный тексту по имени. Удалённый файл сохраняется в стороне."},
+        {"en": "Let stacked marks spill allows heavily marked text to run over the page.", "ru": "«Позволить знакам расползаться» разрешает тексту со знаками выходить на страницу."},
         {"en": "AI instruction files steer every AI answer in this world.", "ru": "Файлы инструкций ИИ влияют на все ответы в этом мире."},
         {"warn": true, "en": "Reset password makes a new temporary one and stops the old one.", "ru": "«Reset password» даёт временный пароль, старый перестаёт работать."},
         {"warn": true, "en": "Clearing two-step auth, removing a member and deleting an instruction file cannot be undone.", "ru": "Снятие двухфакторной защиты, удаление участника или файла необратимы."}

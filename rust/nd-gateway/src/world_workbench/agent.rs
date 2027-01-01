@@ -402,7 +402,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
         Some(db) => {
             let hint = super::create_ctx::kind_hint_of(&db, wid, &goal).unwrap_or_default();
             let brief = if small { super::create_ctx::brief_short } else { super::create_ctx::brief };
-            format!("{system}\n\n{}{}", brief(&db, wid, pid, &hint, &goal, AGENT_BRIEF_TOKENS), super::settings::prefs_text(&super::settings::project_prefs(&db, wid, pid)) + super::style_guide::writing_block(&db, wid, small).as_str())
+            format!("{system}\n\n{}{}", brief(&db, wid, pid, &hint, &goal, AGENT_BRIEF_TOKENS), super::settings::prefs_text(&super::settings::project_prefs(&db, wid, pid)) + super::style_guide::writing_block(&db, wid, small).as_str() + super::turn::effects_note(&goal))
         }
         None => system,
     };

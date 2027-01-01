@@ -80,3 +80,108 @@ test('the world setting lets marks spill, and a reader with effects off gets the
   try { again.prepare('UPDATE worlds SET text_spill = 0').run(); } finally { again.close(); }
   await page.close();
 });
+
+const SAID = 'The old gate is lost forever';
+
+for (const look of [W.LOOKS[0], W.LOOKS[2], W.LOOKS[3]]) {
+  test('the text styles tool: select, preset, apply, undo, clean up: ' + look.name, { skip: pre.skip }, async () => {
+    const page = await W.openLook(browser, gw, look);
+    await page.goto('/entity/901/edit');
+    const body = page.locator('textarea[name=body]');
+    await body.fill('Before. ' + SAID + ' After.');
+    await body.evaluate((e, said) => { const at = e.value.indexOf(said); e.focus(); e.setSelectionRange(at, at + said.length); }, SAID);
+    const button = body.locator('xpath=ancestor::*[contains(@class,"form-group")][1]').locator('.nd-ts-button');
+    await button.first().click();
+    const tool = page.locator('.nd-ts');
+    await tool.waitFor();
+    assert.equal(await tool.locator('.nd-ts-in').inputValue(), SAID, 'works on the selection');
+    await tool.getByRole('button', { name: 'Cyberpunk system glitch' }).click();
+    const made = await tool.locator('.nd-ts-out').inputValue();
+    assert.notEqual(made, SAID);
+    await tool.getByRole('button', { name: '🎲 Re-roll' }).click();
+    const again = await tool.locator('.nd-ts-out').inputValue();
+    assert.notEqual(again, made);
+    await W.shot(page, 'styles-dialog-' + look.name);
+    const box = await tool.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= look.width + 1, 'fits the screen');
+    await tool.getByRole('button', { name: 'Apply', exact: true }).click();
+    assert.equal(await body.inputValue(), 'Before. [glitch]' + again + '[/glitch] After.');
+    // open again on what was made: clean up gives the original back exactly
+    await body.evaluate((e) => { const a = e.value.indexOf('[glitch]'), b = e.value.indexOf('[/glitch]') + 9; e.focus(); e.setSelectionRange(a, b); });
+    await button.first().click();
+    await page.locator('.nd-ts').getByRole('button', { name: 'Clean up to plain text' }).click();
+    assert.equal(await page.locator('.nd-ts-in').inputValue(), SAID);
+    await page.locator('.nd-ts').getByRole('button', { name: 'Apply', exact: true }).waitFor();
+    await page.locator('.nd-ts').getByRole('tab', { name: 'Zalgo' }).click();
+    await page.locator('.nd-ts-in').fill('Moerte');
+    assert.equal(await page.locator('input[aria-label="Zalgo strength"]').inputValue(), '15');
+    const flood = await page.locator('.nd-ts-out').inputValue();
+    assert.ok(flood.length > 20);
+    // pasting marked text into the result reads it back
+    await page.locator('.nd-ts-out').fill(flood);
+    assert.equal(await page.locator('.nd-ts-in').inputValue(), 'Moerte');
+    await W.shot(page, 'styles-zalgo-' + look.name);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.nd-ts').count(), 0);
+    // the name takes letters and marks, no effect tags
+    const name = page.locator('input[name=name]').first();
+    await name.locator('xpath=ancestor::*[contains(@class,"form-group")][1]').locator('.nd-ts-button').click();
+    assert.equal(await page.locator('.nd-ts').getByRole('tab', { name: 'Effects' }).count(), 0);
+    await page.locator('.nd-ts').getByRole('button', { name: 'Gothic / fraktur' }).click();
+    await page.locator('.nd-ts').getByRole('button', { name: 'Apply', exact: true }).click();
+    assert.match(await name.inputValue(), /𝔠|𝔬|𝔩|𝕬|𝖈|𝖔/u);
+    // (the phone's own "Text actions" label asks the interface translator about English, which answers 400: not this tool's)
+    assert.deepEqual(page.__problems.filter((p) => !p.includes('status of 400')), []);
+    await page.close();
+  });
+}
+
+test('the stand-alone page, and the effects on a saved entry', { skip: pre.skip }, async () => {
+  const db = gw.db();
+  try {
+    const body = ['glitch', 'whisper', 'flicker', 'bleed', 'runic', 'static', 'holo', 'fae', 'eldritch'].map((t) => '[' + t + ']' + t + ' words of the gate[/' + t + ']').join('\n\n') + '\n\n[redacted]the mayor did it[/redacted]';
+    db.prepare('UPDATE entities SET body = ? WHERE id = 901').run(body);
+  } finally { db.close(); }
+  for (const look of [W.LOOKS[0], W.LOOKS[2]]) {
+    const page = await W.openLook(browser, gw, look);
+    await page.goto('/text-styles');
+    await page.locator('.nd-ts-in').fill(SAID);
+    for (const preset of ['Lovecraftian / eldritch', 'Signal interference / static', 'Ancient runic', 'Redacted military dossier', 'Holographic']) {
+      await page.getByRole('button', { name: preset }).click();
+      assert.notEqual(await page.locator('.nd-ts-out').inputValue(), SAID, preset);
+    }
+    await page.getByRole('button', { name: 'Lovecraftian / eldritch' }).click();
+    await W.shot(page, 'styles-page-' + look.name);
+    await page.getByRole('tab', { name: 'Symbols' }).click();
+    await page.getByPlaceholder(/Search symbols/).fill('moon');
+    await page.locator('.nd-ts-symbol').first().click();
+    let o = await W.overflow(page);
+    assert.ok(o.scrollWidth <= o.clientWidth + 1, JSON.stringify(o));
+    await page.goto('/entity/901');
+    await page.waitForSelector('.nd-fx-glitch');
+    await page.locator('.nd-redacted').first().click();
+    assert.equal(await page.locator('.nd-redacted.is-open').count(), 1);
+    await W.shot(page, 'styles-effects-' + look.name);
+    await page.locator('#nd-textfx-toggle').click();
+    assert.equal(await page.locator('html').getAttribute('data-textfx'), 'off');
+    await page.locator('#nd-textfx-toggle').click();
+    o = await W.overflow(page);
+    assert.ok(o.scrollWidth <= o.clientWidth + 1, JSON.stringify(o));
+    assert.deepEqual(page.__problems, []);
+    await page.close();
+  }
+});
+
+test('a GM adds a font on the world page and uses it by name', { skip: pre.skip }, async () => {
+  const page = await W.openLook(browser, gw, W.LOOKS[0]);
+  await page.goto('/worlds/1/edit');
+  await page.locator('#nd-font-form input[type=file]').setInputFiles(require('node:path').join(__dirname, '../../../../static/fonts/noto/runic.woff2'));
+  await page.locator('#nd-font-form input[name=name]').fill('Elder Hand');
+  await page.locator('#nd-font-form button').click();
+  await page.locator('#nd-font-list li').waitFor({ timeout: 60000 });
+  const db = gw.db();
+  try { db.prepare('UPDATE entities SET body = ? WHERE id = 901').run('[font=Elder Hand]ᚠᚢᚦᚨ[/font]'); } finally { db.close(); }
+  await page.goto('/entity/901');
+  await page.waitForFunction(async () => { await document.fonts.ready; return Array.from(document.fonts).some((f) => f.family.includes('ndf-Elder Hand') && f.status === 'loaded'); }, null, { timeout: 60000 });
+  await page.close();
+});

@@ -46938,6 +46938,18 @@
   },
   {
    "condition": null,
+   "exact": true,
+   "gm_only": false,
+   "href": "/text-styles",
+   "icon": "𝔄",
+   "id": "text_styles",
+   "label": "Text styles",
+   "player_section": null,
+   "ql_ref": null,
+   "ql_type": null
+  },
+  {
+   "condition": null,
    "exact": false,
    "gm_only": false,
    "href": "/session-log",

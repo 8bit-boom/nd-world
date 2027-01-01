@@ -29,3 +29,59 @@ test('cutting keeps letters whole, and pieces mark what needs help to be shown',
   assert.deepEqual(parts.map((p) => p[1]).filter(Boolean), ['zalgo', 'glyph']);
   assert.equal(parts.map((p) => p[0]).join(''), `The ${zalgo('Old', 5)} one ᚱᚢᚾᛖ ☠`, 'nothing is lost');
 });
+
+const S = require("../../../static/js/nd-text-styles.js");
+
+test("zalgo: a strength of 0 to 50, marks above, through and below, re-rolled by seed, read back exactly", () => {
+  const text = "Moerte, the end. Ünï.";
+  assert.equal(S.zalgo(text, { level: 0, seed: 1 }), text);
+  const a = S.zalgo("Moerte", { level: 15, seed: 1 });
+  assert.notEqual(a, S.zalgo("Moerte", { level: 15, seed: 2 }));
+  assert.equal(a, S.zalgo("Moerte", { level: 15, seed: 1 }));
+  assert.ok(Array.from(S.zalgo("a", { level: 50, seed: 3 })).length <= 102);
+  const only = (opt, list) => Array.from(S.zalgo("abcdefgh", Object.assign({ above: false, middle: false, below: false, seed: 4 }, opt))).filter((c) => !/[a-h]/.test(c)).every((c) => list.includes(c));
+  assert.ok(only({ above: true }, S.ABOVE) && only({ below: true }, S.BELOW) && only({ middle: true }, S.MIDDLE));
+  assert.equal(S.cleanUp(S.zalgo("Moerte, the end.", { level: 30, seed: 5 })), "Moerte, the end.");
+  assert.equal(S.cleanUp("café naïve Łódź"), "café naïve Łódź");
+});
+
+test("letter styles are read back by clean up", () => {
+  for (const name of ["Fraktur", "Bold fraktur", "Script", "Double-struck", "Monospace", "Fullwidth", "Circled", "Sans"]) {
+    const made = S.STYLES[name]("Hello World");
+    assert.notEqual(made, "Hello World", name);
+    assert.equal(S.cleanUp(made), "Hello World", name);
+  }
+  assert.equal(S.STYLES["Upside down"]("ab"), "qɐ");
+  assert.ok(S.STYLES["Squared"]("ab").startsWith("🄰"));
+});
+
+test("every preset: repeatable, stronger with strength, and honest about what can be read back", () => {
+  const text = "The signal from the old gate is lost forever tonight";
+  assert.equal(S.PRESETS.length, 10);
+  for (const p of S.PRESETS) {
+    const out = S.preset(p.id, text, { strength: 60, seed: 9 });
+    assert.equal(out, S.preset(p.id, text, { strength: 60, seed: 9 }), p.id);
+    assert.notEqual(out, text, p.id);
+    S.preset(p.id, text, { strength: 100, seed: 2 });
+    if (!p.lossy) assert.ok(S.cleanUp(out).includes("signal"), p.id + ": " + S.cleanUp(out));
+  }
+  assert.equal(S.withFx("x", "glitch"), "[glitch]x[/glitch]");
+  assert.equal(S.cleanUp("[glitch]the gate[/glitch]"), "the gate");
+});
+
+test("the original of what the tool wrote comes back exactly, whatever was done to it", () => {
+  const store = {};
+  global.localStorage = { getItem: (k) => store[k] || null, setItem: (k, v) => { store[k] = v; } };
+  const original = "Seal the İron Gate — at 7:00!";
+  const made = S.preset("glitch", original, { strength: 100, seed: 1 });
+  S.remember(made, original);
+  assert.equal(S.originalOf(made), original);
+  assert.equal(S.originalOf("something else"), null);
+  delete global.localStorage;
+});
+
+test("symbols are found by what they are called", () => {
+  assert.ok(S.findSymbols("moon").some((s) => s.ch === "☽"));
+  assert.ok(S.findSymbols("rune ice").some((s) => s.ch === "ᛁ"));
+  assert.equal(S.findSymbols("zzz").length, 0);
+});

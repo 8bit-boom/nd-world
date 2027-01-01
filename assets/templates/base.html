@@ -40,7 +40,7 @@
   <link rel="stylesheet" href="/static/style.css?v={{ asset_v('style.css') }}"/>
   {# unusual text and text effects (docs/TEXT_STYLES.md): containment, fallback fonts, reader's switch #}
   <link rel="stylesheet" href="/static/css/nd-text.css?v={{ asset_v('css/nd-text.css') }}"/>
-  <script src="/static/js/nd-text.js?v={{ asset_v('js/nd-text.js') }}" defer></script>
+  <script src="/static/js/nd-text.js?v={{ asset_v('js/nd-text.js') }}" data-styles-v="{{ asset_v('js/nd-text-styles.js') }}" defer></script>
   <script src="/static/js/quick-access.js?v={{ asset_v('js/quick-access.js') }}" defer></script>
   <script src="/static/js/nd-modal.js?v={{ asset_v('js/nd-modal.js') }}" defer></script>
   <link rel="stylesheet" href="/static/nd-hint.css?v={{ asset_v('nd-hint.css') }}"/>

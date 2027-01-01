@@ -56,6 +56,7 @@ pub mod sheets;
 pub mod retrieval;
 pub mod ai;
 pub mod world_workbench;
+pub mod text_styles;
 pub mod textfold;
 pub mod i18n;
 pub mod translate;
@@ -453,6 +454,15 @@ async fn handle_inner(State(app): State<App>, req: Request<Body>) -> Response {
         return translate::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {
             axum::http::Response::builder().status(axum::http::StatusCode::NOT_IMPLEMENTED).body(axum::body::Body::empty()).unwrap()
         });
+    }
+    if let Some(route) = text_styles::parse(req.method(), req.uri().path()) {
+        if app.cfg.rust_routes.iter().any(|r| r == "pages") {
+            let path = req.uri().path().to_string();
+            return text_styles::serve(app.cfg.clone(), app.pages.clone(), route, req).await.unwrap_or_else(|| {
+                eprintln!("nd-gateway: {path}: no answer");
+                ai_more::detail(axum::http::StatusCode::SERVICE_UNAVAILABLE, "Try again")
+            });
+        }
     }
     if i18n::handles(req.method(), req.uri().path()) {
         return i18n::serve(app.cfg.clone(), req).await.unwrap_or_else(|| {

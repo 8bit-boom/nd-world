@@ -178,13 +178,46 @@
     if (el) { e.preventDefault(); reveal(el); }
   });
 
+  // the Text styles tool (nd-text-styles.js), fetched only when someone opens it
+  const stylesVersion = (typeof document !== "undefined" && document.currentScript && document.currentScript.dataset.stylesV) || "";
+  let tool = null;
+  function styles() {
+    if (root.ndTextStyles && root.ndTextStyles.open) return Promise.resolve(root.ndTextStyles);
+    if (!tool) tool = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "/static/js/nd-text-styles.js" + (stylesVersion ? "?v=" + stylesVersion : "");
+      s.onload = () => resolve(root.ndTextStyles);
+      s.onerror = () => { tool = null; reject(new Error("text styles")); };
+      document.head.appendChild(s);
+    });
+    return tool;
+  }
+  api.open = (field) => styles().then((t) => t.open(field));
+  // names, summaries and Markdown fields of the editors get the button (or any field marked data-textstyles)
+  const FIELDS = "textarea[data-fmt], textarea[data-fmt-gmonly], textarea[name=body], textarea[name=description], input[name=name][type=text], input[name=name]:not([type]), input[name=summary], textarea[name=summary], [data-textstyles]";
+  function buttons(node) {
+    if (!document.body || document.body.getAttribute("data-can-edit") !== "1" || node.nodeType !== 1) return;
+    const found = node.matches(FIELDS) ? [node] : [];
+    found.push(...node.querySelectorAll(FIELDS));
+    for (const f of found) {
+      if (f.dataset.ndStyles || f.disabled || f.readOnly || f.closest(".nd-ts, [data-no-textstyles]")) continue;
+      f.dataset.ndStyles = "1";
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "nd-ts-button"; b.textContent = "𝔄 Text styles";
+      b.addEventListener("click", () => api.open(f));
+      // after the field's label row, so a flex row of inputs is not squeezed
+      (f.closest(".form-group") || f.parentNode).appendChild(b);
+    }
+  }
+
   function start() {
     document.title = plain(document.title);
     scan(document.body);
+    buttons(document.body);
     new MutationObserver((muts) => {
       for (const m of muts) {
         if (m.type === "characterData") wrapNode(m.target);
-        else m.addedNodes.forEach(scan);
+        else m.addedNodes.forEach((n) => { scan(n); buttons(n); });
       }
     }).observe(document.body, { childList: true, subtree: true, characterData: true });
     new MutationObserver(() => { const t = plain(document.title); if (t !== document.title) document.title = t; })

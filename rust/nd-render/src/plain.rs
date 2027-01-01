@@ -12,7 +12,7 @@ pub const FLOOD_DIACRITICS: usize = 3;
 pub const FLOOD_MARKS: usize = 5;
 
 /// The effect tags of Markdown fields (`[glitch]…[/glitch]`); `redacted`, `font=…` and `color=…` are handled by their own renderers.
-pub const FX_TAGS: [&str; 7] = ["glitch", "whisper", "flicker", "bleed", "runic", "redacted", "spill"];
+pub const FX_TAGS: [&str; 11] = ["glitch", "whisper", "flicker", "bleed", "runic", "redacted", "spill", "static", "holo", "fae", "eldritch"];
 
 /// The combining marks text generators pile up: the "Combining Diacritical Marks" blocks, Cyrillic's and the symbol ones.
 pub fn is_diacritic(c: char) -> bool {

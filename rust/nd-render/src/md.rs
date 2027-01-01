@@ -217,7 +217,8 @@ fn apply_inline_styles(html: &str) -> String {
     h.into_owned()
 }
 
-/// The effect tags (docs/TEXT_STYLES.md): `[glitch]` `[whisper]` `[flicker]` `[bleed]` `[runic]` `[spill]` `[redacted]` and `[font=Name]`.
+/// The effect tags (docs/TEXT_STYLES.md): `[glitch]` `[whisper]` `[flicker]` `[bleed]` `[runic]` `[static]` `[holo]` `[fae]` `[eldritch]`
+/// `[spill]` `[redacted]` and `[font=Name]`.
 /// They become classed elements that CSS draws; the text inside stays as written. Nothing from a tag reaches the HTML but a fixed class
 /// and a font name of letters, digits, spaces, `_` and `-`.
 pub fn apply_fx(html: &str) -> String {
@@ -232,6 +233,10 @@ pub fn apply_fx(html: &str) -> String {
         ("flicker", re!(r"(?si)\[flicker\](.*?)\[/flicker\]")),
         ("bleed", re!(r"(?si)\[bleed\](.*?)\[/bleed\]")),
         ("runic", re!(r"(?si)\[runic\](.*?)\[/runic\]")),
+        ("static", re!(r"(?si)\[static\](.*?)\[/static\]")),
+        ("holo", re!(r"(?si)\[holo\](.*?)\[/holo\]")),
+        ("fae", re!(r"(?si)\[fae\](.*?)\[/fae\]")),
+        ("eldritch", re!(r"(?si)\[eldritch\](.*?)\[/eldritch\]")),
         ("spill", re!(r"(?si)\[spill\](.*?)\[/spill\]")),
     ] {
         h = rx
