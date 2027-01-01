@@ -46,6 +46,7 @@ mod entity_run;
 mod entity_steps;
 mod entity_ideas;
 mod world_fit;
+mod thin;
 pub(crate) mod ask;
 mod ask_first;
 pub(crate) mod docs;
@@ -121,6 +122,8 @@ enum Route {
     CancelJob(i64, i64),
     AnswerJob(i64, i64, bool),
     RestartJob(i64, i64),
+    Thin(i64),
+    ThinStart(i64),
     ListMedia(i64),
     ListChats(i64),
     GetChat(i64, i64),
@@ -282,6 +285,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "drafts", "from-text"]) => Some(Route::DraftsFromText(num(pid)?)),
         ("POST", [pid, "suggest"]) => Some(Route::Suggest(num(pid)?)),
         ("POST", [pid, "batch"]) => Some(Route::BatchStart(num(pid)?)),
+        ("GET", [pid, "thin"]) => Some(Route::Thin(num(pid)?)),
+        ("POST", [pid, "thin"]) => Some(Route::ThinStart(num(pid)?)),
         ("POST", [pid, "changes", cid, "check"]) => Some(Route::CheckChange(num(pid)?, num(cid)?)),
         ("POST", [pid, "render-md"]) => Some(Route::RenderMd(num(pid)?)),
         ("POST", [pid, "long-text"]) => Some(Route::LongStart(num(pid)?)),
@@ -3506,7 +3511,7 @@ fn blocking(
                 let (clean_payload, found) = drafts::normalize_entity(&db, wid, pid, &payload, action == "create");
                 payload = clean_payload;
                 // what the review remembers about where the draft came from survives an edit (WB-24 batch)
-                let kept_batch: Vec<(&str, Value)> = ["batch", "batch_k", "retargeted", "merge_left", "put"].into_iter().filter_map(|k| checks.get(k).map(|v| (k, v.clone()))).collect();
+                let kept_batch: Vec<(&str, Value)> = ["batch", "batch_k", "retargeted", "merge_left", "put", "fill"].into_iter().filter_map(|k| checks.get(k).map(|v| (k, v.clone()))).collect();
                 checks = found.as_object().cloned().unwrap_or_default();
                 for (k, v) in kept_batch { checks.insert(k.into(), v); }
                 // (WB-26) the local lore hints are about the new text, and the draft's own old text is not "the world"; a model check (lore_check) was about the old text, so it is gone
@@ -3654,6 +3659,15 @@ fn blocking(
             let (status, mut body) = longtext::start(cfg, &db, wid, pid, &input, &crate::i18n::page_code(headers));
             if status == 200 { body["jobs"] = list_jobs(&db, wid, pid)["jobs"].clone(); }
             reply(StatusCode::from_u16(status).unwrap_or(StatusCode::OK), &body)
+        }
+        Route::Thin(pid) | Route::ThinStart(pid) if !project_exists(&db, wid, pid) => detail(StatusCode::NOT_FOUND, "No such project in this world"),
+        Route::Thin(pid) => reply(StatusCode::OK, &thin::list(cfg, &db, wid, pid)),
+        Route::ThinStart(pid) => {
+            let (status, mut body) = thin::start(cfg, &db, wid, pid, &input, &crate::i18n::page_code(headers));
+            if status == 200 {
+                body["jobs"] = list_jobs(&db, wid, pid)["jobs"].clone();
+            }
+            reply(StatusCode::from_u16(status).unwrap_or(StatusCode::CONFLICT), &body)
         }
         Route::BatchStart(pid) => {
             if !project_exists(&db, wid, pid) {
@@ -3919,6 +3933,8 @@ fn blocking(
             reply(StatusCode::OK, &json!({"ok": true, "job_id": jid}))
         }
         Route::CancelJob(pid, jid) => {
+            // pictures a fill job is looking at are skipped at once
+            thin::request_stop(&cfg.db_path, &db, wid, pid, jid);
             let _ = db.execute("UPDATE ai_asks SET status='cancelled' WHERE job_id=?1 AND status='waiting'", params![jid]);
             if let Ok(result_text) = db.query_row(
                 "SELECT result_json FROM ai_project_jobs WHERE id=?1 AND project_id=?2 AND world_id=?3",
@@ -3949,6 +3965,12 @@ fn blocking(
             let playbook_of = db.query_row("SELECT playbook FROM ai_project_jobs WHERE id=?1 AND project_id=?2 AND world_id=?3", params![jid, pid, wid], |r| r.get::<_, String>(0)).optional().ok().flatten();
             if playbook_of.as_deref() == Some(longtext::PLAYBOOK) {
                 return match longtext::resume(cfg, &db, wid, pid, jid) {
+                    Ok(()) => reply(StatusCode::OK, &list_jobs(&db, wid, pid)),
+                    Err((status, why)) => detail(StatusCode::from_u16(status).unwrap_or(StatusCode::CONFLICT), &why),
+                };
+            }
+            if playbook_of.as_deref() == Some(thin::PLAYBOOK) {
+                return match thin::resume(cfg, &db, wid, pid, jid) {
                     Ok(()) => reply(StatusCode::OK, &list_jobs(&db, wid, pid)),
                     Err((status, why)) => detail(StatusCode::from_u16(status).unwrap_or(StatusCode::CONFLICT), &why),
                 };

@@ -92,6 +92,7 @@
           {"en": "“Ideas for it” offers names, connections, hooks and checks. Nothing is taken until you press its button.", "ru": "«Ideas for it» предлагает имена, связи, зацепки и проверки. Берётся только то, что вы нажали."},
           {"en": "The AI fills only empty fields. For a field with text it makes a suggestion: use it, add it below or dismiss it.", "ru": "ИИ заполняет только пустые поля. Где есть текст, он лишь предлагает: взять, добавить ниже или отклонить."},
           {"en": "Drafts save as you type and wait in the list. The preview can also show what a player would see.", "ru": "Черновики сохраняются по мере ввода и ждут в списке. Предпросмотр умеет показать вид для игрока."},
+          {"en": "“Fill thin entries” lists entries that say little. Tick some: each gets a change to check. Old text stays.", "ru": "«Fill thin entries» показывает скудные записи. Отметьте их: появятся изменения на проверку. Старый текст остаётся."},
           {"warn": true, "en": "Deleting a draft cannot be undone. Entities already made are not touched.", "ru": "Удаление черновика не отменить. Уже созданные записи не меняются."},
           {"warn": true, "en": "Undo after Create deletes the new entity. It works until something is changed or linked to it.", "ru": "«Undo» удаляет новую запись. Работает, пока её не изменили и не связали с другими."}
         ]},

@@ -137,7 +137,9 @@ fn read_entry(db: &Connection, wid: i64, id: i64, how: &'static str, w: &Want, w
         parts.push(format!("Stat block{}:\n{}", stats.name(db, tpl).map(|t| format!(" ({t})")).unwrap_or_default(), open(fields)));
     }
     let list = |sql: &str| -> Vec<String> {
-        db.prepare(sql).and_then(|mut s| s.query_map(params![id, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map(|it| it.flatten()
+        // a step that writes public text is not told the names of entries players cannot see
+        let sql = if w.open_only { sql.replace(" ORDER BY", " AND COALESCE(e.visible_to_players,1)=1 ORDER BY") } else { sql.to_string() };
+        db.prepare(&sql).and_then(|mut s| s.query_map(params![id, wid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map(|it| it.flatten()
             .map(|(rel, n, k)| if rel.trim().is_empty() { format!("- {n} ({k})") } else { format!("- {}: {n} ({k})", rel.trim()) }).collect())).unwrap_or_default()
     };
     let mut links = list("SELECT COALESCE(r.relation,''), e.name, e.kind FROM entity_relations r JOIN entities e ON e.id=r.target_id AND e.world_id=?2 WHERE r.source_id=?1 AND r.world_id=?2 ORDER BY r.id LIMIT 40");

@@ -536,6 +536,7 @@ let _jobPoll = null;
 function _jobLine(job) {
   const r = job.result || {};
   if ((job.playbook === 'create_batch' || job.playbook === 'long_text') && window.wbBatch) return [job.playbook === 'long_text' ? 'long text' : 'batch', (r.goal || '').slice(0, 80), window.wbBatch.progressLine(job)].filter(Boolean).join(' · ');
+  if (job.playbook === 'fill_thin' && window.wbThin) return [r.goal, window.wbThin.progressLine(job)].filter(Boolean).join(' · ');
   const bits = [job.waiting_for_chat ? 'waiting for the chat' : job.status, job.playbook === 'agent' ? 'agent' : job.playbook === 'deep_audit' ? 'deep audit' : job.playbook === 'media_read' ? 'media read' : job.playbook];
   if (job.result && job.result.think && job.result.think !== 'off') bits.push('🧠 ' + job.result.think);
   if (r.goal) bits.push(r.goal.slice(0, 90));
@@ -549,6 +550,7 @@ function _jobDetails(job) {
   box.style.cssText = 'margin:.2rem 0 .3rem 1rem;padding-left:.5rem;border-left:2px solid var(--border);font-size:.74rem;color:var(--text-dim)';
   const add = (t) => { const d = document.createElement('div'); d.textContent = t; box.appendChild(d); };
   if (job.error) add('Error: ' + job.error);
+  if (job.playbook === 'fill_thin' && window.wbThin) { window.wbThin.itemLines(job).forEach(add); return box; }
   if ((job.playbook === 'create_batch' || job.playbook === 'long_text') && window.wbBatch) { window.wbBatch.itemLines(job).forEach(add); if (!box.childNodes.length) add('No items yet.'); return box; }
   if (r.goal && job.playbook !== 'agent') add('Goal: ' + r.goal);
   if (r.text) {
@@ -636,6 +638,8 @@ async function loadProjectJobs(pid) {
       }
       if (job.playbook === 'create_batch' || job.playbook === 'long_text') {
         if (window.wbBatch && window.wbBatch.canContinue(job)) btn('Continue', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
+      } else if (job.playbook === 'fill_thin') {
+        if (window.wbThin && window.wbThin.canContinue(job)) btn('Continue', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
       } else if ((job.status === 'cancelled' || job.status === 'error') && !['agent', 'deep_audit', 'media_read', 'entity_step'].includes(job.playbook)) {
         btn('Restart', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
       }

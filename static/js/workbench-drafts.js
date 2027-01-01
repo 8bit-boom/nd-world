@@ -149,6 +149,7 @@
       badges.push({ key: "visibility", tone: "warn", text: payload.visible_to_players ? "Players will see it" : "Will be hidden from players" });
     }
     if (checks.retargeted) badges.push({ key: "merge", tone: "info", text: "Merge (" + (checks.retargeted.strategy || "fill") + ")" });
+    if (checks.fill) badges.push({ key: "filled", tone: "info", text: "Filled by AI" });
     if (checks.edited) badges.push({ key: "edited", tone: "info", text: "Edited" });
     const dupes = (checks.dupes || []).map((d) => ({
       id: d.id || 0, changeId: d.change_id || 0, name: d.name || "", kind: d.kind || "", how: d.how || "similar",

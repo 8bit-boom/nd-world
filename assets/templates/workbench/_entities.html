@@ -11,6 +11,30 @@
       <div class="wb-ent-found" id="wb-ent-pick-found"></div>
     </div>
     <p class="wb-ent-msg" id="wb-ent-start-msg" role="status"></p>
+    <details class="wb-opts" id="wb-thin">
+      <summary>Fill thin entries <span class="wb-opts-state" id="wb-thin-count" data-i18n-skip></span></summary>
+      <div class="wb-ig-body">
+        <p class="wb-sub">Entries that say little. Tick them and what to fill; each gets a change to check in Drafts &amp; Changes. Nothing is changed until you apply it.</p>
+        <div class="wb-thin-fields" role="group" aria-label="What to fill">
+          <label class="wb-ent-check"><input type="checkbox" data-thin-field="summary" checked> Summary</label>
+          <label class="wb-ent-check"><input type="checkbox" data-thin-field="body" checked> Description</label>
+          <label class="wb-ent-check"><input type="checkbox" data-thin-field="tags" checked> Tags</label>
+          <label class="wb-ent-check"><input type="checkbox" data-thin-field="links" checked> Connections</label>
+          <label class="wb-ent-check"><input type="checkbox" data-thin-field="unnamed"> Rewrite a summary that does not name its entry</label>
+        </div>
+        <ul class="wb-ent-rows" id="wb-thin-list"></ul>
+        <div class="wb-ent-actions">
+          <button type="button" class="new-chat-btn" id="wb-thin-more" hidden>Show more</button>
+          <button type="button" class="save-chat-btn wb-ent-primary" id="wb-thin-start" disabled>Fill ticked entries</button>
+          <button type="button" class="new-chat-btn" id="wb-thin-stop" hidden>Stop</button>
+          <button type="button" class="new-chat-btn" id="wb-thin-resume" hidden>Continue</button>
+        </div>
+        <p class="wb-writer" id="wb-thin-writer" hidden></p>
+        <p class="wb-ent-msg" id="wb-thin-msg" role="status" aria-live="polite"></p>
+        <p class="wb-sub" id="wb-thin-progress" role="status" aria-live="polite" data-i18n-skip></p>
+        <ul class="wb-ent-warnings" id="wb-thin-items"></ul>
+      </div>
+    </details>
     <h3>In progress</h3>
     <ul class="wb-ent-rows" id="wb-ent-list"></ul>
     <h3>Made here</h3>
@@ -186,6 +210,7 @@
             <ul class="wb-ent-rows" id="wb-ent-relations"></ul>
             <input type="search" id="wb-ent-search" class="wb-input" placeholder="Find an entity to connect…" autocomplete="off">
             <div class="wb-ent-found" id="wb-ent-found"></div>
+            <div id="wb-ent-also" hidden></div>
           </div>
           <div class="wb-ent-field" data-field="gm_note">
             <label for="wb-ent-gm-note">GM note</label>

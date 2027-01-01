@@ -138,3 +138,15 @@ Run each with Qwen3.5 9B and with Inkling 2 Mini.
 | P3 | A 12 MB photo of a handout: it is read; the file on disk is unchanged | | | |
 | P4 | Large model, 32k window: the answer uses a detail only visible in the picture | | | |
 | P5 | Skip while it looks: the answer comes without waiting | | | |
+
+## Fill thin entries (docs/WORKBENCH_TOOLS.md)
+
+Use a restored copy of a world, never the live one.
+
+| # | Check | Qwen3.5 9B | Inkling 2 Mini | Note |
+|---|---|---|---|---|
+| F1 | Fill an entry that others mention: every added fact is in one of them | | | |
+| F2 | Fill an entry nothing is known about: the parts stay empty, nothing is invented | | | |
+| F3 | Russian entry with no language chosen: the new text is Russian, names unchanged | | | |
+| F4 | Name fix: the new summary names the entry and keeps its meaning | | | |
+| F5 | "Write it now" with a person not yet in the world: the name is offered under Connections | | | |

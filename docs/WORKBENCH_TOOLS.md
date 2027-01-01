@@ -275,6 +275,25 @@ Added functions: `d(sides)`, `roll("4d6kh3")` (a map with `total` and `detail`),
   model known to be large (its name or profile says more than 12B, or "small model" is switched off); a model of unknown size is not sent requests nobody asked
   for. It waits for the chat, blocks nothing and only adds its result to the draft's card.
 
+## Fill thin entries (pass 5, `world_workbench/thin.rs`)
+
+Entities tab → **Fill thin entries** lists entries that say too little, counted without a model: no summary, a description under 40 words, no tags, no
+connection or link, or a summary that never uses the entry's name or other names (`GET /api/ai/projects/{pid}/thin`, GM only; the Campaign Summary is left out).
+
+Tick up to 10 entries and what to fill. The job (`POST …/thin {entries, fields, output_language?}`, playbook `fill_thin`, fields `summary`, `body`, `tags`,
+`links`, `unnamed`) asks the import model once per entry, waits for the chat, and can be stopped and continued; one runs per project, and a server restart marks
+it interrupted. It only makes **update drafts** for Drafts & Changes, whatever auto-apply says:
+
+- Only what is ticked and still missing is filled. A description is added after the one there is, tags and connections are added, visibility and names never change.
+  Only the ticked name fix replaces a summary, and only with one that does name the entry.
+- The model reads the entry, the entries it names or is connected to, up to 4 that mention it, and their pictures (as "Look at pictures" says). Hidden blocks,
+  hidden entries and hidden pictures are left out, because players may see the result. It is told to use only these and leave a part empty when they do not say.
+- The draft's card is marked **Filled by AI**, names the filled parts, the names it could not connect, and a language that differs from the entry's own. The
+  entry's own language is used when none is chosen.
+
+**Also make a draft.** When the Entities tab's writing connects an entry to a name the world does not have, the name is offered under Connections. The button makes
+a draft with that name only; the connection is made when both entries exist, in either order (for an entry being edited, a second draft adds the connection).
+
 ## The Entities tab (docs/ENTITIES_TAB_PLAN.md, passes 1 to 4)
 
 Workbench → **Entities** makes one entity at a time, filled in by hand or with the AI's help. A draft is kept on the server

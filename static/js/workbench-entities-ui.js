@@ -183,6 +183,7 @@
     const changed = queue.merge(fresh);
     if (changed.length) { fill(changed); schedulePreview(0); }
     else drawWarnings();
+    drawAlso();
     editor.draw();
     drawIssues(); drawBar();
     ai.draw();
@@ -291,6 +292,26 @@
       list.appendChild(li);
     });
   }
+  // names the writing connects to that the world does not have: each can get a draft of its own
+  function drawAlso() {
+    const box = $("wb-ent-also");
+    const list = (draft && draft.ideas && draft.ideas.also) || [];
+    box.hidden = !list.length;
+    box.replaceChildren();
+    const act = async (body) => {
+      const r = await call("POST", "/entity-drafts/" + draft.id + "/idea", body);
+      if (!r.ok) { $("wb-ent-saved").textContent = t(r.data.detail || "Could not do that"); return; }
+      adopt(r.data.draft);
+      if (typeof root.loadProjectChanges === "function") root.loadProjectChanges(pid);
+    };
+    list.forEach((a) => {
+      const li = el("div", "wb-ent-row");
+      const name = own(el("span", "", a.name + (a.type ? " (" + a.type + ")" : "")));
+      if (a.drafted) li.append(name, el("span", "wb-sub", t("Draft made: connected when both exist.")));
+      else li.append(name, btn("Also make a draft", () => act({ action: "also", index: a.i })), btn("Dismiss", () => act({ action: "dismiss", to: "also", index: a.i })));
+      box.appendChild(li);
+    });
+  }
   async function search() {
     const q = $("wb-ent-search").value.trim();
     const box = $("wb-ent-found");
@@ -331,6 +352,7 @@
     else if (want("subtype")) drawSubtype();
     if (want("kind") || want("template_id") || want("fields")) drawTemplate();
     if (want("relations")) drawRelations();
+    drawAlso();
     if (editor) editor.draw();
     if (ai) ai.draw(true);
     const folders = $("wb-ent-folders");
@@ -576,6 +598,7 @@
   // a project was chosen: its drafts, and the one that was open when the page was last here
   function load(id) {
     wire();
+    if (root.wbThin) root.wbThin.load(id);
     if (id === pid) { ready = ready.then(refresh); return ready; }
     leave();
     pid = id;

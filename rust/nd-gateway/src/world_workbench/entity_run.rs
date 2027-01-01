@@ -680,6 +680,7 @@ fn apply_facts(db: &Connection, wid: i64, d: &mut Draft, written: &steps::Writte
     if !tags.is_empty() {
         fill_or_offer(d, "tags", json!(tags.join(", ")), false, "");
     }
+    super::entity_ideas::note_unknown(db, wid, d, facts.get("relations").unwrap_or(&Value::Null));
     if steps::is_empty(&d.value("relations")) {
         let links = steps::relations_of(db, wid, facts.get("relations").unwrap_or(&Value::Null));
         if !links.is_empty() {

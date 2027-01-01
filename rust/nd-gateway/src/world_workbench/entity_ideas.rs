@@ -204,8 +204,80 @@ fn checked_text(d: &Draft) -> String {
     format!("Name: {}\nKind: {}\nSummary: {}\n{}", d.text("name"), d.text("kind"), d.text("summary"), d.text("body"))
 }
 
-/// `{kind, names, links, hooks, conflicts, check, dismissed, made}` for the cards
-pub(super) fn view(db: &Connection, wid: i64, _pid: i64, d: &Draft) -> Value {
+// ── (Pass 5) names the writing connects to that the world does not have yet ──────────────────────────────────────────
+
+/// At most this many are offered
+const ALSO_MOST: usize = 4;
+
+fn in_world(db: &Connection, wid: i64, name: &str) -> bool {
+    drafts::resolve_name(&dupes::existing_of(db, wid), name).is_some()
+}
+
+/// The draft of `change` still there: waiting, or applied
+fn live_draft(db: &Connection, wid: i64, pid: i64, change: i64) -> Option<String> {
+    db.query_row("SELECT status FROM ai_project_changes WHERE id=?1 AND world_id=?2 AND project_id=?3 AND status IN ('draft','error','applied')", params![change, wid, pid], |r| r.get(0)).ok()
+}
+
+/// Keep the unknown names of what was just written (`found`: `[{to, type}]`); the ones that already have a draft stay
+pub(super) fn note_unknown(db: &Connection, wid: i64, d: &mut Draft, found: &Value) {
+    let own = d.text("name").trim().to_lowercase();
+    let mut all: Vec<Value> = d.ideas.get("also").and_then(Value::as_array).into_iter().flatten().filter(|a| a.get("change").is_some()).cloned().collect();
+    let mut offered = 0;
+    for r in found.as_array().into_iter().flatten() {
+        let name = proposal::one_line(r["to"].as_str().unwrap_or(""), drafts::MAX_NAME);
+        let low = name.to_lowercase();
+        if name.is_empty() || low == own || offered == ALSO_MOST || in_world(db, wid, &name) || all.iter().any(|a| a["name"].as_str().is_some_and(|n| n.to_lowercase() == low)) {
+            continue;
+        }
+        offered += 1;
+        all.push(json!({"name": name, "type": proposal::one_line(r["type"].as_str().unwrap_or(""), 64)}));
+    }
+    d.ideas.insert("also".into(), Value::Array(all));
+}
+
+/// `[{i, name, type, drafted}]`: what "Also make a draft for …" offers
+fn also_view(db: &Connection, wid: i64, pid: i64, d: &Draft) -> Vec<Value> {
+    d.ideas.get("also").and_then(Value::as_array).into_iter().flatten().enumerate().filter_map(|(i, a)| {
+        let name = a["name"].as_str()?;
+        let status = a["change"].as_i64().and_then(|c| live_draft(db, wid, pid, c));
+        // one the world has meanwhile is connected like any other
+        if status.as_deref() == Some("applied") || (status.is_none() && in_world(db, wid, name)) {
+            return None;
+        }
+        Some(json!({"i": i, "name": name, "type": a["type"], "drafted": status.is_some()}))
+    }).collect()
+}
+
+/// The connections a new entry gets to the drafts made from it: by name, so they are made when both are applied (sets.rs)
+pub(super) fn also_relations(db: &Connection, wid: i64, pid: i64, d: &Draft) -> Vec<Value> {
+    d.ideas.get("also").and_then(Value::as_array).into_iter().flatten()
+        .filter(|a| a["change"].as_i64().is_some_and(|c| live_draft(db, wid, pid, c).is_some()))
+        .map(|a| json!({"to": a["name"], "type": a["type"]})).collect()
+}
+
+/// "Also make a draft for X": a name-only entry in Drafts & Changes. A saved entry being edited also gets an update draft that connects it.
+fn draft_also(db: &Connection, wid: i64, pid: i64, d: &mut Draft, i: usize) -> Result<(), (StatusCode, String)> {
+    let item = d.ideas.get("also").and_then(Value::as_array).and_then(|a| a.get(i)).filter(|a| a.is_object()).cloned().ok_or((StatusCode::NOT_FOUND, "That suggestion is gone".to_string()))?;
+    if item["change"].as_i64().and_then(|c| live_draft(db, wid, pid, c)).is_some() {
+        return Ok(());
+    }
+    let name = item["name"].as_str().unwrap_or("").to_string();
+    let op = format!("also-{}-{i}-{}", d.id, super::now_secs());
+    let stage = |body: Value| super::stage_change_in(db, wid, pid, &body).map_err(|(c, m)| (c, m.to_string()));
+    stage(json!({"kind": "entity", "action": "create", "title": format!("Create {name}"), "operation_id": op, "payload": {"name": name}}))?;
+    let cid: i64 = db.query_row("SELECT id FROM ai_project_changes WHERE project_id=?1 AND world_id=?2 AND operation_id=?3", params![pid, wid, op], |r| r.get(0)).map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "The draft was not saved".to_string()))?;
+    if d.target > 0 {
+        let link = format!("{op}-link");
+        stage(json!({"kind": "entity", "action": "update", "ref": d.target.to_string(), "title": format!("Connect {name}"), "operation_id": link, "payload": {"relations": [{"to": name, "type": item["type"]}]}}))?;
+    }
+    if let Some(a) = d.ideas.get_mut("also").and_then(Value::as_array_mut) {
+        a[i]["change"] = json!(cid);
+    }
+    Ok(())
+}
+
+/// `{kind, names, links, hooks, conflicts, check, dismissed, made, also}` for the cards
+pub(super) fn view(db: &Connection, wid: i64, pid: i64, d: &Draft) -> Value {
     if d.status != "open" {
         return json!({});
     }
@@ -227,7 +299,7 @@ pub(super) fn view(db: &Connection, wid: i64, _pid: i64, d: &Draft) -> Value {
         c
     });
     let duplicates: Vec<Value> = list("dismissed").iter().filter_map(|k| k.as_str()?.strip_prefix("dup:")?.parse::<i64>().ok().map(Value::from)).collect();
-    json!({"kind": kind_suggestion(db, wid, d), "names": names, "links": links(db, wid, d), "hooks": hooks, "conflicts": conflicts, "check": check, "dismissed_duplicates": duplicates,
+    json!({"kind": kind_suggestion(db, wid, d), "names": names, "links": links(db, wid, d), "hooks": hooks, "conflicts": conflicts, "check": check, "dismissed_duplicates": duplicates, "also": also_view(db, wid, pid, d),
         "made": d.ideas.get("made").and_then(Value::as_bool).unwrap_or(false)})
 }
 
@@ -695,6 +767,13 @@ pub(super) fn act(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64, i
                     all[index.unwrap_or(0)] = Value::Null;
                 }
             }
+            "also" => draft_also(db, wid, pid, &mut d, index.ok_or_else(gone)?)?,
+            "dismiss" if to == "also" => {
+                if let Some(a) = d.ideas.get_mut("also").and_then(Value::as_array_mut) {
+                    let i = index.filter(|i| *i < a.len()).ok_or_else(gone)?;
+                    a[i] = Value::Null;
+                }
+            }
             "dismiss" => {
                 let key = match to.as_str() {
                     "conflict" => format!("conflict:{}", stored(&d, "conflicts")?["quote"].as_str().unwrap_or("")),
@@ -707,7 +786,7 @@ pub(super) fn act(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64, i
                 }
                 d.ideas.insert("dismissed".into(), Value::Array(all));
             }
-            _ => return Err(no(StatusCode::BAD_REQUEST, "action must be kind, name, link, hook or dismiss")),
+            _ => return Err(no(StatusCode::BAD_REQUEST, "action must be kind, name, link, hook, also or dismiss")),
         }
         db.execute("UPDATE ai_entity_drafts SET fields_json=?1, undo_json=?2, ideas_json=?3, updated_at=?4 WHERE id=?5",
             params![Value::Object(d.fields).to_string(), Value::Object(d.undo).to_string(), Value::Object(d.ideas).to_string(), super::now_secs(), did])

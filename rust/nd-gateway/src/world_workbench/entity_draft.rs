@@ -660,7 +660,15 @@ pub(super) fn create(cfg: &Config, db: &Connection, wid: i64, pid: i64, did: i64
         let names: Vec<&str> = gone.iter().filter_map(|r| r["to"].as_str()).collect();
         return super::reply(StatusCode::CONFLICT, &json!({"ok": false, "gone_relations": gone, "detail": format!("A connected entity no longer exists: {}. Remove that connection first.", names.join(", "))}));
     }
-    let (payload, _) = payload_of(db, wid, &d);
+    let (mut payload, _) = payload_of(db, wid, &d);
+    // connections to the drafts made from this one ("Also make a draft for …")
+    let also = super::entity_ideas::also_relations(db, wid, pid, &d);
+    if !also.is_empty() {
+        let mut all = payload.get("relations").and_then(Value::as_array).cloned().unwrap_or_default();
+        all.extend(also);
+        all.truncate(drafts::MAX_RELATIONS);
+        payload.insert("relations".into(), Value::Array(all));
+    }
     if input.get("allow_duplicate").and_then(Value::as_bool) != Some(true) {
         let hits = drafts::dupes(db, wid, pid, &payload, 0);
         // one the GM called a different entity is not asked about again
