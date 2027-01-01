@@ -37,6 +37,83 @@ async function wbLoadPanel(name) {
 }
 window.wbLoadPanel = wbLoadPanel;
 
+function wbAttention(p) {
+  const a = (p && p.attention) || {};
+  return { drafts: Number(a.drafts) || 0, jobs: Number(a.jobs) || 0, asks: Number(a.asks) || 0 };
+}
+function wbButtonCount(button, count, label) {
+  if (!button) return;
+  const isMore = button.id === 'wb-more-panels';
+  let badge = button.querySelector('.wb-nav-count');
+  if (!count) { if (badge) badge.remove(); if (!isMore) button.removeAttribute('aria-label'); return; }
+  if (!badge) { badge = document.createElement('span'); badge.className = 'wb-nav-count'; button.appendChild(badge); }
+  badge.textContent = String(count);
+  badge.setAttribute('aria-hidden', 'true');
+  if (!isMore) button.setAttribute('aria-label', label + ': ' + count);
+}
+function wbSyncMoreLabel(name) {
+  const more = _wbEl('wb-more-panels');
+  if (!more) return;
+  const selected = name || ((document.querySelector("#project-workbench-tabs [data-wb-panel][aria-selected='true']") || {}).dataset || {}).wbPanel;
+  const secondary = selected && document.querySelector("#project-workbench-tabs [data-wb-panel='" + selected + "'][data-wb-secondary]");
+  const jobs = _wbProject ? wbAttention(_wbProject).jobs : 0;
+  more.setAttribute('aria-label', (secondary ? secondary.textContent.trim() + ', ' : '') + 'More panels' + (jobs ? ', ' + jobs + ' active jobs' : ''));
+}
+window.wbSyncMoreLabel = wbSyncMoreLabel;
+function wbPendingAsk(projectId) {
+  return _wbAsks.find((a) => a.project_id === Number(projectId));
+}
+async function wbOpenPendingAsk(projectId) {
+  let ask = wbPendingAsk(projectId);
+  let url = ask && ask.url;
+  if (!url) {
+    await wbLoadAsks();
+    ask = wbPendingAsk(projectId);
+    url = (ask && ask.url) || _wbPendingAskUrls[projectId];
+  }
+  if (url) location.href = url;
+  else if (window.showProjectWorkbenchPanel) window.showProjectWorkbenchPanel('chat');
+}
+function wbRenderAttention(p) {
+  if (!p || !_wbEl('wb-continue')) return;
+  const n = wbAttention(p);
+  wbButtonCount(document.querySelector('#project-workbench-tabs [data-wb-panel="chat"]'), n.asks, 'Chat questions');
+  wbButtonCount(document.querySelector('#project-workbench-tabs [data-wb-panel="changes"]'), n.drafts, 'Drafts to review');
+  wbButtonCount(_wbEl('wb-more-panels'), n.jobs, 'More panels with active jobs');
+  wbSyncMoreLabel();
+
+  const box = _wbEl('wb-continue');
+  box.replaceChildren();
+  const add = (label, count, panel, run) => {
+    if (!count) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'new-chat-btn';
+    b.textContent = label + ' (' + count + ')';
+    b.onclick = run || (() => window.showProjectWorkbenchPanel && window.showProjectWorkbenchPanel(panel));
+    box.appendChild(b);
+  };
+  if (n.asks || n.drafts || n.jobs) {
+    const title = document.createElement('strong');
+    title.textContent = 'Continue work';
+    box.appendChild(title);
+    add('Answer questions', n.asks, 'chat', () => wbOpenPendingAsk(p.id));
+    add('Review staged changes', n.drafts, 'changes');
+    add('Check active jobs', n.jobs, 'plan');
+  }
+  box.hidden = !(n.asks || n.drafts || n.jobs);
+}
+function wbSetProjectAttention(projectId, key, count) {
+  const p = _wbProjects.find((item) => item.id === Number(projectId));
+  if (!p || !['drafts', 'jobs', 'asks'].includes(key)) return;
+  p.attention = Object.assign({}, p.attention || {}, { [key]: Math.max(0, Number(count) || 0) });
+  const button = document.querySelectorAll('#wb-project-list .wb-proj')[_wbProjects.indexOf(p)];
+  const n = wbAttention(p);
+  wbButtonCount(button, n.asks + n.drafts + n.jobs, 'Project work waiting');
+  if (_wbProject && _wbProject.id === p.id) wbRenderAttention(p);
+}
+window.wbSetProjectAttention = wbSetProjectAttention;
+
 async function wbLoadProjects(selectId) {
   const side = _wbEl('wb-project-list');
   try {
@@ -49,6 +126,8 @@ async function wbLoadProjects(selectId) {
     b.type = 'button';
     b.className = 'wb-proj' + (_wbProject && _wbProject.id === p.id ? ' active' : '');
     b.textContent = p.name || ('Project ' + p.id);
+    const n = wbAttention(p);
+    wbButtonCount(b, n.asks + n.drafts + n.jobs, 'Project work waiting');
     b.onclick = () => wbSelect(p.id);
     side.appendChild(b);
   });
@@ -93,6 +172,7 @@ function wbFillSettings(p) {
   _wbEl('project-output-policy-input').value = ins.output_policy || 'report';
   _wbEl('project-style-input').value = ins.style || '';
   _wbEl('project-player-boundary-input').value = ins.player_boundary || 'separate';
+  wbRenderAttention(p);
 }
 
 function wbSelect(id) {
@@ -120,14 +200,22 @@ function wbSelect(id) {
 // ── questions waiting for the GM ────────────────────────────────────────────────────────────────────────────────
 // An agent job or a stats run can ask while the GM is on another page; the list makes it visible here.
 let _wbAsks = [];
+const _wbPendingAskUrls = {};
 async function wbLoadAsks() {
   const strip = _wbEl('wb-ask-strip');
   if (!strip) return;
   let list = [];
   try {
     const r = await fetch('/api/ai/asks', { credentials: 'same-origin' });
-    list = (await r.json()).asks || [];
-  } catch (_) { return; }
+    const d = await r.json();
+    list = d.asks || [];
+    Object.keys(_wbPendingAskUrls).forEach((id) => delete _wbPendingAskUrls[id]);
+    Object.entries(d.attention || {}).forEach(([id, value]) => {
+      if (value && value.url) _wbPendingAskUrls[id] = value.url;
+      wbSetProjectAttention(Number(id), 'asks', value && value.asks);
+    });
+    _wbProjects.forEach((p) => { if (!(d.attention || {})[p.id]) wbSetProjectAttention(p.id, 'asks', 0); });
+  } catch (_) { return list; }
   _wbAsks = list;
   strip.replaceChildren();
   const head = document.createElement('span');
@@ -143,16 +231,7 @@ async function wbLoadAsks() {
     strip.appendChild(b);
   });
   strip.style.display = list.length ? 'flex' : 'none';
-  document.querySelectorAll('#wb-project-list .wb-proj').forEach((btn, i) => {
-    const p = _wbProjects[i];
-    const n = list.filter((a) => a.project_id === (p && p.id)).length;
-    let badge = btn.querySelector('.wb-ask-badge');
-    if (!n && badge) badge.remove();
-    if (n) {
-      if (!badge) { badge = document.createElement('span'); badge.className = 'wb-ask-badge'; btn.appendChild(badge); }
-      badge.textContent = '⏳' + n;
-    }
-  });
+  return list;
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('DOMContentLoaded', () => { wbLoadAsks(); setInterval(wbLoadAsks, 60000); });

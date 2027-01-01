@@ -162,6 +162,7 @@ enum Route {
     TurnStart(i64),
     WbSettings(i64),
     TurnGet(i64, i64),
+    TurnResume(i64, i64),
     TurnCancel(i64, i64),
     TurnSkipLook(i64, i64),
     EntityDraftSkipLook(i64, i64),
@@ -312,6 +313,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "chats"]) => Some(Route::SaveChat(num(pid)?)),
         ("POST", [pid, "turns"]) => Some(Route::TurnStart(num(pid)?)),
         ("GET", [pid, "turns", tid]) => Some(Route::TurnGet(num(pid)?, num(tid)?)),
+        ("POST", [pid, "turns", tid, "resume"]) => Some(Route::TurnResume(num(pid)?, num(tid)?)),
         ("POST", [pid, "turns", tid, "cancel"]) => Some(Route::TurnCancel(num(pid)?, num(tid)?)),
         ("POST", [pid, "turns", tid, "skip-look"]) => Some(Route::TurnSkipLook(num(pid)?, num(tid)?)),
         ("POST", [pid, "entity-drafts", did, "skip-look"]) => Some(Route::EntityDraftSkipLook(num(pid)?, num(did)?)),
@@ -422,6 +424,69 @@ pub fn run_due_schedules(cfg: &Config) {
             params![now, next, now, wid, pid],
         );
     }
+}
+
+pub fn resume_interrupted_jobs(cfg: &Config) -> usize {
+    let Some(db) = writes::open(cfg) else { return 0 };
+    let rows: Vec<(i64, i64, i64, String)> = db
+        .prepare(
+            "SELECT id, world_id, project_id, playbook FROM ai_project_jobs
+             WHERE status='interrupted' AND playbook IN ('agent','create_batch','long_text','fill_thin','style_guide')
+               AND (playbook<>'style_guide' OR id=(SELECT MAX(s.id) FROM ai_project_jobs s WHERE s.world_id=ai_project_jobs.world_id AND s.playbook='style_guide'))
+             ORDER BY id",
+        )
+        .and_then(|mut st| {
+            st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?)))?
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut resumed = 0;
+    for (jid, wid, pid, playbook) in rows {
+        let resume_key = format!("wb-auto-resume:{jid}");
+        let previous = db
+            .query_row("SELECT COALESCE(n,0) FROM shared_state WHERE key=?1", params![resume_key], |r| r.get::<_, i64>(0))
+            .unwrap_or(0);
+        if previous >= 3 {
+            let _ = db.execute(
+                "UPDATE ai_project_jobs SET status='error',error='This checkpoint was interrupted too many times; start a new run once the server is stable.',updated_at=?1 WHERE id=?2",
+                params![now_secs(), jid],
+            );
+            continue;
+        }
+        let ok = match playbook.as_str() {
+            "agent" => agent::resume_interrupted(cfg, &db, wid, pid, jid),
+            "create_batch" => batch::resume(cfg, &db, wid, pid, jid).is_ok(),
+            "long_text" => longtext::resume(cfg, &db, wid, pid, jid).is_ok(),
+            "fill_thin" => thin::resume(cfg, &db, wid, pid, jid).is_ok(),
+            "style_guide" => style_guide::resume(cfg, &db, wid, pid).status() == StatusCode::OK,
+            _ => false,
+        };
+        if ok {
+            let _ = db.execute(
+                "INSERT INTO shared_state(key,n) VALUES(?1,1) ON CONFLICT(key) DO UPDATE SET n=n+1",
+                params![resume_key],
+            );
+            resumed += 1;
+        } else if db.query_row(
+            "SELECT status FROM ai_project_jobs WHERE id=?1",
+            params![jid],
+            |r| r.get::<_, String>(0),
+        ).is_ok_and(|status| status == "interrupted") {
+            if playbook == "agent" && db.query_row(
+                "SELECT result_json FROM ai_project_jobs WHERE id=?1",
+                params![jid],
+                |r| r.get::<_, String>(0),
+            ).ok().and_then(|blob| serde_json::from_str::<Value>(&blob).ok())
+                .is_some_and(|v| !v["state"]["pending_action"].is_null()) {
+                continue;
+            }
+            let _ = db.execute(
+                "UPDATE ai_project_jobs SET status='error',error='The saved job checkpoint could not be resumed.',updated_at=?1 WHERE id=?2",
+                params![now_secs(), jid],
+            );
+        }
+    }
+    resumed
 }
 
 /// The read tools the HTTP tool route and the agent share: world-scoped queries that change nothing. `input` carries query / limit / entity_id / operation_id.
@@ -2225,12 +2290,22 @@ fn list_chats(db: &Connection, wid: i64, pid: i64) -> Value {
 
 fn list_jobs(db: &Connection, wid: i64, pid: i64) -> Value {
     let mut out = Vec::new();
+    let active_jobs = db
+        .query_row(
+            "SELECT COUNT(*) FROM ai_project_jobs j WHERE j.project_id=?1 AND j.world_id=?2 AND
+             COALESCE((SELECT c.status FROM chat_jobs c WHERE c.world_id=j.world_id AND
+                c.id=CASE WHEN json_valid(j.result_json) THEN CAST(json_extract(j.result_json,'$.chat_job_id') AS INTEGER) ELSE 0 END), j.status)
+             IN ('pending','generating','running','waiting')",
+            params![pid, wid],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0);
     let mut st = match db.prepare(
         "SELECT id, playbook, status, plan_json, result_json, error, created_at, updated_at
          FROM ai_project_jobs WHERE project_id=?1 AND world_id=?2 AND playbook<>'style_guide' AND (playbook<>'entity_step' OR status IN ('error','failed')) ORDER BY id DESC",
     ) {
         Ok(st) => st,
-        Err(_) => return json!({"ok": true, "jobs": out}),
+        Err(_) => return json!({"ok": true, "jobs": out, "active_jobs": active_jobs}),
     };
     let mut rows = st.query_map(params![pid, wid], |r| {
         Ok(json!({
@@ -2264,7 +2339,7 @@ fn list_jobs(db: &Connection, wid: i64, pid: i64) -> Value {
         }
     }
     out.extend(rows);
-    json!({"ok": true, "jobs": out})
+    json!({"ok": true, "jobs": out, "active_jobs": active_jobs})
 }
 
 fn list_media(db: &Connection, wid: i64, pid: i64) -> Value {
@@ -2765,19 +2840,47 @@ fn pending_asks(db: &Connection, wid: i64) -> Value {
         Err(_) => return json!({"ok": true, "asks": []}),
     };
     let rows = st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?, r.get::<_, i64>(6)?, r.get::<_, i64>(7)?, r.get::<_, String>(8)?, r.get::<_, i64>(9)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default();
+    let ask_url = |origin: &str, pid: i64, cid: i64, jid: i64, rid: i64, eid: i64| match origin {
+        "stats" | "stats_bulk" => format!("/entity/{eid}#ai-stats={rid}"),
+        "job" => format!("/workbench?project={pid}&job={jid}#agent"),
+        _ => format!("/workbench?project={pid}&chat={cid}#chat"),
+    };
     let asks = rows.into_iter().map(|(id, origin, pid, cid, tid, jid, rid, eid, blob, created)| {
         let v = serde_json::from_str::<Value>(&blob).unwrap_or(Value::Null);
         let qs = v.get("questions").and_then(Value::as_array).cloned().unwrap_or_default();
-        let url = match origin.as_str() {
-            "stats" | "stats_bulk" => format!("/entity/{eid}#ai-stats={rid}"),
-            "job" => format!("/workbench?project={pid}&job={jid}#agent"),
-            _ => format!("/workbench?project={pid}&chat={cid}#chat"),
-        };
+        let url = ask_url(&origin, pid, cid, jid, rid, eid);
         json!({"id": id, "origin": origin, "project_id": pid, "chat_id": cid, "turn_id": tid, "job_id": jid, "run_id": rid, "entity_id": eid,
                "first_question": qs.first().and_then(|q| q.get("question").and_then(Value::as_str)).unwrap_or("").chars().take(200).collect::<String>(),
                "count": qs.len(), "created_at": created, "url": url})
     }).collect::<Vec<Value>>();
-    json!({"ok": true, "asks": asks})
+    let mut attention = Map::new();
+    if let Ok(mut st) = db.prepare(
+        "SELECT project_id, origin, chat_id, job_id, run_id, entity_id
+         FROM ai_asks WHERE world_id=?1 AND status='waiting' ORDER BY created_at DESC, id DESC",
+    ) {
+        let all = st
+            .query_map(params![wid], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                ))
+            })
+            .map(|it| it.flatten().collect::<Vec<_>>())
+            .unwrap_or_default();
+        for (pid, origin, cid, jid, rid, eid) in all {
+            let key = pid.to_string();
+            if let Some(row) = attention.get_mut(&key) {
+                row["asks"] = json!(row["asks"].as_i64().unwrap_or(0) + 1);
+            } else {
+                attention.insert(key, json!({"asks": 1, "url": ask_url(&origin, pid, cid, jid, rid, eid)}));
+            }
+        }
+    }
+    json!({"ok": true, "asks": asks, "attention": attention})
 }
 
 fn blocking(
@@ -3963,6 +4066,12 @@ fn blocking(
         Route::RestartJob(pid, jid) => {
             // (WB-24) a batch continues where it stopped: the finished items stay
             let playbook_of = db.query_row("SELECT playbook FROM ai_project_jobs WHERE id=?1 AND project_id=?2 AND world_id=?3", params![jid, pid, wid], |r| r.get::<_, String>(0)).optional().ok().flatten();
+            if playbook_of.as_deref() == Some("agent") {
+                if agent::resume_interrupted_confirmed(cfg, &db, wid, pid, jid) {
+                    return reply(StatusCode::OK, &list_jobs(&db, wid, pid));
+                }
+                return detail(StatusCode::CONFLICT, "This agent checkpoint cannot be continued");
+            }
             if playbook_of.as_deref() == Some(longtext::PLAYBOOK) {
                 return match longtext::resume(cfg, &db, wid, pid, jid) {
                     Ok(()) => reply(StatusCode::OK, &list_jobs(&db, wid, pid)),
@@ -4004,6 +4113,7 @@ fn blocking(
         }
         Route::TurnStart(pid) => turn::start(cfg, &db, wid, pid, &input, &crate::i18n::page_code(headers)),
         Route::TurnGet(pid, tid) => turn::get(&db, wid, pid, tid, uri),
+        Route::TurnResume(pid, tid) => turn::resume(cfg, &db, wid, pid, tid, &input),
         Route::TurnCancel(pid, tid) => {
             // pictures being looked at for it stop too
             entity_pictures::request_skip(&cfg.db_path, &format!("turn:{tid}"));

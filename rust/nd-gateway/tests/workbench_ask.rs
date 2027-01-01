@@ -587,13 +587,32 @@ async fn the_same_client_key_answers_once() {
     body["client_key"] = json!("k-1");
     let (st, first) = r.answer(tid, body.clone()).await;
     assert_eq!(st, 200, "{first}");
+    let ask_id: i64 = r.db().query_row("SELECT id FROM ai_asks WHERE turn_id=?1", [tid], |x| x.get(0)).unwrap();
+    let intent = json!({"answer_status":"answered","answers":{"items":[{"id":"tier","choices":["Tier 2"]}]},"client_key":format!("answer{tid}-k-1")});
+    r.db().execute("UPDATE ai_asks SET status='answering',answers_json=?1 WHERE id=?2", [intent.to_string(), ask_id.to_string()]).unwrap();
     let (st, again) = r.answer(tid, body).await;
     assert_eq!(st, 200, "{again}");
     assert_eq!(again["turn_id"], first["turn_id"]);
     assert_eq!(again["resumed"], true);
+    let settled: String = r.db().query_row("SELECT status FROM ai_asks WHERE id=?1", [ask_id], |x| x.get(0)).unwrap();
+    assert_eq!(settled, "answered", "the existing continuation settles a crashed answer intent");
     r.finished(first["turn_id"].as_i64().unwrap()).await;
     let n: i64 = r.db().query_row("SELECT COUNT(*) FROM ai_chat_turns WHERE parent_id=?1", [tid], |x| x.get(0)).unwrap();
     assert_eq!(n, 1);
+}
+
+#[tokio::test]
+async fn a_crash_before_the_continuation_returns_the_question_to_waiting() {
+    let r = rig("ask_intent_crash", vec![], 0).await;
+    r.queue(ASKING);
+    let (tid, _, _) = r.asked(json!({})).await;
+    let ask_id: i64 = r.db().query_row("SELECT id FROM ai_asks WHERE turn_id=?1", [tid], |x| x.get(0)).unwrap();
+    let intent = json!({"answer_status":"answered","answers":{"items":[]},"client_key":format!("answer{tid}-lost")});
+    r.db().execute("UPDATE ai_asks SET status='answering',answers_json=?1 WHERE id=?2", [intent.to_string(), ask_id.to_string()]).unwrap();
+    nd_gateway::startup::sweep_interrupted(&r.t.cfg);
+    let status: String = r.db().query_row("SELECT status FROM ai_asks WHERE id=?1", [ask_id], |x| x.get(0)).unwrap();
+    assert_eq!(status, "waiting");
+    assert_eq!(r.call("GET", "/api/ai/asks", None).await.1["asks"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]

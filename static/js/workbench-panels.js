@@ -708,6 +708,7 @@ async function loadProjectJobs(pid, valid) {
     const open = new Set(Array.from(box.querySelectorAll('[data-job][data-open="1"]')).map((e) => e.dataset.job));
     box.replaceChildren();
     const jobs = d.jobs || [];
+    if (window.wbSetProjectAttention && Number.isFinite(Number(d.active_jobs))) window.wbSetProjectAttention(pid, 'jobs', Number(d.active_jobs));
     // tell the person when something they started has finished
     window._wbJobStates = window._wbJobStates || {};
     jobs.forEach((j) => {
@@ -736,6 +737,14 @@ async function loadProjectJobs(pid, valid) {
       // an agent or audit job is 'running'; a playbook is 'pending' / 'generating': all of them can be stopped
       if (['pending', 'generating', 'running'].includes(job.status)) {
         btn('Cancel', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/cancel', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
+      }
+      if (job.status === 'interrupted' && job.playbook === 'agent') {
+        btn('Continue…', async () => {
+          const pending = (job.result && job.result.state && job.result.state.pending_action) ? ' The server stopped during a possible write; continuing tells the agent to verify it before repeating.' : '';
+          if (!confirm('Continue this agent from its saved checkpoint?' + pending)) return;
+          await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' });
+          await loadProjectJobs(pid);
+        });
       }
       if (job.playbook === 'create_batch' || job.playbook === 'long_text') {
         if (window.wbBatch && window.wbBatch.canContinue(job)) btn('Continue', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
@@ -836,6 +845,10 @@ async function createProjectAgentPlan() {
 }
 
 async function loadProjectChanges(pid, valid) {
+  if (!window.wbReview) {
+    if (window.wbInvalidatePanelData) window.wbInvalidatePanelData('changes');
+    return false;
+  }
   const box = document.getElementById('project-change-list');
   const editor = document.getElementById('project-change-editor');
   if (!pid) { editor.style.display = 'none'; box.replaceChildren(); return; }
@@ -973,7 +986,7 @@ async function showProjectWorkbenchPanel(name) {
   const active = document.querySelector("#project-workbench-tabs [data-wb-panel='" + name + "'][data-wb-secondary]");
   if (more) {
     more.classList.toggle('wb-nav-more-active', !!active);
-    more.setAttribute('aria-label', active ? active.textContent.trim() + ', more panels' : 'More panels');
+    if (window.wbSyncMoreLabel) window.wbSyncMoreLabel(name);
   }
   if (window.wbLoadPanel) {
     const panel = name === 'entities' ? document.getElementById('wb-ent') : null;

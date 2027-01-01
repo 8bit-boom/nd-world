@@ -2651,6 +2651,7 @@ pub(super) fn cancel(db: &Connection, wid: i64, pid: i64, tid: i64) -> Response<
         mark_message(db, row.chat_id, tid, "cancelled", "cancelled", None);
         return match load(db, wid, pid, tid) { Some(row) => reply(StatusCode::OK, &view(&row, 0, 0, 0, 0)), None => detail(StatusCode::NOT_FOUND, "No such turn") };
     }
+
     if row.status != "running" {
         return reply(StatusCode::OK, &view(&row, 0, 0, 0, 0));
     }
@@ -2676,6 +2677,53 @@ pub(super) fn cancel(db: &Connection, wid: i64, pid: i64, tid: i64) -> Response<
     }
 }
 
+/// Resume an interrupted Chat turn with the saved request and partial answer. The GM triggers this;
+/// a server restart never starts another model call without confirmation.
+pub(super) fn resume(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64, input: &Map<String, Value>) -> Response<Body> {
+    let Some(row) = load(db, wid, pid, tid) else {
+        return detail(StatusCode::NOT_FOUND, "No such turn");
+    };
+    if row.status != "interrupted" {
+        return detail(StatusCode::CONFLICT, "Only an interrupted Chat turn can be resumed");
+    }
+    let Some(req): Option<Req> = db
+        .query_row(
+            "SELECT req_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3",
+            params![tid, pid, wid],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+    else {
+        return detail(StatusCode::CONFLICT, "The saved request cannot be resumed");
+    };
+    let text = if row.text.is_empty() {
+        "Continue the answer that the server restart interrupted. Begin from the original question.".to_string()
+    } else {
+        "Continue the interrupted answer. Keep its wording, do not repeat the saved partial, and finish a cut-off sentence first.".to_string()
+    };
+    let fallback = format!("resume-{tid}");
+    let key = clean(input.get("client_key").and_then(Value::as_str).unwrap_or(&fallback), 64);
+    let key = if key.is_empty() { fallback } else { key };
+    let mut next = Map::new();
+    next.insert("chat_id".into(), json!(row.chat_id));
+    next.insert("client_key".into(), json!(key));
+    begin(
+        cfg,
+        db,
+        wid,
+        pid,
+        &next,
+        Begin {
+            text: Some(text),
+            req: Some(req),
+            parent_id: tid,
+            kind: "resume",
+            ..Default::default()
+        },
+    )
+}
+
 /// The saved message of turn `tid` gets a new state and its card a new status (and the answers it was given)
 fn mark_message(db: &Connection, cid: i64, tid: i64, state: &str, ask_status: &str, answers: Option<&Value>) {
     let Some(mut msgs) = db.query_row("SELECT messages_json FROM ai_project_chats WHERE id=?1", params![cid], |r| r.get::<_, String>(0)).optional().ok().flatten().and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).and_then(|v| v.as_array().cloned()) else { return };
@@ -2691,6 +2739,42 @@ fn mark_message(db: &Connection, cid: i64, tid: i64, state: &str, ask_status: &s
 
 /// `POST /api/ai/projects/{pid}/turns/{tid}/answer` (`skip` false) or `.../skip`: the GM answers the questions a turn stopped on, and the chat goes on in a new turn
 /// that continues it (same options, the answers as the next message). `{ok, turn_id, chat_id}`.
+fn settle_answer_intent(db: &Connection, tid: i64) -> bool {
+    let Some((ask_id, blob)) = db
+        .query_row(
+            "SELECT id, answers_json FROM ai_asks WHERE turn_id=?1 AND status='answering'",
+            params![tid],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    else {
+        return false;
+    };
+    let intent = serde_json::from_str::<Value>(&blob).unwrap_or(Value::Null);
+    let Some(status) = intent["answer_status"].as_str().filter(|s| *s == "answered" || *s == "skipped") else { return false };
+    let answers = intent.get("answers").cloned().unwrap_or(json!({}));
+    let chat_id = db
+        .query_row("SELECT chat_id FROM ai_chat_turns WHERE id=?1", params![tid], |r| r.get::<_, i64>(0))
+        .unwrap_or(0);
+    let changed = db
+        .execute(
+            "UPDATE ai_asks SET status=?1,answers_json=?2 WHERE id=?3 AND status='answering'",
+            params![status, answers.to_string(), ask_id],
+        )
+        .unwrap_or(0);
+    if changed == 0 {
+        return false;
+    }
+    let _ = db.execute(
+        "UPDATE ai_chat_turns SET status='answered',updated_at=?1 WHERE id=?2",
+        params![now_secs(), tid],
+    );
+    mark_message(db, chat_id, tid, "answered", status, Some(&answers));
+    true
+}
+
 pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64, user_id: i64, input: &Map<String, Value>, skip: bool) -> Response<Body> {
     if !ensure_table(db) {
         return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not prepare the turns table");
@@ -2701,6 +2785,7 @@ pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
     if !cont_key.is_empty() {
         // the same answer sent again (a retry after the connection dropped): the continuation it already started
         if let Some((ntid, cid)) = db.query_row("SELECT id, chat_id FROM ai_chat_turns WHERE project_id=?1 AND client_key=?2", params![pid, cont_key], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).optional().ok().flatten() {
+            settle_answer_intent(db, tid);
             return reply(StatusCode::OK, &json!({"ok": true, "turn_id": ntid, "chat_id": cid, "resumed": true}));
         }
     }
@@ -2728,13 +2813,28 @@ pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
         }
     };
     let status = if skip { "skipped" } else { "answered" };
-    // answered once: the first answer wins, a second one finds the row no longer waiting
-    let n = db.execute("UPDATE ai_asks SET status=?1, answers_json=?2, answered_by=?3, answered_at=?4 WHERE id=?5 AND status='waiting'", params![status, answers_value.to_string(), user_id, now_secs(), ask_id]).unwrap_or(0);
+    let intent = json!({"answer_status": status, "answers": answers_value, "client_key": cont_key});
+    // Claim once, but keep a durable intent until the continuation turn exists and commits.
+    let n = db
+        .execute(
+            "UPDATE ai_asks SET status='answering',answers_json=?1,answered_by=?2,answered_at=?3 WHERE id=?4 AND status='waiting'",
+            params![intent.to_string(), user_id, now_secs(), ask_id],
+        )
+        .unwrap_or(0);
     if n == 0 {
-        return detail(StatusCode::CONFLICT, "These questions were already answered");
+        let same = db
+            .query_row(
+                "SELECT answers_json FROM ai_asks WHERE id=?1 AND status='answering'",
+                params![ask_id],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|blob| serde_json::from_str::<Value>(&blob).ok())
+            .is_some_and(|saved| saved["client_key"].as_str() == Some(cont_key.as_str()));
+        if !same {
+            return detail(StatusCode::CONFLICT, "These questions were already answered");
+        }
     }
-    let _ = db.execute("UPDATE ai_chat_turns SET status='answered', updated_at=?1 WHERE id=?2 AND status='waiting'", params![now_secs(), tid]);
-    mark_message(db, row.chat_id, tid, "answered", status, Some(&answers_value));
     let mut base: Req = db.query_row("SELECT req_json FROM ai_chat_turns WHERE id=?1", params![tid], |r| r.get::<_, String>(0)).ok().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
     // the continuation is one answer built on the chosen take(s), not a new set of takes
     base.variants = 1;
@@ -2755,10 +2855,25 @@ pub(super) fn answer(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64
     }
     let resp = begin(cfg, db, wid, pid, &next, Begin { text: Some(text), user_extra: Some(extra), req: Some(base), parent_id: tid, kind: "answer", no_chat: false, ..Default::default() });
     if resp.status() != StatusCode::OK {
+        if let Some((ntid, cid)) = db
+            .query_row(
+                "SELECT id,chat_id FROM ai_chat_turns WHERE project_id=?1 AND client_key=?2",
+                params![pid, cont_key],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        {
+            settle_answer_intent(db, tid);
+            return reply(StatusCode::OK, &json!({"ok":true,"turn_id":ntid,"chat_id":cid,"resumed":true}));
+        }
         // the chat could not go on (another answer is being written, the chat is too long): the questions wait again
-        let _ = db.execute("UPDATE ai_asks SET status='waiting', answers_json='', answered_at=0 WHERE id=?1", params![ask_id]);
+        let _ = db.execute("UPDATE ai_asks SET status='waiting', answers_json='', answered_at=0 WHERE id=?1 AND status='answering'", params![ask_id]);
         let _ = db.execute("UPDATE ai_chat_turns SET status='waiting' WHERE id=?1 AND status='answered'", params![tid]);
         mark_message(db, row.chat_id, tid, "waiting", "waiting", None);
+    } else {
+        settle_answer_intent(db, tid);
     }
     resp
 }
@@ -2870,7 +2985,7 @@ fn revise(cfg: &Config, db: &Connection, wid: i64, pid: i64, tid: i64, user_id: 
 /// The saved chat of an interrupted turn says so (the written part stays)
 fn sweep_one(db: &Connection, tid: i64) {
     let Some((cid, text, notes, cites, think, created)) = db.query_row("SELECT chat_id, text, notes, citations_json, think, created_at FROM ai_chat_turns WHERE id=?1", params![tid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?))).optional().ok().flatten() else { return };
-    let why = "The server restarted while this answer was being written. Ask again (↻ Regenerate).";
+    let why = "The server restarted while this answer was being written. Resume the saved partial, or regenerate it.";
     let mut m = json!({"role": "assistant", "content": if text.is_empty() { format!("⚠ {why}") } else { format!("{text}\n\n⚠ {why}") }, "citations": serde_json::from_str::<Value>(&cites).unwrap_or(json!([])), "think": think, "ms": (now_secs() - created).max(0) * 1000, "turn": tid, "state": "interrupted", "error": why});
     if !notes.is_empty() { m["notes"] = json!(notes); }
     put_message(db, cid, tid, Some(m));
@@ -2879,6 +2994,49 @@ fn sweep_one(db: &Connection, tid: i64) {
 /// At start-up: the turns that were running when the server stopped did not finish (their tasks are gone). Their rows and their saved chats say so.
 /// (Only `running` turns are touched: a `waiting` turn is a question for the GM that is meant to outlive a restart.)
 pub(crate) fn sweep(db: &Connection) -> usize {
+    // A connection or process may disappear after the answer intent was claimed but before the
+    // continuation turn was committed. Reconcile it by the saved client key.
+    if let Ok(mut st) = db.prepare(
+        "SELECT a.turn_id,a.id,a.answers_json,t.project_id,t.chat_id
+         FROM ai_asks a JOIN ai_chat_turns t ON t.id=a.turn_id
+         WHERE a.status='answering'",
+    ) {
+        let pending: Vec<(i64, i64, Value, i64, i64)> = st
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or(Value::Null),
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            })
+            .map(|rows| rows.filter_map(Result::ok).collect())
+            .unwrap_or_default();
+        for (turn_id, ask_id, intent, pid, chat_id) in pending {
+            let key = intent["client_key"].as_str().unwrap_or("");
+            let made = !key.is_empty()
+                && db
+                    .query_row(
+                        "SELECT id FROM ai_chat_turns WHERE project_id=?1 AND client_key=?2 LIMIT 1",
+                        params![pid, key],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten()
+                    .is_some();
+            if made {
+                settle_answer_intent(db, turn_id);
+            } else {
+                let _ = db.execute(
+                    "UPDATE ai_asks SET status='waiting',answers_json='',answered_at=0 WHERE id=?1 AND status='answering'",
+                    params![ask_id],
+                );
+                mark_message(db, chat_id, turn_id, "waiting", "waiting", None);
+            }
+        }
+    }
     let ids: Vec<i64> = match db.prepare("SELECT id FROM ai_chat_turns WHERE status='running'").and_then(|mut s| s.query_map([], |r| r.get(0)).map(|it| it.flatten().collect())) {
         Ok(v) => v,
         Err(_) => return 0, // the table is not there yet: nothing was running

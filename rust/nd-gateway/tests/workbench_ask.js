@@ -142,6 +142,9 @@ test('"you decide" is an answer: collected, valid on its own, and worded in the 
   assert.equal(A.validate(REC, A.collect([{ id: 'tone', choices: [], other: '', decide: true }])).ok, true);
   assert.equal(A.validate(REC, A.collect([{ id: 'tone', choices: [], other: '' }])).ok, false);
   assert.match(A.summary(REC, { items: [{ id: 'tone', choices: [], other: '', decide: true }] }), /Tone: you decide/);
+  const constrained = A.collect([{ id: 'tone', choices: [], other: 'Keep it public-facing', decide: true }]);
+  assert.equal(constrained.answers[0].decide, true);
+  assert.match(A.summary(REC, { items: constrained.answers }), /the AI decides within that constraint/);
 });
 
 test("WB-18: every question but Take has a Remember tick", () => {

@@ -409,6 +409,38 @@ async fn the_gm_manages_project_evidence() {
 }
 
 #[tokio::test]
+async fn project_list_says_what_needs_attention() {
+    let t = common::start_with("workbench-attention.db", &["login", "pages", "ai", "auth"], "isolated-attention-key").await;
+    let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
+    db.execute("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'Northern Campaign', '', '2026-12-02 10:00:00', '2026-12-02 10:00:00')", []).unwrap();
+    db.execute("INSERT INTO ai_project_changes (world_id, project_id, kind, status) VALUES (1, 11, 'entity', 'draft')", []).unwrap();
+    db.execute("INSERT INTO ai_project_changes (world_id, project_id, kind, status) VALUES (1, 11, 'rule', 'error')", []).unwrap();
+    db.execute("INSERT INTO ai_project_changes (world_id, project_id, kind, status) VALUES (1, 11, 'quest', 'applied')", []).unwrap();
+    db.execute("INSERT INTO ai_project_jobs (world_id, project_id, playbook, status) VALUES (1, 11, 'agent', 'running')", []).unwrap();
+    db.execute("INSERT INTO ai_project_jobs (world_id, project_id, playbook, status) VALUES (1, 11, 'audit', 'done')", []).unwrap();
+    db.execute("INSERT INTO ai_project_jobs (world_id, project_id, playbook, status) VALUES (1, 11, 'style_guide', 'running')", []).unwrap();
+    db.execute("INSERT INTO ai_project_jobs (world_id, project_id, playbook, status) VALUES (1, 11, 'entity_step', 'pending')", []).unwrap();
+    db.execute("INSERT INTO chat_jobs (id, world_id, created_by_user_id, prompt, messages_json, system, model, options_json, status, created_at, updated_at) VALUES (51, 1, 1, '', '[]', '', '', '{}', 'done', 1, 1)", []).unwrap();
+    db.execute("INSERT INTO ai_project_jobs (world_id, project_id, playbook, status, result_json) VALUES (1, 11, 'prepare_session', 'pending', '{\"chat_job_id\":51}')", []).unwrap();
+    db.execute("INSERT INTO ai_project_jobs (world_id, project_id, playbook, status, result_json) VALUES (1, 11, 'agent', 'waiting', 'not-json')", []).unwrap();
+    db.execute("INSERT INTO ai_asks (world_id, origin, project_id, chat_id, status, questions_json, created_at) VALUES (1, 'turn', 11, 0, 'waiting', '{\"questions\":[]}', 1)", []).unwrap();
+    db.execute("INSERT INTO ai_asks (world_id, origin, project_id, chat_id, status, questions_json, created_at) VALUES (1, 'turn', 11, 0, 'answered', '{\"questions\":[]}', 2)", []).unwrap();
+    drop(db);
+
+    let (status, list) = call(&t.app, "GET", "/api/ai/projects", &t.gm, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let project = list["projects"].as_array().unwrap().iter().find(|p| p["id"] == 11).unwrap();
+    assert_eq!(project["attention"], json!({"drafts": 2, "jobs": 4, "asks": 1}), "{list}");
+    let (status, jobs) = call(&t.app, "GET", "/api/ai/projects/11/jobs", &t.gm, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{jobs}");
+    assert_eq!(jobs["active_jobs"], 4, "{jobs}");
+    assert_eq!(jobs["jobs"].as_array().unwrap().len(), 4, "display filters remain separate from the active count");
+    let (status, asks) = call(&t.app, "GET", "/api/ai/asks", &t.gm, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{asks}");
+    assert_eq!(asks["attention"]["11"], json!({"asks": 1, "url": "/workbench?project=11&chat=0#chat"}), "{asks}");
+}
+
+#[tokio::test]
 async fn a_refresh_that_changes_the_text_drops_the_old_chunk_rows() {
     let t = common::start("chunks.db").await;
     let db = rusqlite::Connection::open(&t.cfg.db_path).unwrap();
