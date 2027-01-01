@@ -840,8 +840,11 @@ function wbShowSection(editor) {
   editor.style.display = editor.dataset.wbSection === (tab ? tab.dataset.wbPanel : 'chat') ? '' : 'none';
 }
 
-function showProjectWorkbenchPanel(name) {
+async function showProjectWorkbenchPanel(name) {
+  const secondary = document.getElementById('wb-secondary-panels');
+  const fromSecondary = !!(secondary && secondary.contains(document.activeElement));
   try { history.replaceState(null, '', '#' + name); } catch (_) {}
+  if (window.wbCloseMorePanels) window.wbCloseMorePanels();
   document.querySelectorAll('[data-wb-section]').forEach((panel) => {
     panel.style.display = panel.dataset.wbSection === name ? '' : 'none';
   });
@@ -849,6 +852,40 @@ function showProjectWorkbenchPanel(name) {
     button.setAttribute('aria-selected', button.dataset.wbPanel === name ? 'true' : 'false');
     button.style.outline = button.dataset.wbPanel === name ? '1px solid var(--neon)' : '';
   });
+  const more = document.getElementById('wb-more-panels');
+  const active = document.querySelector("#project-workbench-tabs [data-wb-panel='" + name + "'][data-wb-secondary]");
+  if (more) {
+    more.classList.toggle('wb-nav-more-active', !!active);
+    more.setAttribute('aria-label', active ? active.textContent.trim() + ', more panels' : 'More panels');
+  }
+  if (window.wbLoadPanel) {
+    const panel = name === 'entities' ? document.getElementById('wb-ent') : null;
+    const controls = panel && !window.wbEntities ? Array.from(panel.querySelectorAll('button,input,select,textarea')).filter((control) => !control.disabled) : [];
+    if (panel && controls.length) {
+      panel.classList.add('wb-panel-loading');
+      panel.setAttribute('aria-busy', 'true');
+      controls.forEach((control) => { control.dataset.wbLoadingDisabled = '1'; control.disabled = true; });
+    }
+    let loadFailed = false;
+    try { await window.wbLoadPanel(name); }
+    catch (_) { loadFailed = true; }
+    finally {
+      if (panel) {
+        panel.classList.remove('wb-panel-loading');
+        panel.removeAttribute('aria-busy');
+        controls.forEach((control) => { if (control.dataset.wbLoadingDisabled) { delete control.dataset.wbLoadingDisabled; control.disabled = false; } });
+      }
+    }
+    if (fromSecondary) {
+      requestAnimationFrame(() => {
+        const more = document.getElementById('wb-more-panels');
+        const menu = document.getElementById('wb-menu-btn');
+        const target = more && more.getClientRects().length ? more : menu && menu.getClientRects().length ? menu : null;
+        if (target) target.focus();
+      });
+    }
+    if (loadFailed) return;
+  }
   if (name === 'entities' && window.wbEntities) window.wbEntities.shown();
 }
 

@@ -10,6 +10,8 @@
   const DEFAULTS = { desktop: "classic", phone: "menu" };
   const KEYS = { desktop: "nd-wb-layout-desktop", phone: "nd-wb-layout-phone" };
   const BLOCKS = ["tabs", "projects", "chatbar", "answer", "look"];
+  const PRIMARY_PANELS = ["chat", "entities", "changes"];
+  const SECONDARY_PANELS = ["sources", "agent", "plan", "media", "audit", "reports", "project"];
   const CLASSIC = { projects: "side", tabs: "top", answer: "top", chatbar: "chathome", look: "look" };
   // slot per block; `menu` / `set` say which buttons the layout needs (and `menu` what it is called)
   const PLANS = {
@@ -44,7 +46,10 @@
     return out.join(" · ");
   }
 
-  const api = { LAYOUTS, DEFAULTS, KEYS, BLOCKS, PLANS, ORDER, pick, plan, modesLine };
+  function defaultFold(mode, layout, block, folded) {
+    return !!folded || (block === "answer" && layout === "classic" && mode === "desktop");
+  }
+  const api = { LAYOUTS, DEFAULTS, KEYS, BLOCKS, PRIMARY_PANELS, SECONDARY_PANELS, PLANS, ORDER, pick, plan, modesLine, defaultFold };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbLayout = api;
   if (typeof document === "undefined" || !document.getElementById("wb-nav")) return;
@@ -153,11 +158,12 @@
     const elsewhere = name !== "chat" && !!p.menu && !p.bar;
     const label = $("wb-panel-name");
     const tab = document.querySelector("#project-workbench-tabs [data-wb-panel='" + name + "']");
+    const visual = tab && tab.dataset.wbSecondary ? $("wb-more-panels") : tab;
     label.hidden = !elsewhere;
     label.textContent = elsewhere && tab ? tab.textContent : "";
     $("wb-back-chat").hidden = !elsewhere;
     // in the scrolling bottom bar the panel in use is kept in sight
-    if (p.bar && tab) { const strip = nodes.tabs; const left = tab.offsetLeft - strip.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2; strip.scrollLeft = Math.max(0, left); }
+    if (p.bar && visual) { const strip = nodes.tabs; const left = visual.offsetLeft - strip.offsetLeft - (strip.clientWidth - visual.offsetWidth) / 2; strip.scrollLeft = Math.max(0, left); }
     measure();
   }
 
@@ -203,7 +209,7 @@
     $("wb-look-btn").hidden = p.slots.look !== "look";
     $("wb-answer-toggle").hidden = !(p.slots.answer === "top");
     $("wb-chat-toggle").hidden = !p.folded;
-    const fold = (what) => { const v = store.get(foldKey(what)); return v ? v === "1" : !!p.folded; };
+    const fold = (what) => { const v = store.get(foldKey(what)); return v ? v === "1" : defaultFold(m, name, what, p.folded); };
     setFold("answer", p.slots.answer === "top" && fold("answer"));
     setFold("chat", !!p.folded && fold("chat"));
     $("wb-look-desktop").value = chosen.desktop;

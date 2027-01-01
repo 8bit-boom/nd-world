@@ -7,6 +7,8 @@
 .wb-main{background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:1rem 1.2rem;min-width:0}
 .wb-head{display:flex;align-items:baseline;gap:.75rem;flex-wrap:wrap}
 .wb-head h1{font-size:1.2rem;margin:0}
+.wb-policy{display:inline-flex;align-items:center;min-height:28px;padding:.15rem .55rem;border:1px solid #3a8a5a;border-radius:999px;color:var(--text-dim);font-size:.72rem;white-space:nowrap}
+.wb-policy-auto{border-color:#b8892a;color:var(--warn,#e8a33d)}
 .wb-sub{color:var(--text-dim);font-size:.82rem}
 .wb-input{width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.45rem;margin-bottom:.5rem;font:inherit;font-size:.85rem}
 .wb-grid2{display:grid;grid-template-columns:1fr 1fr;gap:.45rem}
@@ -15,6 +17,13 @@
 .wb-main [data-wb-section] [id$="-list"]{max-height:65vh!important}
 .wb-main #project-workbench-tabs{position:sticky;top:0;background:var(--bg2);padding:.4rem 0;z-index:2;border-bottom:1px solid var(--border)}
 .wb-main #project-workbench-tabs button{margin:0}
+#project-workbench-tabs{position:relative}
+.wb-nav-more-active{border-color:var(--neon-text,var(--neon))!important;color:var(--neon-text,var(--neon))!important}
+.wb-nav-secondary{position:absolute;top:calc(100% + .35rem);right:0;z-index:35;display:grid;grid-template-columns:repeat(2,minmax(8rem,1fr));gap:.3rem;width:min(22rem,calc(100vw - 1rem));padding:.55rem;border:1px solid var(--neon);border-radius:8px;background:var(--bg2);box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.wb-nav-secondary .new-chat-btn{width:100%;text-align:left;white-space:normal}
+.wb-side .wb-nav-secondary{left:0;right:auto;grid-template-columns:1fr;width:100%}
+.wb-ent.wb-panel-loading{position:relative;min-height:8rem}
+.wb-ent.wb-panel-loading::after{content:"Loading Create & edit…";position:absolute;inset:0;display:grid;place-items:center;background:color-mix(in srgb,var(--bg2) 88%,transparent);color:var(--text-dim);font-size:.86rem}
 .wb-empty{text-align:center;padding:3rem 1rem;color:var(--text-dim)}
 @media (max-width:760px){
   /* minmax(0,1fr): a plain 1fr track grows to the widest nowrap project button, so the sidebar and the page spilled past a 390 px phone */
@@ -22,6 +31,7 @@
   .wb-side{position:static;min-width:0}
   .wb-grid2{grid-template-columns:1fr}
   .wb-main button{min-height:44px}
+  .wb-policy{max-width:11rem;overflow:hidden;text-overflow:ellipsis}
 }
 /* ai-chat.css makes .new-chat-btn a full-width block (sidebar style): the tabs and action buttons here sit inline */
 .wb-main .new-chat-btn,.wb-main .save-chat-btn{width:auto;display:inline-block;padding:.4rem .9rem}
@@ -84,9 +94,12 @@ a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-notes summary { cursor: pointer; }
 .wb-notes-body { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: .3rem; padding: .5rem .6rem; border-left: 2px solid var(--neon); background: var(--bg2); border-radius: 0 4px 4px 0; max-height: 18rem; overflow: auto; }
 
-.wb-starters { display: flex; flex-direction: column; gap: .4rem; margin-top: .9rem; align-items: center; }
-.wb-starter { background: var(--bg3); border: 1px solid var(--border); color: var(--text); border-radius: 99px; padding: .4rem .9rem; font: inherit; font-size: .82rem; cursor: pointer; max-width: 100%; text-align: left; }
+.wb-starters { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .5rem; margin-top: .9rem; align-items: stretch; }
+.wb-starter { background: var(--bg3); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: .65rem .75rem; font: inherit; font-size: .82rem; cursor: pointer; max-width: 100%; text-align: left; }
+.wb-starter strong { display:block;font-size:.86rem;color:var(--neon-text,var(--neon));margin-bottom:.25rem}
+.wb-starter small { display:block;color:var(--text-dim);font-size:.74rem;line-height:1.35}
 .wb-starter:hover { border-color: var(--neon); color: var(--neon-ink, var(--neon)); }
+@media (max-width:760px){.wb-starters{grid-template-columns:1fr}.wb-starter{min-height:44px}}
 .wb-msg-meta { font-size: .7rem; color: var(--text-dim); margin-top: .2rem; }
 .wb-think-seg { flex-wrap: wrap; }
 @media (max-width: 760px) {

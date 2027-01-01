@@ -3,6 +3,39 @@ let _wbProjects = [];
 let _wbProject = null;
 
 function _wbEl(id) { return document.getElementById(id); }
+const _wbPanelLoads = {};
+const _wbLoadedScripts = new Set();
+
+function _wbLoadScript(src) {
+  return new Promise((resolve, reject) => {
+    if (_wbLoadedScripts.has(src)) { resolve(); return; }
+    const s = document.createElement('script');
+    s.src = src;
+    s.dataset.wbPanelScript = '1';
+    s.onload = () => { _wbLoadedScripts.add(src); resolve(); };
+    s.onerror = () => { s.remove(); reject(new Error('Could not load ' + src.split('?')[0].split('/').pop())); };
+    document.head.appendChild(s);
+  });
+}
+
+async function wbLoadPanel(name) {
+  const assets = (typeof WB_PANEL_ASSETS !== 'undefined' && WB_PANEL_ASSETS[name]) || [];
+  if (!assets.length) return true;
+  if (!_wbPanelLoads[name]) {
+    _wbPanelLoads[name] = (async () => {
+      for (const src of assets) await _wbLoadScript(src);
+      return true;
+    })().catch((error) => {
+      delete _wbPanelLoads[name];
+      wbToast(error.message, true);
+      throw error;
+    });
+  }
+  await _wbPanelLoads[name];
+  if (name === 'entities' && window.wbEntities && _wbProject) window.wbEntities.load(_wbProject.id);
+  return true;
+}
+window.wbLoadPanel = wbLoadPanel;
 
 async function wbLoadProjects(selectId) {
   const side = _wbEl('wb-project-list');
@@ -21,7 +54,12 @@ async function wbLoadProjects(selectId) {
   });
   _wbEl('wb-empty').style.display = _wbProjects.length ? 'none' : '';
   _wbEl('wb-work').style.display = _wbProjects.length ? '' : 'none';
-  if (!_wbProjects.length) { _wbEl("wb-ask-strip").style.display = "none"; return; }
+  if (!_wbProjects.length) {
+    _wbEl("wb-ask-strip").style.display = "none";
+    const policy = _wbEl("wb-write-policy");
+    if (policy) policy.hidden = true;
+    return;
+  }
   wbLoadAsks();
   let want = selectId || Number(new URLSearchParams(location.search).get('project')) || 0;
   if (!want) { try { want = Number(localStorage.getItem('wb-project')) || 0; } catch (_) {} }
@@ -31,8 +69,19 @@ async function wbLoadProjects(selectId) {
 
 function wbFillSettings(p) {
   const ins = p.instructions || {};
+  const t = (text) => (window.ndI18n && window.ndI18n.t ? window.ndI18n.t(text) : text);
   const pol = _wbEl('project-agent-policy');
   if (pol) pol.textContent = (ins.write_policy === 'auto_apply') ? '⚡ Auto-apply is ON for this project: what the agent stages is written into the world at once. Undo it in Drafts & Changes.' : '';
+  const policy = _wbEl('wb-write-policy');
+  if (policy) {
+    const auto = ins.write_policy === 'auto_apply';
+    policy.hidden = false;
+    policy.classList.toggle('wb-policy-auto', auto);
+    policy.textContent = (auto ? '⚡ ' : '✓ ') + t(auto ? 'Agent may write immediately' : 'Review before writing');
+    policy.title = auto
+      ? 'The Agent auto-applies staged changes. Review and Undo remain available in Drafts & Changes.'
+      : 'Workbench drafts stay in Drafts & Changes until you apply them.';
+  }
   _wbEl('project-name-input').value = p.name || '';
   _wbEl('project-notes-input').value = p.notes || '';
   _wbEl('project-role-input').value = ins.role || '';
@@ -155,7 +204,7 @@ function wbNewProject() {
     if (!r.ok || !d.id) { create.disabled = false; wbToast(d.detail || 'Could not create the project', true); return; }
     close();
     await wbLoadProjects(d.id);
-    showProjectWorkbenchPanel(chosen.id === 'blank' ? 'project' : 'chat');
+    showProjectWorkbenchPanel('chat');
   };
   row.append(cancel, create);
   dlg.append(h, name, list, row);
@@ -244,13 +293,41 @@ function wbAskFromUrl() {
 async function wbEntitiesFromUrl() {
   const params = new URLSearchParams(location.search);
   const idea = params.get('idea');
-  if ((!idea && !params.get('new')) || !_wbProject || !window.wbEntities) return;
+  if ((!idea && !params.get('new')) || !_wbProject) return;
   params.delete('new');
   params.delete('idea');
   const q = params.toString();
   history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + '#entities');
-  showProjectWorkbenchPanel('entities');
+  await showProjectWorkbenchPanel('entities');
+  if (!window.wbEntities) return;
   await window.wbEntities.newDraft({ idea });
 }
+
+function wbCloseMorePanels() {
+  const box = _wbEl('wb-secondary-panels');
+  const button = _wbEl('wb-more-panels');
+  if (!box || !button) return;
+  box.hidden = true;
+  button.setAttribute('aria-expanded', 'false');
+}
+
+function wbWirePanelNav() {
+  const button = _wbEl('wb-more-panels');
+  const box = _wbEl('wb-secondary-panels');
+  if (!button || !box || button.dataset.wired) return;
+  button.dataset.wired = '1';
+  button.addEventListener('click', () => {
+    box.hidden = !box.hidden;
+    button.setAttribute('aria-expanded', String(!box.hidden));
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (!box.hidden && !box.contains(event.target) && !button.contains(event.target)) wbCloseMorePanels();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !box.hidden) { wbCloseMorePanels(); button.focus(); }
+  });
+}
+window.wbCloseMorePanels = wbCloseMorePanels;
+wbWirePanelNav();
 
 wbLoadProjects().then(wbAddSourceFromUrl).then(wbAskFromUrl).then(wbEntitiesFromUrl);

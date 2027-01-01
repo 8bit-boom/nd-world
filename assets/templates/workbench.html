@@ -20,6 +20,7 @@
       <h1>🧭 World Workbench</h1><span class="wb-sub" id="wb-title"></span><span class="wb-sub wb-world">{{ world.name if world else '' }}</span>
       <span class="wb-panel-name" id="wb-panel-name" hidden></span>
       <button type="button" class="wb-hbtn" id="wb-back-chat" hidden><span aria-hidden="true">←</span> <span>Chat</span></button>
+      <span class="wb-policy" id="wb-write-policy" hidden></span>
       <span class="wb-headbtns" id="wb-slot-head">
         <button type="button" class="wb-hbtn" id="wb-set-btn" aria-expanded="false" aria-controls="wb-set" hidden><span aria-hidden="true">⚙</span> <span>Answer settings</span></button>
         <button type="button" class="wb-hbtn" id="wb-look-btn" aria-expanded="false" aria-controls="wb-slot-look" title="Choose how this page is arranged"><span aria-hidden="true">▦</span> <span>Layout</span></button>
@@ -43,7 +44,7 @@
         </div>
       </div>
     </div>
-    <div class="wb-sub wb-intro" style="margin:.3rem 0 .6rem">Work on {{ world.name if world else 'your world' }} with sources you choose: the AI reads cited evidence, an agent can look things up and stage drafts, and nothing changes until you apply it.</div>
+    <div class="wb-sub wb-intro" style="margin:.3rem 0 .6rem">Work on {{ world.name if world else 'your world' }} with sources you choose. Chat stays non-destructive; proposed world changes go to review unless this project explicitly lets the Agent auto-apply.</div>
     <div id="wb-empty" class="wb-empty" style="display:none">
       <p>A project is a workspace: its sources, drafts, audits and reports.</p>
       <button type="button" class="save-chat-btn" onclick="wbNewProject()">Create your first project</button>
@@ -52,16 +53,19 @@
     <div id="wb-ask-strip" class="wb-ask-strip" style="display:none" role="status" aria-label="Waiting for your answer"></div>
     <div id="wb-slot-top">
     <div id="project-workbench-tabs" style="display:none;gap:.35rem;flex-wrap:wrap;margin:.75rem 0" role="tablist" aria-label="World Workbench panels">
-      <button type="button" class="new-chat-btn" data-wb-panel="chat" onclick="showProjectWorkbenchPanel('chat')">Chat</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="entities" onclick="showProjectWorkbenchPanel('entities')">Entities</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="sources" onclick="showProjectWorkbenchPanel('sources')">Sources</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="agent" onclick="showProjectWorkbenchPanel('agent')">Agent</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="plan" onclick="showProjectWorkbenchPanel('plan')">Plan & Jobs</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="changes" onclick="showProjectWorkbenchPanel('changes')">Drafts & Changes</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="media" onclick="showProjectWorkbenchPanel('media')">Media</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="audit" onclick="showProjectWorkbenchPanel('audit')">Audit</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="reports" onclick="showProjectWorkbenchPanel('reports')">Reports</button>
-      <button type="button" class="new-chat-btn" data-wb-panel="project" onclick="showProjectWorkbenchPanel('project')">Project</button>
+      <button type="button" class="new-chat-btn wb-nav-primary" data-wb-panel="chat" data-wb-primary onclick="showProjectWorkbenchPanel('chat')">Chat</button>
+      <button type="button" class="new-chat-btn wb-nav-primary" data-wb-panel="entities" data-wb-primary onclick="showProjectWorkbenchPanel('entities')">Create &amp; edit</button>
+      <button type="button" class="new-chat-btn wb-nav-primary" data-wb-panel="changes" data-wb-primary onclick="showProjectWorkbenchPanel('changes')">Review drafts</button>
+      <button type="button" class="new-chat-btn wb-nav-more" id="wb-more-panels" aria-expanded="false" aria-controls="wb-secondary-panels">More <span aria-hidden="true">▾</span></button>
+      <div class="wb-nav-secondary" id="wb-secondary-panels" hidden role="group" aria-label="More Workbench panels">
+        <button type="button" class="new-chat-btn" data-wb-panel="sources" data-wb-secondary onclick="showProjectWorkbenchPanel('sources')">Sources</button>
+        <button type="button" class="new-chat-btn" data-wb-panel="agent" data-wb-secondary onclick="showProjectWorkbenchPanel('agent')">Agent</button>
+        <button type="button" class="new-chat-btn" data-wb-panel="plan" data-wb-secondary onclick="showProjectWorkbenchPanel('plan')">Plan &amp; Jobs</button>
+        <button type="button" class="new-chat-btn" data-wb-panel="media" data-wb-secondary onclick="showProjectWorkbenchPanel('media')">Media</button>
+        <button type="button" class="new-chat-btn" data-wb-panel="audit" data-wb-secondary onclick="showProjectWorkbenchPanel('audit')">Audit</button>
+        <button type="button" class="new-chat-btn" data-wb-panel="reports" data-wb-secondary onclick="showProjectWorkbenchPanel('reports')">Reports</button>
+        <button type="button" class="new-chat-btn" data-wb-panel="project" data-wb-secondary onclick="showProjectWorkbenchPanel('project')">Project</button>
+      </div>
     </div>
     <div id="wb-answer">
     <button type="button" class="wb-hbtn wb-fold" id="wb-answer-toggle" aria-expanded="true" aria-controls="wb-answer-body"><span aria-hidden="true">⚙</span> <span>Answer settings</span></button>
@@ -337,7 +341,19 @@
   <nav class="wb-botbar" id="wb-slot-botbar" aria-label="Workbench bar" hidden></nav>
 </div>
 <script>const WB_WORLD = {{ (world.name if world else "") | tojson }};
-const WB_WORLD_ID = {{ (world.id if world else 0) | tojson }};</script>
+const WB_WORLD_ID = {{ (world.id if world else 0) | tojson }};
+const WB_PANEL_ASSETS = {
+  entities: [
+    "/static/js/workbench-entities.js?v={{ asset_v('js/workbench-entities.js') }}",
+    "/static/js/workbench-entities-ai.js?v={{ asset_v('js/workbench-entities-ai.js') }}",
+    "/static/js/workbench-entities-ask.js?v={{ asset_v('js/workbench-entities-ask.js') }}",
+    "/static/js/workbench-entities-ideas.js?v={{ asset_v('js/workbench-entities-ideas.js') }}",
+    "/static/js/workbench-entities-edit.js?v={{ asset_v('js/workbench-entities-edit.js') }}",
+    "/static/js/workbench-entities-focus.js?v={{ asset_v('js/workbench-entities-focus.js') }}",
+    "/static/js/workbench-entities-thin.js?v={{ asset_v('js/workbench-entities-thin.js') }}",
+    "/static/js/workbench-entities-ui.js?v={{ asset_v('js/workbench-entities-ui.js') }}"
+  ]
+};</script>
 <script src="/static/js/keyboard-inset.js?v={{ asset_v('js/keyboard-inset.js') }}"></script>
 <script src="/static/js/workbench-layout.js?v={{ asset_v('js/workbench-layout.js') }}"></script>
 <script src="/static/js/workbench-input-memory.js?v={{ asset_v('js/workbench-input-memory.js') }}"></script>
@@ -370,15 +386,7 @@ const WB_WORLD_ID = {{ (world.id if world else 0) | tojson }};</script>
 <script src="/static/js/workbench-put.js?v={{ asset_v('js/workbench-put.js') }}"></script>
 <script src="/static/js/workbench-put-ui.js?v={{ asset_v('js/workbench-put-ui.js') }}"></script>
 <script src="/static/js/text-format-toolbar.js?v={{ asset_v('js/text-format-toolbar.js') }}"></script>
-<script src="/static/js/workbench-entities.js?v={{ asset_v('js/workbench-entities.js') }}"></script>
-<script src="/static/js/workbench-entities-ai.js?v={{ asset_v('js/workbench-entities-ai.js') }}"></script>
-<script src="/static/js/workbench-entities-ask.js?v={{ asset_v('js/workbench-entities-ask.js') }}"></script>
-<script src="/static/js/workbench-entities-ideas.js?v={{ asset_v('js/workbench-entities-ideas.js') }}"></script>
-<script src="/static/js/workbench-entities-edit.js?v={{ asset_v('js/workbench-entities-edit.js') }}"></script>
 <script src="/static/js/workbench-pictures.js?v={{ asset_v('js/workbench-pictures.js') }}"></script>
-<script src="/static/js/workbench-entities-focus.js?v={{ asset_v('js/workbench-entities-focus.js') }}"></script>
-<script src="/static/js/workbench-entities-thin.js?v={{ asset_v('js/workbench-entities-thin.js') }}"></script>
-<script src="/static/js/workbench-entities-ui.js?v={{ asset_v('js/workbench-entities-ui.js') }}"></script>
 <script src="/static/js/workbench-style.js?v={{ asset_v('js/workbench-style.js') }}"></script>
 <script src="/static/js/workbench-image.js?v={{ asset_v('js/workbench-image.js') }}"></script>
 <script src="/static/js/workbench-tags.js?v={{ asset_v('js/workbench-tags.js') }}"></script>

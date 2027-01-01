@@ -50,6 +50,43 @@ test('the line of what is switched on names only what is on', () => {
   assert.equal(L.modesLine(Object.assign({}, off, { effort: 'High', create: true, askFirst: true, variants: 3, options: 2 }), t), 'Effort: High · ✨ Create · ❓ Ask me first · Variants 3 · Text options 2');
 });
 
+test('the Workbench has three primary workflows and keeps advanced panels under More', () => {
+  assert.deepEqual(L.PRIMARY_PANELS, ['chat', 'entities', 'changes']);
+  assert.deepEqual(L.SECONDARY_PANELS, ['sources', 'agent', 'plan', 'media', 'audit', 'reports', 'project']);
+  for (const panel of L.PRIMARY_PANELS) assert.match(html, new RegExp('data-wb-panel="' + panel + '" data-wb-primary'));
+  for (const panel of L.SECONDARY_PANELS) assert.match(html, new RegExp('data-wb-panel="' + panel + '" data-wb-secondary'));
+  assert.match(html, /id="wb-more-panels" aria-expanded="false" aria-controls="wb-secondary-panels"/);
+  assert.match(html, /id="wb-write-policy" hidden/);
+});
+
+test('the new workflow and write-policy labels exist in every Workbench language', () => {
+  for (const code of ['ru', 'de', 'es', 'fr', 'ja', 'zh']) {
+    const d = JSON.parse(read('static/i18n/' + code + '.json'));
+    for (const key of ['Create & edit', 'Review drafts', 'Agent may write immediately', 'Review before writing']) {
+      assert.ok(d[key], code + ': ' + key);
+    }
+  }
+});
+
+test('Classic starts with answer controls folded on a computer, while the other layouts retain their defaults', () => {
+  assert.equal(L.defaultFold('desktop', 'classic', 'answer', false), true);
+  assert.equal(L.defaultFold('desktop', 'focus', 'answer', false), false);
+  assert.equal(L.defaultFold('phone', 'classic', 'answer', false), false);
+  assert.equal(L.defaultFold('desktop', 'compact', 'answer', true), true);
+});
+
+test('the Entities scripts load only when that workflow opens', () => {
+  const eager = [...html.matchAll(/<script src="([^"]*workbench-entities[^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(eager, [], 'entity workflow scripts are not eager page dependencies');
+  assert.match(html, /const WB_PANEL_ASSETS = \{[\s\S]*entities: \[[\s\S]*workbench-entities-ui\.js/);
+  assert.match(read('static/js/workbench.js'), /async function wbLoadPanel/);
+  const loader = read('static/js/workbench.js');
+  assert.match(loader, /_wbLoadedScripts\.add\(src\)/, 'successful lazy loads are remembered');
+  assert.match(loader, /s\.onerror = \(\) => \{ s\.remove\(\)/, 'failed loads can be retried');
+  assert.match(read('static/js/workbench-panels.js'), /await window\.wbLoadPanel\(name\)/);
+  assert.match(html, /<script src="\/static\/js\/workbench-pictures\.js/, 'chat picture notes remain eagerly available');
+});
+
 test('the page has one of each control, and every slot, block and option the script uses', () => {
   const all = html.replace('{% include "workbench/_panels.html" %}', panels);
   const ids = [...all.matchAll(/\sid="([^"{]+)"/g)].map((m) => m[1]);
@@ -67,8 +104,10 @@ test('the page has one of each control, and every slot, block and option the scr
 
 test('the style sheet honours reduced motion, safe areas and the keyboard', () => {
   const css = read('static/css/workbench-layout.css');
+  const workbenchCss = read('static/css/workbench.css');
   assert.match(css, /prefers-reduced-motion:reduce\)\{\.wb-drawer\{animation:none\}/);
   assert.match(css, /env\(safe-area-inset-bottom\)/);
+  assert.match(workbenchCss, /\.wb-side \.wb-nav-secondary\{[^}]*width:100%[^}]*\}/, 'Studio keeps More inside its narrow sidebar');
   assert.match(css, /html\[data-wb-kb\]\{--wb-kb:var\(--kb-inset,0px\)\}/);
   assert.doesNotMatch(css, /data-wb-panel=/, 'the tabs own that attribute');
   assert.match(css, /\.wb-hbtn\{min-height:44px/);

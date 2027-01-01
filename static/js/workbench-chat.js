@@ -741,14 +741,22 @@
     if (!messages.length) {
       const hint = document.createElement("div");
       hint.className = "wb-chat-empty";
-      hint.textContent = "Ask anything about your world: who rules the Iron Guild? what happened in session 4? which quests mention the lighthouse? Each answer cites the passages it used.";
+      hint.textContent = "Start with the task in front of you. The Workbench will use this project's sources and keep proposed world changes in review.";
       const chips = document.createElement("div"); chips.className = "wb-starters";
-      ["Summarize what is established about the main factions and what each wants.",
-       "Which NPCs and quests are connected but have no clear next step?",
-       "Find contradictions or loose threads in the lore.",
-       "What should I prepare for the next session, given the open quests?"].forEach((q) => {
-        const b = document.createElement("button"); b.type = "button"; b.className = "wb-starter"; b.textContent = q;
-        b.onclick = () => { if (!busy) ask(q); };
+      [
+        { title: "Understand the world", text: "Ask a cited question, compare what the world says, or find a loose thread.", prompt: "Summarize what is established about the main factions, what each wants, and where the sources disagree." },
+        { title: "Create or edit an entry", text: "Start a guided entity draft with questions, ideas, preview, and safe review.", panel: "entities" },
+        { title: "Prepare the next session", text: "Turn open quests, factions, and recent events into a focused prep list.", prompt: "What should I prepare for the next session, given the open quests and what happened most recently?" },
+      ].forEach((item) => {
+        const b = document.createElement("button"); b.type = "button"; b.className = "wb-starter";
+        const title = document.createElement("strong"); title.textContent = item.title;
+        const text = document.createElement("small"); text.textContent = item.text;
+        b.append(title, text);
+        b.onclick = () => {
+          if (busy) return;
+          if (item.panel && root.showProjectWorkbenchPanel) root.showProjectWorkbenchPanel(item.panel);
+          else ask(item.prompt);
+        };
         chips.appendChild(b);
       });
       hint.appendChild(chips);
