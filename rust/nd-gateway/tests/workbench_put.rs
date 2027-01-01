@@ -273,6 +273,15 @@ async fn the_picker_puts_the_chat_entity_recent_and_named_ones_first_and_reads_c
     let (_, v) = r.call("GET", "/api/ai/projects/11/put/entities?q=mara", None).await;
     assert_eq!(v["entities"][0]["kind"], "character");
     assert!(!v["entities"][0]["summary"].as_str().unwrap().is_empty());
+    // other names are searched too, in either spelling, and named in the answer
+    r.db().execute("UPDATE entities SET aliases='The Ferryman; Паромщик' WHERE id=504", []).unwrap();
+    for q in ["ferryman", "Paromshik", "паромщ"] {
+        let (_, v) = r.call("GET", &format!("/api/ai/projects/11/put/entities?q={q}"), None).await;
+        assert_eq!(v["entities"][0]["name"], "Mara", "{q}: {v}");
+        assert!(v["entities"][0]["alias"].as_str().is_some_and(|a| !a.is_empty()), "{q}: {v}");
+    }
+    let (_, v) = r.call("GET", "/api/ai/projects/11/put/entities?q=The%20Ferryman", None).await;
+    assert_eq!(v["entities"][0]["exact"], true, "an other name in full is that entry");
 }
 
 #[tokio::test]

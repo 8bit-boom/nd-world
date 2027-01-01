@@ -250,12 +250,26 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-dr-left ul{margin:.1rem 0 .2rem;padding-left:1.1rem;overflow-wrap:anywhere}.wb-dr-left li.wb-dr-warn{font-size:.76rem;color:var(--text-dim)}
 .wb-put-hidden{display:flex;gap:.4rem;align-items:center;min-height:44px;font-size:.8rem}.wb-put-hidden[hidden]{display:none}
 .wb-dr-add{background:rgba(58,138,90,.2)}.wb-dr-del{background:rgba(192,80,77,.2)}.wb-dr-gap{color:var(--text-dim)}
+.wb-dr-view{font-size:.82rem;color:var(--text);margin:.3rem 0;overflow-wrap:anywhere}
+.wb-dr-part{margin:.35rem 0}
+.wb-dr-secret{border-left:3px solid #b8892a;padding-left:.5rem}
+.wb-dr-md,.wb-dr-text{overflow-wrap:anywhere}.wb-dr-text{white-space:pre-wrap}.wb-dr-md img{max-width:100%}
+.wb-dr-fields{display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr);gap:.1rem .6rem;margin:0}.wb-dr-fields dt{color:var(--text-dim)}.wb-dr-fields dd{margin:0;overflow-wrap:anywhere}
+.wb-dr-link{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;margin:.2rem 0;font-size:.8rem}
+.wb-dr-linkname{flex:1 1 9rem;min-width:0;overflow-wrap:anywhere}
+.wb-dr-linkhost{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center}.wb-dr-linkhost .wb-input{margin:0}
+.wb-dr-choices{display:flex;flex-wrap:wrap;gap:.3rem;width:100%}
+.wb-dr-choice{text-align:left;overflow-wrap:anywhere}
+.wb-dr-held{font-weight:600}
+.wb-dr-set{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin:.4rem 0 0;font-size:.8rem}
 .wb-dr-result{min-height:1.2em;font-size:.78rem;color:var(--text);margin:.2rem 0;overflow-wrap:anywhere}
 .wb-dr-empty{color:var(--text-dim);padding:.5rem 0}
 @media (max-width:600px){
 .wb-dr-btn,.wb-dr-select{min-height:44px;padding:.4rem .8rem}
 .wb-dr-title{min-height:44px;justify-content:center}
 .wb-dr-tick,.wb-dr-bar input[type=checkbox]{width:24px;height:24px}
+.wb-dr-sticky{position:sticky;bottom:0;z-index:4;background:var(--bg3);border-top:1px solid var(--border);padding:.35rem 0;margin:.35rem 0 0}
+.wb-dr-linkhost>.wb-input,.wb-dr-choice{flex:1 1 100%}
 }
 .wb-main [data-wb-section] #project-change-list{max-height:none!important;overflow:visible}
 

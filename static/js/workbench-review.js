@@ -7,6 +7,12 @@
   const openIds = new Set();   // cards that are open
   const ticked = new Set();
   let lastResult = '';
+  const held = new Map();      // drafts "Apply all" held back as likely duplicates: id -> what the server found
+  const skipped = new Set();   // held drafts the GM chose to leave for now
+  const rendered = new Map();  // text -> the page's own rendering of it
+  let kinds = [];
+  // a sentence with a number in it, in the page's language
+  const say = (s, n) => (root.ndI18n ? root.ndI18n.t(s) : s).split('{n}').join(String(n));
 
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const btn = (label, fn, cls) => { const b = el('button', 'new-chat-btn wb-dr-btn' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.onclick = fn; return b; };
@@ -48,8 +54,122 @@
     return box;
   }
 
+  // text shown as the entity page would show it (the server renders it; plain text until it answers)
+  function markdown(pid, text) {
+    const box = el('div', 'wb-dr-md rendered-md', text);
+    const show = (html) => { box.innerHTML = html; box.querySelectorAll('a').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; }); };
+    if (rendered.has(text)) show(rendered.get(text));
+    else post('/api/ai/projects/' + pid + '/render-md', { text }).then((r) => { if (r.ok) { rendered.set(text, r.data.html); show(r.data.html); } });
+    return box;
+  }
+
+  // an open draft of an entry, in full: description, what is hidden, GM note, template fields
+  function viewBox(pid, change) {
+    const p = change.payload || {};
+    const box = el('div', 'wb-dr-view');
+    const part = (label, node) => { const s = el('div', 'wb-dr-part'); s.appendChild(el('div', 'wb-dr-field', label)); s.appendChild(node); box.appendChild(s); return s; };
+    const own = (text) => { const d = el('div', 'wb-dr-text', text); d.setAttribute('data-i18n-skip', ''); return d; };
+    const tags = Array.isArray(p.tags) ? p.tags.map((t) => '#' + t).join(' ') : p.tags;
+    const line = [p.kind, p.subtype, tags, p.folder].filter(Boolean).join(' · ');
+    if (line) { const m = own(line); m.className = 'wb-dr-meta'; box.appendChild(m); }
+    if (p.aliases && p.aliases.length) part('Other names', own([].concat(p.aliases).join(', ')));
+    if (p.summary) part('Summary', own(p.summary));
+    const body = D.splitHidden(p.body);
+    if (body.open) part('Description', markdown(pid, body.open));
+    if (body.gm.length) part('Secrets (GM only)', markdown(pid, body.gm.join('\n\n'))).classList.add('wb-dr-secret');
+    if (body.limited.length) part('Only some readers', markdown(pid, body.limited.join('\n\n'))).classList.add('wb-dr-secret');
+    if (p.gm_note) part('GM note', own(p.gm_note)).classList.add('wb-dr-secret');
+    const fields = Object.assign({}, p.fields || {}, p.custom_fields || {});
+    if (Object.keys(fields).length) {
+      const dl = el('dl', 'wb-dr-fields'); dl.setAttribute('data-i18n-skip', '');
+      Object.keys(fields).forEach((k) => { dl.appendChild(el('dt', '', k)); dl.appendChild(el('dd', '', [].concat(fields[k]).join(', '))); });
+      part('Template fields', dl);
+    }
+    return box;
+  }
+
+  async function saveLinks(pid, change, payload, reload) {
+    const r = await post('/api/ai/projects/' + pid + '/changes/' + change.id + '/edit', { payload });
+    lastResult = r.ok ? 'Saved #' + change.id + '.' : 'Could not save #' + change.id + ': ' + (r.data.detail || r.status);
+    reload();
+  }
+
+  // "Choose entry": a search over the world (by name or other name) and the other waiting drafts
+  function chooser(pid, change, index, host, reload) {
+    host.replaceChildren();
+    const search = el('input', 'wb-input'); search.type = 'search'; search.placeholder = 'Search all entities…'; search.setAttribute('aria-label', 'Choose entry');
+    search.value = (change.links[index] || {}).to || '';
+    const list = el('div', 'wb-dr-choices');
+    host.append(search, list);
+    let seq = 0, timer = null;
+    const option = (label, to) => { const b = btn(label, () => saveLinks(pid, change, D.pointLink(change.payload, index, to), reload), 'wb-dr-choice'); b.setAttribute('data-i18n-skip', ''); list.appendChild(b); };
+    const fill = async () => {
+      const mine = ++seq, q = search.value.trim();
+      const r = await fetch('/api/ai/projects/' + pid + '/tag-entities?q=' + encodeURIComponent(q), { credentials: 'same-origin' });
+      const d = await r.json().catch(() => ({}));
+      if (mine !== seq) return;
+      list.replaceChildren();
+      (d.entities || []).slice(0, 8).forEach((e) => option(e.name + ' · ' + e.kind, { id: e.id, name: e.name }));
+      (window.__wbChanges || []).filter((c) => c.id !== change.id && c.status === 'draft' && c.kind === 'entity' && c.action === 'create' && String((c.payload || {}).name || '').toLowerCase().includes(q.toLowerCase()))
+        .slice(0, 8).forEach((c) => option('✎ ' + c.payload.name + ' #' + c.id, { change: c.id, name: c.payload.name }));
+      if (!list.childNodes.length) list.appendChild(el('div', 'wb-dr-meta', 'No entity found'));
+    };
+    search.oninput = () => { clearTimeout(timer); timer = setTimeout(fill, 150); };
+    fill();
+    search.focus();
+  }
+
+  // "Make a draft": a new draft under the name the connection asks for, so both can be applied together
+  function maker(pid, change, link, host, reload) {
+    host.replaceChildren();
+    const sel = el('select', 'wb-input wb-dr-select'); sel.setAttribute('aria-label', 'Kind of the new entity');
+    kinds.forEach((k) => { const o = el('option', '', k); o.value = k; sel.appendChild(o); });
+    const go = btn('Create', async () => {
+      go.disabled = true;
+      const r = await post('/api/ai/projects/' + pid + '/changes', { kind: 'entity', action: 'create', title: link.to, operation_id: 'link-' + change.id + '-' + Date.now().toString(36), payload: { name: link.to, kind: sel.value } });
+      lastResult = r.ok ? say('Draft made.') + ' ' + link.to : say('Could not make the draft.') + ' ' + (r.data.detail || r.status);
+      reload();
+    }, 'wb-dr-main');
+    host.append(sel, go);
+  }
+
+  // the connections of a waiting draft, each marked with where it goes
+  function linksBox(pid, change, m, reload) {
+    const box = el('div', 'wb-dr-links');
+    box.appendChild(el('div', 'wb-dr-field', 'Connections'));
+    m.links.forEach((l, i) => {
+      const row = el('div', 'wb-dr-link');
+      row.dataset.state = l.state;
+      const name = el('span', 'wb-dr-linkname', l.to + (l.type ? ' (' + l.type + ')' : '') + (l.name && l.name !== l.to ? ' → ' + l.name : ''));
+      name.setAttribute('data-i18n-skip', '');
+      const state = D.linkState(l.state);
+      row.append(name, el('span', 'wb-dr-badge wb-dr-' + state.tone, state.text));
+      const host = el('div', 'wb-dr-linkhost');
+      if (change.status === 'draft') {
+        row.appendChild(btn('Choose entry', () => chooser(pid, change, i, host, reload), 'wb-dr-choose'));
+        if (l.state === 'missing') row.appendChild(btn('Make a draft', () => maker(pid, change, l, host, reload), 'wb-dr-make'));
+      }
+      box.append(row, host);
+    });
+    return box;
+  }
+
+  // on an applied change: the connections still waiting for another draft
+  function waitingBox(m) {
+    const box = el('div', 'wb-dr-waiting');
+    m.waiting.forEach((w) => {
+      const row = el('div', 'wb-dr-link');
+      row.appendChild(el('span', 'wb-dr-meta', w.gone ? 'Connection not made, its draft was discarded:' : 'Made when this draft is applied:'));
+      const name = el('span', 'wb-dr-linkname', w.to + (w.type ? ' (' + w.type + ')' : '') + ' #' + w.change);
+      name.setAttribute('data-i18n-skip', '');
+      row.appendChild(name);
+      box.appendChild(row);
+    });
+    return box;
+  }
+
   function form(pid, change, reload) {
-    const fields = D.fieldsFor(change.kind, null, change.action);
+    const fields = D.fieldsFor(change.kind, D.templateOf(change.payload), change.action);
     const wrap = el('div', 'wb-dr-form');
     const inputs = {};
     fields.forEach((f) => {
@@ -57,6 +177,12 @@
       row.appendChild(el('span', 'wb-dr-label', f.label));
       let inp;
       if (f.type === 'area') { inp = el('textarea', 'wb-input'); inp.rows = f.rows || 4; inp.value = D.formValue(change.payload, f); }
+      else if (f.type === 'kind' && kinds.length) {
+        inp = el('select', 'wb-input');
+        const now = D.formValue(change.payload, f);
+        (now && !kinds.includes(now) ? [now].concat(kinds) : [''].concat(kinds)).forEach((k) => { const o = el('option', '', k || '—'); o.value = k; inp.appendChild(o); });
+        inp.value = now;
+      }
       else if (f.type === 'tri') {
         inp = el('select', 'wb-input');
         f.options.forEach(([v, t]) => { const o = el('option', '', t); o.value = v; inp.appendChild(o); });
@@ -88,22 +214,32 @@
       return r.ok;
     };
     bar.appendChild(btn('Save', async () => { await save(); reload(); }));
-    bar.appendChild(btn('Save and apply', async () => { if (await save()) await applyIds(pid, [change.id]); reload(); }, 'wb-dr-main'));
+    bar.appendChild(btn('Save and apply', async () => { if (await save()) await applyIds(pid, [change.id], seenDupe(change)); reload(); }, 'wb-dr-main'));
     bar.appendChild(btn('Discard', async () => { await post('/api/ai/projects/' + pid + '/changes/' + change.id + '/discard'); openIds.delete(change.id); reload(); }));
-    wrap.appendChild(bar);
-    return wrap;
+    // Apply and Discard stay within reach on a phone: the bar belongs to the card, not to the end of the form
+    bar.classList.add('wb-dr-sticky');
+    return { fields: wrap, bar };
   }
 
-  async function applyIds(pid, ids) {
+  // one card's own Apply creates a duplicate only when the card already says it is one
+  const seenDupe = (change) => (keptNew.has(change.id) || D.cardModel(change).dupes.some((d) => d.sure) ? [change.id] : []);
+
+  async function applyIds(pid, ids, anyway) {
     if (!ids.length) return;
-    const r = await post('/api/ai/projects/' + pid + '/changes/apply-many', { ids });
+    const r = await post('/api/ai/projects/' + pid + '/changes/apply-many', { ids, allow_duplicate: anyway || [] });
     if (!r.ok) { lastResult = 'Could not apply: ' + (r.data.detail || r.status); return; }
     lastResult = D.resultText(r.data.results);
-    (r.data.results || []).forEach((x) => { if (x.ok) ticked.delete(x.id); });
+    (r.data.results || []).forEach((x) => {
+      if (x.ok) { ticked.delete(x.id); held.delete(x.id); }
+      if (x.held) { held.set(x.id, x); skipped.delete(x.id); }
+    });
   }
 
   function mergeBox(pid, change, m, reload) {
     const box = el('div', 'wb-dr-dupes');
+    const back = held.get(change.id);
+    if (back && !skipped.has(change.id)) box.appendChild(el('div', 'wb-dr-held', 'Held back by Apply all: it looks like a duplicate.'));
+    if (skipped.has(change.id)) box.appendChild(el('div', 'wb-dr-meta', 'Skipped: it stays a draft.'));
     m.dupes.forEach((d) => box.appendChild(el('div', 'wb-dr-dupe' + (d.sure ? ' wb-dr-sure' : ''), d.text + (d.id ? ' (#' + d.id + ')' : ''))));
     if (m.canMerge) {
       const row = el('div', 'wb-dr-actions');
@@ -119,7 +255,10 @@
         openIds.add(change.id);
         reload();
       }));
-      row.appendChild(btn('Keep as new', () => { keptNew.add(change.id); reload(); }));
+      if (back) {
+        row.appendChild(btn('Create anyway', async () => { held.delete(change.id); await applyIds(pid, [change.id], [change.id]); reload(); }, 'wb-dr-anyway'));
+        row.appendChild(btn('Skip', () => { skipped.add(change.id); ticked.delete(change.id); reload(true); }, 'wb-dr-skip'));
+      } else row.appendChild(btn('Keep as new', () => { keptNew.add(change.id); reload(); }));
       box.appendChild(row);
     }
     return box;
@@ -186,6 +325,9 @@
     const wrap = el('div', 'wb-dr-card');
     wrap.dataset.id = String(change.id);
     wrap.dataset.status = change.status;
+    const open = openIds.has(change.id);
+    const draftForm = open && m.canEdit ? form(pid, change, reload) : null;
+    if (open) wrap.classList.add('wb-dr-open');
     const head = el('div', 'wb-dr-head');
     if (m.canApply && change.status === 'draft') {
       const cb = el('input', 'wb-dr-tick'); cb.type = 'checkbox'; cb.checked = ticked.has(change.id); cb.setAttribute('aria-label', 'Select ' + m.title);
@@ -207,18 +349,21 @@
     if (m.dupes.length && change.status === 'draft' && !keptNew.has(change.id)) wrap.appendChild(mergeBox(pid, change, m, reload));
     m.warnings.forEach((w) => wrap.appendChild(el('div', 'wb-dr-warn', w)));
     if (m.notApplied.length && change.status !== 'undone') wrap.appendChild(leftBox(pid, change, m, reload));
-    if (change.status === 'draft') { const lb = loreBox(pid, change, m, reload); if (lb) wrap.appendChild(lb); }
-    if (openIds.has(change.id)) {
-      if (change.action === 'update') wrap.appendChild(diffBox(change)); else wrap.appendChild(summaryBox(change));
-      if (m.canEdit) wrap.appendChild(form(pid, change, reload));
+    // the connections list says which names do not exist, so the lore line about them is not said twice
+    if (change.status === 'draft') { const lb = loreBox(pid, change, m.links.length ? Object.assign({}, m, { lore: Object.assign({}, m.lore, { relations: [] }) }) : m, reload); if (lb) wrap.appendChild(lb); }
+    if (open) {
+      if (change.action === 'update') wrap.appendChild(diffBox(change)); else wrap.appendChild(change.kind === 'entity' ? viewBox(pid, change) : summaryBox(change));
     } else if (change.status === 'draft') wrap.appendChild(summaryBox(change));
+    if (m.links.length) wrap.appendChild(linksBox(pid, change, m, reload));
+    if (m.waiting.length) wrap.appendChild(waitingBox(m));
+    if (draftForm) wrap.appendChild(draftForm.fields);
     const acts = el('div', 'wb-dr-actions');
     if (change.status === 'draft' && !openIds.has(change.id)) {
-      acts.appendChild(btn('Apply', async () => { await applyIds(pid, [change.id]); reload(); }, 'wb-dr-main'));
+      acts.appendChild(btn('Apply', async () => { await applyIds(pid, [change.id], seenDupe(change)); reload(); }, 'wb-dr-main'));
       acts.appendChild(btn('Edit', () => { openIds.add(change.id); reload(true); }));
       acts.appendChild(btn('Discard', async () => { await post('/api/ai/projects/' + pid + '/changes/' + change.id + '/discard'); reload(); }));
     } else if (change.status === 'error') {
-      acts.appendChild(btn('Try again', async () => { await applyIds(pid, [change.id]); reload(); }));
+      acts.appendChild(btn('Try again', async () => { await applyIds(pid, [change.id], seenDupe(change)); reload(); }));
       acts.appendChild(btn('Discard', async () => { await post('/api/ai/projects/' + pid + '/changes/' + change.id + '/discard'); reload(); }));
     } else if (m.canUndo) {
       const link = typeof wbPageLink === 'function' ? wbPageLink(change) : '';
@@ -226,7 +371,15 @@
       acts.appendChild(btn('Undo', async () => { await undo(pid, change, reload); }));
     }
     if (acts.childNodes.length) wrap.appendChild(acts);
+    if (draftForm) wrap.appendChild(draftForm.bar);
     return wrap;
+  }
+
+  async function undoSet(pid, set, n, reload) {
+    if (!confirm(say('Undo all {n} changes of this set? Entries edited since stay.', n))) return;
+    const r = await post('/api/ai/projects/' + pid + '/changes/undo-set', { set });
+    lastResult = r.ok ? D.undoSetText(r.data) : 'Could not undo: ' + (r.data.detail || r.status);
+    reload();
   }
 
   async function undo(pid, change, reload) {
@@ -245,6 +398,7 @@
     const r = await fetch('/api/ai/projects/' + pid + '/changes', { credentials: 'same-origin' });
     const d = await r.json();
     window.__wbChanges = d.changes || [];
+    kinds = d.kinds || kinds;
     paint(pid, box, window.__wbChanges);
   }
 
@@ -266,9 +420,10 @@
       bar.appendChild(el('span', 'wb-dr-count', g.waitingCount + (g.waitingCount > 1 ? ' drafts waiting' : ' draft waiting')));
       const n = ticked.size;
       bar.appendChild(btn(n ? 'Apply ticked (' + n + ')' : 'Apply all', async () => {
-        const ids = (n ? [...ticked] : waitingIds).slice().sort((a, b) => a - b);
+        const ids = (n ? [...ticked] : waitingIds.filter((id) => !skipped.has(id))).slice().sort((a, b) => a - b);
+        if (!ids.length) return;
         if (!n && !confirm('Apply all ' + ids.length + ' drafts to the world? Each one can be undone afterwards.')) return;
-        await applyIds(pid, ids);
+        await applyIds(pid, ids, ids.filter((id) => keptNew.has(id)));
         reload();
       }, 'wb-dr-main'));
       bar.appendChild(btn(n ? 'Discard ticked (' + n + ')' : 'Discard all', async () => {
@@ -290,7 +445,25 @@
     };
     if (g.errors.length) section('Could not apply', g.errors);
     g.waiting.forEach((grp) => section(grp.label[0].toUpperCase() + grp.label.slice(1), grp.items));
-    section('Applied', g.applied.slice(0, 30));
+    // the changes one Apply all made together can be undone together
+    if (g.applied.length) {
+      const s = el('section', 'wb-dr-group');
+      s.appendChild(el('h3', 'wb-dr-h', 'Applied (' + Math.min(g.applied.length, 30) + ')'));
+      let shown = 0;
+      D.setsOf(g.applied).forEach((grp) => {
+        if (shown >= 30) return;
+        if (grp.set) {
+          const head = el('div', 'wb-dr-set');
+          head.dataset.set = String(grp.set);
+          head.appendChild(el('span', 'wb-dr-count', say('Applied together ({n})', grp.items.length)));
+          head.appendChild(btn('Undo this set', () => undoSet(pid, grp.set, grp.items.length, reload), 'wb-dr-undoset'));
+          s.appendChild(head);
+        }
+        grp.items.slice(0, 30 - shown).forEach((c) => s.appendChild(card(pid, c, reload)));
+        shown += grp.items.length;
+      });
+      box.appendChild(s);
+    }
     if (!changes.some((c) => ['draft', 'applied', 'error'].includes(c.status))) box.appendChild(el('div', 'wb-dr-empty', 'No staged world changes.'));
   }
 

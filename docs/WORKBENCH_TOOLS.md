@@ -244,6 +244,18 @@ Added functions: `d(sides)`, `roll("4d6kh3")` (a map with `total` and `detail`),
 - **Review (WB-07 .. WB-09).** `…/edit`, `…/retarget` (merge a new-entity draft into an existing entity: fill, append or replace; replace needs `confirm_replace`)
   and `…/apply-many` (a report per id). The page (`workbench-review.js` on `workbench-drafts.js`) groups drafts by kind, shows duplicate badges with
   "Merge into #id instead" / "Keep as new", a diff for updates, an edit form, and a bar that applies or discards the ticked ones and says which failed and why.
+- **Sets (`world_workbench/sets.rs`).** A connection may name another draft that is still waiting (by name, other name, or `to_change`: its change id). It is
+  kept on the applied change as `checks.waiting_links` and made when that draft is applied (or merged into an entry), in either order. A name that two such drafts
+  share is not guessed: the card lists it as not connected. An entry that existed before the drafts wins over a draft of the same name. A connection between two
+  drafts counts as written by both, so undoing either removes it.
+- **Apply all stops duplicates.** `…/apply-many` holds back a new entity whose name the world already has (exact, alias or normalised; the Entities tab's
+  rule), including one made earlier in the same run. The result says `held: true` with `duplicates`; `allow_duplicate: [ids]` creates it anyway. The card offers
+  Merge, Create anyway and Skip (it stays a draft). The single `…/apply` route does not stop.
+- **Undo this set.** Two or more changes applied by one `apply-many` share `checks.set`. `…/changes/undo-set {set}` takes them back, last first, with the
+  set's own connections; an entry edited, noted or connected by someone else since stays and is named (`kept: [{id, name, reasons}]`).
+- **The card.** An open draft of an entry shows the description as the page would, secrets, the GM note and template fields; the form has a list of the
+  world's kinds. Each connection is marked `exists`, `set`, `ambiguous` or `missing` (`links` in the change list), with "Choose entry" and "Make a draft".
+  On a phone the open card's Save and apply / Discard bar stays on screen. The Put picker also finds entries by their other names.
 
 ## The Entities tab (docs/ENTITIES_TAB_PLAN.md, passes 1 to 4)
 

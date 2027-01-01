@@ -39,8 +39,10 @@ for (const look of W.LOOKS) {
     const page = await W.openLook(browser, gw, look);
     const pid = await W.makeProject(page, gw.base, 'Review ' + look.name);
     const gname = 'Iron Guild ' + look.name;
+    // one courier per look: a second one of the same name is a duplicate, which Apply holds back
+    const courierName = 'Иван Петров ' + look.name;
     await stage(page, pid, 'a', 'entity', 'create', '', { kind: 'organization', name: gname, summary: 'Smiths and spies.', body: 'New text.' });
-    await stage(page, pid, 'b', 'entity', 'create', '', { kind: 'character', name: 'Иван Петров', summary: 'A courier.', tags: ['courier'] });
+    await stage(page, pid, 'b', 'entity', 'create', '', { kind: 'character', name: courierName, summary: 'A courier.', tags: ['courier'] });
     await stage(page, pid, 'c', 'quest', 'create', '', { title: 'Find the courier', summary: 'Where is he?' });
     await stage(page, pid, 'bad', 'entity', 'update', '99999', { summary: 'ghost' });
     await page.goto('/workbench?project=' + pid + '#changes');
@@ -64,7 +66,7 @@ for (const look of W.LOOKS) {
     assert.match(await merged.locator('.wb-dr-diff').innerText(), /\+ Smiths and spies\./);
     await W.shot(page, 'wb09-merge-diff-' + look.name);
     // edit the courier: the form saves and the badge says edited
-    const courier = page.locator('.wb-dr-card', { hasText: 'Иван Петров' }).first();
+    const courier = page.locator('.wb-dr-card', { hasText: courierName }).first();
     await courier.getByRole('button', { name: 'Edit' }).click();
     await courier.locator('[data-field=summary]').fill('A courier who owes the Guild.');
     await courier.getByRole('button', { name: 'Save', exact: true }).click();
@@ -81,15 +83,15 @@ for (const look of W.LOOKS) {
     await W.shot(page, 'wb09-applied-' + look.name);
     // the created courier is edited by hand, so Undo is refused and says why
     const db = gw.db();
-    db.prepare("UPDATE entities SET summary='Hand edited', updated_at='2030-01-01 00:00:00.000000' WHERE name='Иван Петров'").run();
+    db.prepare("UPDATE entities SET summary='Hand edited', updated_at='2030-01-01 00:00:00.000000' WHERE name=?").run(courierName);
     db.close();
     page.__problems.length = 0; // the refused undo below is a 409 the browser logs on purpose
     page.once('dialog', (dlg) => dlg.dismiss());
-    const applied = page.locator('.wb-dr-card[data-status=applied]', { hasText: 'Иван Петров' });
+    const applied = page.locator('.wb-dr-card[data-status=applied]', { hasText: courierName });
     await applied.getByRole('button', { name: 'Undo' }).click();
     await page.waitForFunction(() => /Not undone|Could not undo/.test(document.querySelector('.wb-dr-result').innerText));
     assert.match(await page.locator('.wb-dr-result').innerText(), /Not undone/);
-    assert.equal(await page.locator('.wb-dr-card[data-status=applied]', { hasText: 'Иван Петров' }).count(), 1, 'still applied');
+    assert.equal(await page.locator('.wb-dr-card[data-status=applied]', { hasText: courierName }).count(), 1, 'still applied');
     // targets are at least 44px high on a phone
     if (look.width < 600) {
       const small = await page.evaluate(() => [...document.querySelectorAll('#project-change-list button, #project-change-list select')].filter((b) => b.getBoundingClientRect().height < 43).length);

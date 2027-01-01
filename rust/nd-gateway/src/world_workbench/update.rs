@@ -10,7 +10,7 @@ use rusqlite::types::Value as Sql;
 use rusqlite::{params, Connection};
 use serde_json::{json, Map, Value};
 
-use super::drafts;
+use super::{drafts, sets};
 use crate::doc_import::{apply as di_apply, dupes};
 
 /// The columns an update writes, in the order history keeps them
@@ -25,7 +25,10 @@ pub(crate) struct Plan {
     fields: Map<String, Value>,
     /// the template the entity has after (0 = none)
     template_id: i64,
-    relations: Vec<(i64, String)>,
+    /// (target, relation, the draft of the set that made the target)
+    relations: Vec<(i64, String, Option<i64>)>,
+    /// connections to drafts that still wait: `{to, type, change}`
+    pub waiting: Vec<Value>,
     note: Option<String>,
     pub not_applied: Vec<Value>,
 }
@@ -64,7 +67,7 @@ fn matched(db: &Connection, wid: i64, id: i64, template: i64, payload: &Map<Stri
 }
 
 /// What applying `payload` to entity `id` would do. `auto`: the project applies by itself, so a draft never changes who sees the entity. None: no such entity.
-pub(crate) fn plan(db: &Connection, wid: i64, id: i64, payload: &Map<String, Value>, auto: bool) -> Option<Plan> {
+pub(crate) fn plan(db: &Connection, wid: i64, id: i64, payload: &Map<String, Value>, auto: bool, scope: &sets::Scope) -> Option<Plan> {
     let old = drafts::entity_now(db, wid, id);
     let old_map = old.as_object()?;
     let mut new = old_map.clone();
@@ -128,8 +131,9 @@ pub(crate) fn plan(db: &Connection, wid: i64, id: i64, payload: &Map<String, Val
     if asked > 0 && asked != template_id {
         not_applied.push(left("template", "", ""));
     }
-    // connections: only to entities that exist by id, exact name, alias or normalised name
-    let mut relations: Vec<(i64, String)> = Vec::new();
+    // connections: to entries that exist by id, exact name, alias or normalised name, and to drafts of the same set (sets.rs)
+    let mut relations: Vec<(i64, String, Option<i64>)> = Vec::new();
+    let mut waiting = Vec::new();
     let wanted = payload.get("relations").and_then(Value::as_array).cloned().unwrap_or_default();
     if !wanted.is_empty() {
         let existing = dupes::existing_of(db, wid);
@@ -137,16 +141,17 @@ pub(crate) fn plan(db: &Connection, wid: i64, id: i64, payload: &Map<String, Val
             let to = r.get("to").and_then(Value::as_str).unwrap_or("");
             let ty = r.get("type").and_then(Value::as_str).filter(|t| !t.is_empty()).unwrap_or("related to");
             let shown = format!("{to} ({ty})");
-            let by_id = r.get("to_id").and_then(Value::as_i64).filter(|t| existing.iter().any(|e| e.id == *t));
-            match by_id.or_else(|| drafts::resolve_name(&existing, to)) {
-                None => not_applied.push(left("rel_unknown", &shown, "")),
-                Some(t) if t == id => not_applied.push(left("rel_self", &shown, "")),
-                Some(t) => {
+            match scope.find(db, wid, &existing, &r) {
+                sets::Link::Unknown => not_applied.push(left("rel_unknown", &shown, "")),
+                sets::Link::Ambiguous => not_applied.push(left("rel_ambiguous", &shown, "")),
+                sets::Link::Waiting(change) => waiting.push(json!({"to": to, "type": ty, "change": change})),
+                sets::Link::Entity { id: t, .. } if t == id => not_applied.push(left("rel_self", &shown, "")),
+                sets::Link::Entity { id: t, peer } => {
                     let there = db.query_row("SELECT 1 FROM entity_relations WHERE world_id=?1 AND source_id=?2 AND target_id=?3 AND lower(relation)=lower(?4)", params![wid, id, t, ty], |_| Ok(())).is_ok();
                     if there || relations.iter().any(|x| x.0 == t && x.1.eq_ignore_ascii_case(ty)) {
                         not_applied.push(left("rel_exists", &shown, ""));
                     } else {
-                        relations.push((t, ty.to_string()));
+                        relations.push((t, ty.to_string(), peer));
                     }
                 }
             }
@@ -160,7 +165,7 @@ pub(crate) fn plan(db: &Connection, wid: i64, id: i64, payload: &Map<String, Val
         }
     }
     let columns = COLUMNS.into_iter().filter(|c| new.get(*c) != old_map.get(*c)).collect();
-    Some(Plan { new, columns, fields, template_id, relations, note, not_applied })
+    Some(Plan { new, columns, fields, template_id, relations, waiting, note, not_applied })
 }
 
 /// The fields a draft would write that changed since it was staged (`expected` is what the entity held then). Additions to tags and other names never
@@ -239,10 +244,11 @@ pub(crate) fn apply(db: &Connection, wid: i64, id: i64, user_id: i64, plan: &Pla
         }
         let fields = (!plan.fields.is_empty()).then_some((&cf, plan.template_id));
         write_row(db, wid, id, &plan.new, fields, crate::entity_history::SRC_WORKBENCH)?;
-        let mut relations = Vec::new();
-        for (target, relation) in &plan.relations {
+        let (mut relations, mut shared) = (Vec::new(), Vec::new());
+        for (target, relation, peer) in &plan.relations {
             let rid = crate::orm::insert(db, "entity_relations", &[("world_id", Sql::Integer(wid)), ("source_id", Sql::Integer(id)), ("target_id", Sql::Integer(*target)), ("relation", Sql::Text(relation.clone()))]).ok_or("A connection could not be saved")?;
             relations.push(rid);
+            shared.extend(peer.map(|p| (p, rid)));
         }
         let (mut note_ids, mut note_texts) = (Vec::new(), Map::new());
         if let Some(text) = &plan.note {
@@ -255,6 +261,7 @@ pub(crate) fn apply(db: &Connection, wid: i64, id: i64, user_id: i64, plan: &Pla
         applied["fields_set"] = Value::Object(plan.fields.clone());
         applied["fields_before"] = Value::Object(before_fields);
         applied["relations"] = json!(relations);
+        applied["shared"] = json!(shared);
         applied["note_ids"] = json!(note_ids);
         applied["note_texts"] = Value::Object(note_texts);
         Ok(applied)

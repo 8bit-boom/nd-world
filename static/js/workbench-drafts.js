@@ -26,6 +26,7 @@
     rel_unknown: "Connection not made, nothing is called that: {name}.",
     rel_self: "Connection not made, an entry cannot connect to itself: {name}.",
     rel_exists: "Connection already there: {name}.",
+    rel_ambiguous: "Connection not made, two drafts are called that: {name}.",
     field_unknown: "No template field takes “{name}”. Its text: {value}",
     field_kept: "Field “{name}” already has text, so it was kept. Not used: {value}",
     kind: "The kind stays {name}. The draft says {value}.",
@@ -50,7 +51,7 @@
     const f = (key, label, type, extra) => Object.assign({ key, label, type }, extra || {});
     const seen = () => (action === "update" ? f("visible_to_players", "Players can see it", "tri", { options: VISIBILITY }) : f("visible_to_players", "Players can see it", "bool"));
     if (kind === "entity") {
-      const fields = [f("name", "Name", "line"), f("kind", "Kind", "line"), f("subtype", "Subtype", "line"), f("summary", "Summary", "area", { rows: 3 }), f("body", "Description", "area", { rows: 8 }), f("tags", "Tags", "list"), f("aliases", "Other names", "list"), f("folder", "Folder", "line"), seen()];
+      const fields = [f("name", "Name", "line"), f("kind", "Kind", "kind"), f("subtype", "Subtype", "line"), f("summary", "Summary", "area", { rows: 3 }), f("body", "Description", "area", { rows: 8 }), f("gm_note", "GM note", "area", { rows: 3 }), f("tags", "Tags", "list"), f("aliases", "Other names", "list"), f("folder", "Folder", "line"), seen()];
       if (action === "update") fields.shift();
       const extra = template && Array.isArray(template.fields) ? template.fields : [];
       extra.forEach((t) => { if (t && t.key) fields.push(f("fields." + t.key, t.label || t.key, "line", { custom: true })); });
@@ -62,6 +63,60 @@
     if (kind === "session") return [f("title", "Title", "line"), f("summary", "Summary", "area", { rows: 4 })];
     if (kind === "random_table") return [f("name", "Name", "line"), f("description", "Description", "area", { rows: 3 })];
     return [];
+  }
+
+  // The template fields a payload carries, as a template for the form ({fields: [{key, label}]})
+  function templateOf(payload) {
+    const p = payload || {};
+    return { fields: Object.keys(Object.assign({}, p.fields || {}, p.custom_fields || {})).map((key) => ({ key, label: key })) };
+  }
+
+  // A description split for review: what everyone reads, what only the GM reads, and what only some readers read
+  function splitHidden(body) {
+    const gm = [], limited = [];
+    const open = String(body || "")
+      .replace(/\[gmonly\]([\s\S]*?)(?:\[\/gmonly\]|$)/gi, (_, t) => { if (t.trim()) gm.push(t.trim()); return ""; })
+      .replace(/\[for=[0-9][^\]]*\]([\s\S]*?)\[\/for\]|\[reveal=[^\]]*\]([\s\S]*?)\[\/reveal\]/gi, (_, a, b) => { const t = (a || b || "").trim(); if (t) limited.push(t); return ""; })
+      .replace(/\n{3,}/g, "\n\n").trim();
+    return { open, gm, limited };
+  }
+
+  // where a connection of a waiting draft goes, in words
+  const LINK_STATES = { exists: ["ok", "exists"], set: ["info", "in this set"], ambiguous: ["warn", "two drafts share this name"], missing: ["warn", "not found"] };
+  function linkState(state) { const s = LINK_STATES[state] || LINK_STATES.missing; return { tone: s[0], text: s[1] }; }
+
+  // The payload with the connection at `index` pointed at an entry (`{id, name}`) or at another draft (`{change, name}`)
+  function pointLink(payload, index, to) {
+    const rels = (Array.isArray(payload && payload.relations) ? payload.relations : []).slice();
+    const was = rels[index];
+    if (!was) return Object.assign({}, payload || {});
+    const next = { to: String(to.name || ""), type: (typeof was === "string" ? "" : was.type) || "" };
+    if (to.id) next.to_id = to.id; else if (to.change) next.to_change = to.change;
+    rels[index] = next;
+    return Object.assign({}, payload, { relations: rels });
+  }
+
+  // The applied changes, those one "Apply all" made together: [{set, items}] for sets of two or more still applied, then the rest under set 0
+  function setsOf(applied) {
+    const by = new Map();
+    (applied || []).forEach((c) => { const s = (c.checks && c.checks.set) || 0; if (!by.has(s)) by.set(s, []); by.get(s).push(c); });
+    const out = [], rest = [];
+    (applied || []).forEach((c) => {
+      const s = (c.checks && c.checks.set) || 0;
+      if (s && by.get(s).length > 1) { if (!out.some((g) => g.set === s)) out.push({ set: s, items: by.get(s) }); }
+      else rest.push(c);
+    });
+    if (rest.length) out.push({ set: 0, items: rest });
+    return out;
+  }
+
+  // What an "Undo this set" did, in words
+  function undoSetText(data, t) {
+    const say = t || (root.ndI18n && root.ndI18n.t) || ((x) => x);
+    const n = ((data && data.undone) || []).length, kept = (data && data.kept) || [];
+    let out = say("Undone: {n}.").split("{n}").join(String(n));
+    if (kept.length) out += " " + say("Kept: {list}").split("{list}").join(kept.map((k) => k.name + " (" + (k.reasons || []).join("; ") + ")").join(", "));
+    return out;
   }
 
   function howWords(how) { return HOW_WORDS[how] || "looks similar"; }
@@ -117,6 +172,7 @@
       title: c.title || payload.name || payload.title || "Untitled draft",
       label: verb + " " + (KIND_NAMES[c.kind] || c.kind),
       badges, warnings, dupes, lore, error: c.error || "",
+      links: Array.isArray(c.links) ? c.links : [], waiting: Array.isArray(c.waiting) ? c.waiting : [],
       notApplied: (checks.not_applied || []).map((x) => notAppliedText(x)),
       canAddBelow: draft && !!checks.retargeted && (checks.not_applied || []).some((x) => x.code === "body_kept"),
       canCheck: draft && c.kind === "entity",
@@ -231,15 +287,18 @@
   }
 
   // The words after a bulk apply: which ones worked and why the others did not
-  function resultText(results) {
+  function resultText(results, t) {
+    const say = t || (root.ndI18n && root.ndI18n.t) || ((x) => x);
     const r = results || [];
     const ok = r.filter((x) => x.ok).length;
-    const bad = r.filter((x) => !x.ok);
-    if (!bad.length) return ok + (ok === 1 ? " change applied." : " changes applied.");
-    return ok + " applied, " + bad.length + " did not: " + bad.map((x) => "#" + x.id + " " + (x.detail || "failed")).join("; ");
+    const bad = r.filter((x) => !x.ok && !x.held);
+    const held = r.filter((x) => x.held).length;
+    const tail = held ? " " + say("Held back as likely duplicates: {n}. Choose on the card.").split("{n}").join(String(held)) : "";
+    if (!bad.length) return ok + (ok === 1 ? " change applied." : " changes applied.") + tail;
+    return ok + " applied, " + bad.length + " did not: " + bad.map((x) => "#" + x.id + " " + (x.detail || "failed")).join("; ") + tail;
   }
 
-  const api = { esc, fieldsFor, cardModel, loreModel, groupChanges, diffLines, foldDiff, mix, payloadFromForm, formValue, howWords, resultText, toList, notAppliedText };
+  const api = { esc, fieldsFor, cardModel, loreModel, groupChanges, diffLines, foldDiff, mix, payloadFromForm, formValue, howWords, resultText, toList, notAppliedText, templateOf, splitHidden, linkState, pointLink, setsOf, undoSetText };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbDrafts = api;
 })(typeof window !== "undefined" ? window : globalThis);

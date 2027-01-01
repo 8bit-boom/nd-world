@@ -62,6 +62,7 @@ test("pickers and reports say it plainly", () => {
   assert.equal(p.badgeOf({ named: true }), "named in the text");
   assert.equal(p.badgeOf({}), "");
   assert.equal(p.rowLabel({ name: "Barracks", kind: "location" }), "Barracks · location");
+  assert.equal(p.rowLabel({ name: "Mara", kind: "character", alias: "The Ferryman" }), "Mara (The Ferryman) · character");
   const list = [{ id: 1, name: "Barracks", exact: true }, { id: 2, name: "Barracks Annex" }];
   assert.equal(p.pickOne(list, "barracks").id, 1);
   assert.equal(p.pickOne([{ id: 5, name: "Only" }], "o").id, 5);

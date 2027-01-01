@@ -537,8 +537,8 @@ fn about_entity(db: &Connection, wid: i64, pid: i64, chat_id: i64) -> Option<i64
 
 /// `GET …/put/entities?q=&chat_id=&hint=`
 pub(crate) fn entities(db: &Connection, wid: i64, pid: i64, q: &str, chat_id: i64, hint: &str) -> Value {
-    let rows: Vec<(i64, String, String, String)> = db.prepare("SELECT id, kind, name, COALESCE(summary,'') FROM entities WHERE world_id=?1 ORDER BY name LIMIT 6000")
-        .and_then(|mut s| s.query_map(params![wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map(|it| it.flatten().collect())).unwrap_or_default();
+    let rows: Vec<(i64, String, String, String, String)> = db.prepare("SELECT id, kind, name, COALESCE(summary,''), COALESCE(aliases,'') FROM entities WHERE world_id=?1 ORDER BY name LIMIT 6000")
+        .and_then(|mut s| s.query_map(params![wid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).map(|it| it.flatten().collect())).unwrap_or_default();
     let recent: Vec<i64> = db.prepare("SELECT ref FROM ai_project_changes WHERE project_id=?1 AND world_id=?2 AND operation_id LIKE 'put-%' AND status='applied' AND kind IN ('entity','entity_stats','gm_note') AND action IN ('update','create') ORDER BY id DESC LIMIT 40")
         .and_then(|mut s| s.query_map(params![pid, wid], |r| r.get::<_, String>(0)).map(|it| it.flatten().filter_map(|x| x.parse::<i64>().ok()).collect())).unwrap_or_default();
     let mut recent_ids: Vec<i64> = Vec::new();
@@ -549,18 +549,22 @@ pub(crate) fn entities(db: &Connection, wid: i64, pid: i64, q: &str, chat_id: i6
     let qk = search_key(q);
     let ql = q.trim().to_lowercase();
     let mut out: Vec<(i32, Value)> = Vec::new();
-    for (id, kind, name, summary) in rows {
+    for (id, kind, name, summary, aliases) in rows {
+        // (primary.rs) by name or other name, in either spelling
+        let found = (!ql.is_empty()).then(|| super::primary::name_match(&name, &aliases, q)).flatten();
+        if !ql.is_empty() && found.is_none() { continue; }
         let nk = search_key(&name);
-        let matches = ql.is_empty() || name.to_lowercase().contains(&ql) || (!qk.is_empty() && nk.contains(&qk));
-        if !matches { continue; }
-        let named = name.chars().count() >= MIN_NAME_HINT && !hint.is_empty() && (hint_l.contains(&name.to_lowercase()) || (!nk.is_empty() && nk.len() >= MIN_NAME_HINT && hint_key.contains(&nk)));
+        let named = !hint.is_empty() && std::iter::once(name.as_str()).chain(aliases.split([',', ';'])).map(str::trim).any(|n| {
+            let k = search_key(n);
+            n.chars().count() >= MIN_NAME_HINT && (hint_l.contains(&n.to_lowercase()) || (!k.is_empty() && k.len() >= MIN_NAME_HINT && hint_key.contains(&k)))
+        });
         let is_about = about == Some(id);
         let is_recent = recent_ids.contains(&id);
         // the best first: the entity the chat is about, then ones put into lately, then the ones the text names, then an exact name, then the rest
-        let exact = !ql.is_empty() && (name.to_lowercase() == ql || nk == qk);
+        let exact = !ql.is_empty() && (name.to_lowercase() == ql || nk == qk || found.as_ref().is_some_and(|f| f.0 < 2));
         let rank = if is_about { 0 } else if is_recent { 1 } else if named { 2 } else if exact { 3 } else if !ql.is_empty() && (name.to_lowercase().starts_with(&ql) || nk.starts_with(&qk)) { 4 } else { 5 };
         let rank = if !ql.is_empty() && exact { rank.min(0) } else { rank };
-        out.push((rank, json!({"id": id, "kind": kind, "name": name, "summary": summary.chars().take(140).collect::<String>(), "about": is_about, "recent": is_recent, "named": named, "exact": exact})));
+        out.push((rank, json!({"id": id, "kind": kind, "name": name, "summary": summary.chars().take(140).collect::<String>(), "about": is_about, "recent": is_recent, "named": named, "exact": exact, "alias": found.and_then(|f| f.1)})));
     }
     out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1["name"].as_str().unwrap_or("").to_lowercase().cmp(&b.1["name"].as_str().unwrap_or("").to_lowercase())));
     let kind_hint = super::create_ctx::kind_hint_of(db, wid, &hint.chars().take(300).collect::<String>()).unwrap_or_default();

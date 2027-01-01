@@ -167,7 +167,8 @@
     if (e.named) return "named in the text";
     return "";
   }
-  function rowLabel(e) { return (e.name || "(unnamed)") + " · " + (e.kind || ""); }
+  // the other name a search found it by is shown too
+  function rowLabel(e) { return (e.name || "(unnamed)") + (e.alias ? " (" + e.alias + ")" : "") + " · " + (e.kind || ""); }
 
   // the confident choice among the entities a name search found: one exact match, else a single result
   function pickOne(list, name) {

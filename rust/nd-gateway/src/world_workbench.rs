@@ -23,6 +23,7 @@ mod audit;
 pub(crate) mod batch;
 pub(crate) mod lore;
 pub(crate) mod tune;
+mod sets;
 pub(crate) mod light;
 mod longtext;
 mod look;
@@ -112,6 +113,7 @@ enum Route {
     EditChange(i64, i64),
     RetargetChange(i64, i64),
     ApplyMany(i64),
+    UndoSet(i64),
     ListPlaybooks(i64),
     RunPlaybook(i64, String),
     ListJobs(i64),
@@ -275,6 +277,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "changes", cid, "apply"]) => Some(Route::ApplyChange(num(pid)?, num(cid)?)),
         ("GET", [pid, "changes", cid, "diff"]) => Some(Route::ChangeDiff(num(pid)?, num(cid)?)),
         ("POST", [pid, "changes", "apply-many"]) => Some(Route::ApplyMany(num(pid)?)),
+        ("POST", [pid, "changes", "undo-set"]) => Some(Route::UndoSet(num(pid)?)),
         ("POST", [pid, "drafts", "from-text"]) => Some(Route::DraftsFromText(num(pid)?)),
         ("POST", [pid, "suggest"]) => Some(Route::Suggest(num(pid)?)),
         ("POST", [pid, "batch"]) => Some(Route::BatchStart(num(pid)?)),
@@ -681,7 +684,7 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
     // the card says before Apply what an update would not take
     if kind == "entity" && action == "update" {
         let id = reference.parse::<i64>().unwrap_or(0);
-        if let Some(plan) = update::plan(db, wid, id, &payload_map, write_policy(db, wid, pid) == "auto_apply") {
+        if let Some(plan) = update::plan(db, wid, id, &payload_map, write_policy(db, wid, pid) == "auto_apply", &sets::Scope::of(db, wid, pid, 0)) {
             let mut map = checks.as_object().cloned().unwrap_or_default();
             update::listed(&mut map, &payload_map, Some(&plan));
             checks = Value::Object(map);
@@ -1027,6 +1030,9 @@ fn apply_change_as(db: &Connection, wid: i64, pid: i64, cid: i64, user_id: i64, 
     let mut applied_info = Value::Null;
     // what an update would not apply, rewritten with the change
     let mut left_out: Option<Option<Value>> = None;
+    // (sets.rs) connections to drafts that still wait, and those made to entries of the same set
+    let mut waiting: Vec<Value> = Vec::new();
+    let mut shared: Vec<(i64, i64)> = Vec::new();
     let apply_result: Result<(), String> = match (kind, action) {
         ("entity", "create") => {
             if payload.get("name").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
@@ -1039,6 +1045,9 @@ fn apply_change_as(db: &Connection, wid: i64, pid: i64, cid: i64, user_id: i64, 
                     let note_ids: Vec<i64> = c.notes.iter().map(|n| n.0).collect();
                     let note_texts: Map<String, Value> = c.notes.into_iter().map(|(id, text)| (id.to_string(), json!(text))).collect();
                     applied_info = json!({"updated_at": c.updated_at, "note_id": c.note_id, "note_ids": note_ids, "note_texts": note_texts, "relations": c.relations});
+                    left_out = Some((!c.not_applied.is_empty()).then(|| Value::Array(c.not_applied)));
+                    waiting = c.waiting;
+                    shared = c.shared;
                     Ok(())
                 }
                 Err(e) if e.starts_with("Unknown entity kind") => return detail(StatusCode::BAD_REQUEST, &e),
@@ -1275,7 +1284,7 @@ fn apply_change_as(db: &Connection, wid: i64, pid: i64, cid: i64, user_id: i64, 
         ("entity", "update") => {
             let id = reference.parse::<i64>().unwrap_or(0);
             let old = drafts::entity_now(db, wid, id);
-            let Some(mut plan) = update::plan(db, wid, id, &payload, auto) else {
+            let Some(mut plan) = update::plan(db, wid, id, &payload, auto, &sets::Scope::of(db, wid, pid, cid)) else {
                 return detail(StatusCode::NOT_FOUND, "No such entity");
             };
             // only a field this draft writes, changed since it was staged, stops it
@@ -1288,7 +1297,10 @@ fn apply_change_as(db: &Connection, wid: i64, pid: i64, cid: i64, user_id: i64, 
                 Ok(written) => {
                     before = old;
                     result_ref = id.to_string();
+                    let mut written = written;
+                    shared = written.as_object_mut().and_then(|m| m.remove("shared")).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
                     applied_info = written;
+                    waiting = plan.waiting.clone();
                     let mut checks = change["checks"].as_object().cloned().unwrap_or_default();
                     update::listed(&mut checks, &payload, Some(&plan));
                     left_out = Some(checks.get("not_applied").cloned());
@@ -1440,6 +1452,17 @@ fn apply_change_as(db: &Connection, wid: i64, pid: i64, cid: i64, user_id: i64, 
             if !applied_info.is_null() {
                 let _ = db.execute("UPDATE ai_project_changes SET checks_json=json_set(CASE WHEN checks_json='' THEN '{}' ELSE checks_json END, '$.applied', json(?1)) WHERE id=?2", params![applied_info.to_string(), cid]);
             }
+            // (a change applied a second time starts clean)
+            let _ = db.execute("UPDATE ai_project_changes SET checks_json=json_remove(checks_json, '$.waiting_links', '$.set', '$.set_pos') WHERE id=?1 AND checks_json<>''", params![cid]);
+            if !waiting.is_empty() {
+                let _ = db.execute("UPDATE ai_project_changes SET checks_json=json_set(CASE WHEN checks_json='' THEN '{}' ELSE checks_json END, '$.waiting_links', json(?1)) WHERE id=?2", params![Value::Array(waiting).to_string(), cid]);
+            }
+            if kind == "entity" {
+                sets::share(db, &shared);
+                if let Ok(entity) = result_ref.parse::<i64>() {
+                    sets::complete(db, wid, pid, cid, entity, action == "create");
+                }
+            }
             reply(StatusCode::OK, &list_changes(&db, wid, pid))
         }
         Err(error) => {
@@ -1518,6 +1541,7 @@ pub(crate) fn undo_change(db: &Connection, wid: i64, pid: i64, cid: i64, force: 
             return detail(StatusCode::CONFLICT, "Could not undo this change");
         }
         let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
+        sets::prune(db, wid, pid);
         return reply(StatusCode::OK, &list_changes(db, wid, pid));
     }
     if matches!(kind, "quest" | "fact") && action == "create" {
@@ -1539,6 +1563,7 @@ pub(crate) fn undo_change(db: &Connection, wid: i64, pid: i64, cid: i64, force: 
             return detail(StatusCode::CONFLICT, "Could not undo this change");
         }
         let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
+        sets::prune(db, wid, pid);
         return reply(StatusCode::OK, &list_changes(db, wid, pid));
     }
     // (WB-05) an update is undone only while the entity still reads what Apply wrote, unless the GM forces it
@@ -1689,14 +1714,18 @@ fn normalize_entity_kind(db: &Connection, wid: i64, kind: &str) -> Option<String
     valid_entity_kind(db, wid, alias).then(|| alias.to_string())
 }
 
-/// One of the world's entity kinds (the built-in ones plus the world's own custom kinds).
-fn valid_entity_kind(db: &Connection, wid: i64, kind: &str) -> bool {
+/// The world's entity kinds: the built-in ones plus the world's own custom kinds.
+fn world_kinds(db: &Connection, wid: i64) -> Vec<String> {
     let world = db.query_row("SELECT * FROM worlds WHERE id = ?1", [wid], |r| crate::layout::row_map(r)).ok();
     let kinds: Vec<String> = match nd_render::app::effective_kind_tables(world.as_ref()) {
         Some((k, _, _)) => k.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
         None => nd_render::app::data()["entity_kinds"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
     };
-    kinds.iter().any(|k| k == kind)
+    kinds
+}
+
+fn valid_entity_kind(db: &Connection, wid: i64, kind: &str) -> bool {
+    world_kinds(db, wid).iter().any(|k| k == kind)
 }
 
 fn now_secs() -> i64 {
@@ -2136,7 +2165,8 @@ fn list_changes(db: &Connection, wid: i64, pid: i64) -> Value {
             rows.push(row);
         }
     }
-    json!({"ok": true, "changes": rows})
+    sets::annotate(db, wid, pid, &mut rows);
+    json!({"ok": true, "changes": rows, "kinds": world_kinds(db, wid)})
 }
 
 /// The project's chats whose title or text holds `q` (accents and case ignored), each with a snippet around the first hit; everything when `q` is empty.
@@ -3485,7 +3515,7 @@ fn blocking(
             }
             if kind == "entity" && action == "update" {
                 let id = change["ref"].as_str().and_then(|r| r.parse::<i64>().ok()).unwrap_or(0);
-                let plan = update::plan(&db, wid, id, &payload, write_policy(&db, wid, pid) == "auto_apply");
+                let plan = update::plan(&db, wid, id, &payload, write_policy(&db, wid, pid) == "auto_apply", &sets::Scope::of(&db, wid, pid, cid));
                 update::listed(&mut checks, &payload, plan.as_ref());
             }
             checks.insert("edited".into(), json!(true));
@@ -3522,7 +3552,7 @@ fn blocking(
                 let mut before = change["before"].as_object().cloned().unwrap_or_default();
                 before.insert("body".into(), now_row["body"].clone());
                 checks.insert("merge_left".into(), Value::Array(unused));
-                let plan = update::plan(&db, wid, id, &payload, write_policy(&db, wid, pid) == "auto_apply");
+                let plan = update::plan(&db, wid, id, &payload, write_policy(&db, wid, pid) == "auto_apply", &sets::Scope::of(&db, wid, pid, cid));
                 update::listed(&mut checks, &payload, plan.as_ref());
                 let _ = db.execute(
                     "UPDATE ai_project_changes SET payload_json=?1, before_json=?2, checks_json=?3, updated_at=?4 WHERE id=?5 AND project_id=?6 AND world_id=?7 AND status='draft'",
@@ -3551,7 +3581,7 @@ fn blocking(
             checks.remove("dupes");
             checks.insert("retargeted".into(), json!({"from": "create", "target_id": target, "strategy": strategy}));
             checks.insert("merge_left".into(), Value::Array(unused));
-            let plan = update::plan(&db, wid, target, &payload, write_policy(&db, wid, pid) == "auto_apply");
+            let plan = update::plan(&db, wid, target, &payload, write_policy(&db, wid, pid) == "auto_apply", &sets::Scope::of(&db, wid, pid, cid));
             update::listed(&mut checks, &payload, plan.as_ref());
             let title = format!("{} (merge into {})", change["title"].as_str().unwrap_or(""), now_row["name"].as_str().unwrap_or(""));
             let _ = db.execute(
@@ -3646,10 +3676,24 @@ fn blocking(
             if ids.is_empty() || ids.len() > MAX_APPLY_MANY {
                 return detail(StatusCode::BAD_REQUEST, &format!("ids must hold 1 to {MAX_APPLY_MANY} change ids"));
             }
+            // (sets.rs) a likely duplicate is held back unless the GM says to create it anyway
+            let anyway: Vec<i64> = input.get("allow_duplicate").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
             let mut results = Vec::new();
+            let mut applied = Vec::new();
             for id in ids {
+                if !anyway.contains(&id) {
+                    if let Some(hit) = sets::held(&db, wid, pid, id) {
+                        results.push(json!({"id": id, "ok": false, "status": 409, "held": true, "detail": format!("Held back: there is already a {}.", hit["duplicate"]["name"].as_str().unwrap_or("entry with this name")),
+                            "duplicates": hit["duplicates"], "ref": Value::Null}));
+                        continue;
+                    }
+                }
+                let was = change_row(&db, wid, pid, id).is_some_and(|r| r["status"] == "applied");
                 let (status, body) = response_json(apply_change_by(&db, wid, pid, id, actor.user_id));
                 let ok = status.is_success();
+                if ok && !was {
+                    applied.push(id);
+                }
                 let row = change_row(&db, wid, pid, id);
                 results.push(json!({
                     "id": id, "ok": ok, "status": status.as_u16(),
@@ -3657,9 +3701,16 @@ fn blocking(
                     "ref": row.as_ref().map(|r| r["result_ref"].clone()).unwrap_or(Value::Null),
                 }));
             }
+            sets::mark(&db, &applied);
             let mut out = list_changes(&db, wid, pid);
             out["results"] = json!(results);
             reply(StatusCode::OK, &out)
+        }
+        Route::UndoSet(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            sets::undo_set(&db, wid, pid, input.get("set").and_then(Value::as_i64).unwrap_or(0))
         }
         Route::DiscardChange(pid, cid) => {
             if !project_exists(&db, wid, pid) {

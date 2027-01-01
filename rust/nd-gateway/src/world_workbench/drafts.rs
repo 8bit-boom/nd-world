@@ -240,15 +240,18 @@ pub(crate) fn normalize_entity(db: &Connection, wid: i64, pid: i64, raw: &Map<St
     (out, Value::Object(checks))
 }
 
-/// `relations_of`, keeping the id of an entry that names its target by id (`to_id`)
+/// `relations_of`, keeping the id of an entry that names its target by id (`to_id`: an entry; `to_change`: another draft)
 fn relations_with_ids(raw: Option<&Value>) -> Vec<Value> {
     let Some(Value::Array(items)) = raw else { return proposal::relations_of(raw) };
     items.iter().filter_map(|item| {
-        match item.get("to_id").and_then(Value::as_i64).filter(|id| *id > 0) {
-            Some(id) => {
+        let named = ["to_id", "to_change"].into_iter().find_map(|k| item.get(k).and_then(Value::as_i64).filter(|id| *id > 0).map(|id| (k, id)));
+        match named {
+            Some((key, id)) => {
                 let word = |k: &str| proposal::one_line(item.get(k).and_then(Value::as_str).unwrap_or(""), 120);
                 let to = word("to");
-                Some(json!({"to_id": id, "to": if to.is_empty() { id.to_string() } else { to }, "type": word("type")}))
+                let mut out = json!({"to": if to.is_empty() { id.to_string() } else { to }, "type": word("type")});
+                out[key] = json!(id);
+                Some(out)
             }
             None => proposal::relations_of(Some(&Value::Array(vec![item.clone()]))).into_iter().next(),
         }
@@ -283,7 +286,12 @@ pub(crate) struct Created {
     /// every note Apply wrote with its text (the GM note and the one above): an undo is refused once one differs
     pub notes: Vec<(i64, String)>,
     pub relations: Vec<i64>,
-    pub unresolved: Vec<String>,
+    /// connections to entries of the same set: (the draft that made the target, relation id)
+    pub shared: Vec<(i64, i64)>,
+    /// connections to drafts that still wait: `{to, type, change}`
+    pub waiting: Vec<Value>,
+    /// connections that went nowhere, as the card lists them
+    pub not_applied: Vec<Value>,
 }
 
 /// Write a created entity draft in one transaction. `payload` is a stored draft (normalised, or an older one with string tags).
@@ -315,6 +323,7 @@ pub(crate) fn apply_create(db: &Connection, wid: i64, pid: i64, cid: i64, user_i
     let opt = |s: String| if s.is_empty() { Sql::Null } else { Sql::Text(s) };
     let label = format!("Workbench ({})", project_name(db, wid, pid));
     let existing = dupes::existing_of(db, wid);
+    let scope = super::sets::Scope::of(db, wid, pid, cid);
     if db.execute_batch("BEGIN IMMEDIATE").is_err() {
         return Err("The database is busy; try again".into());
     }
@@ -335,21 +344,30 @@ pub(crate) fn apply_create(db: &Connection, wid: i64, pid: i64, cid: i64, user_i
         ])?;
         // the first revision: the entity as the Workbench made it
         crate::entity_history::snapshot(db, id, &label, false)?;
-        // relations: only to entities that exist by id, exact name, alias or normalised name
-        let (mut made, mut unresolved) = (Vec::new(), Vec::new());
+        // relations: to entries that exist by id, exact name, alias or normalised name, and to drafts of the same set (sets.rs)
+        let (mut made, mut shared, mut waiting, mut unresolved, mut not_applied) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for r in clean.get("relations").and_then(Value::as_array).cloned().unwrap_or_default() {
             let to = r.get("to").and_then(Value::as_str).unwrap_or("");
             let ty = r.get("type").and_then(Value::as_str).unwrap_or("");
-            let by_id = r.get("to_id").and_then(Value::as_i64).filter(|id| existing.iter().any(|e| e.id == *id));
-            match by_id.or_else(|| resolve(&existing, to)) {
-                Some(t) if t != id => {
+            let shown = if ty.is_empty() { to.to_string() } else { format!("{to} ({ty})") };
+            match scope.find(db, wid, &existing, &r) {
+                super::sets::Link::Entity { id: t, peer } if t != id => {
                     let relation = if ty.is_empty() { "related to".to_string() } else { ty.to_string() };
                     if let Some(rid) = crate::orm::insert(db, "entity_relations", &[("world_id", Sql::Integer(wid)), ("source_id", Sql::Integer(id)), ("target_id", Sql::Integer(t)), ("relation", Sql::Text(relation))]) {
                         made.push(rid);
+                        shared.extend(peer.map(|p| (p, rid)));
                     }
                 }
-                Some(_) => {}
-                None => unresolved.push(if ty.is_empty() { to.to_string() } else { format!("{to} ({ty})") }),
+                super::sets::Link::Entity { .. } => {}
+                super::sets::Link::Waiting(change) => waiting.push(json!({"to": to, "type": ty, "change": change})),
+                super::sets::Link::Ambiguous => {
+                    not_applied.push(json!({"code": "rel_ambiguous", "name": shown}));
+                    unresolved.push(format!("{shown}: two drafts have that name"));
+                }
+                super::sets::Link::Unknown => {
+                    not_applied.push(json!({"code": "rel_unknown", "name": shown}));
+                    unresolved.push(shown);
+                }
             }
         }
         // no note about where it came from (the first revision says it): only what the GM would otherwise lose
@@ -369,7 +387,7 @@ pub(crate) fn apply_create(db: &Connection, wid: i64, pid: i64, cid: i64, user_i
         }
         let notes: Vec<(i64, String)> = notes.into_iter().map(|n| (n, db.query_row("SELECT content FROM entity_notes WHERE id=?1", params![n], |r| r.get::<_, String>(0)).unwrap_or_default())).collect();
         let updated_at: String = db.query_row("SELECT COALESCE(updated_at,'') FROM entities WHERE id=?1", params![id], |r| r.get(0)).unwrap_or_default();
-        Some(Created { id, updated_at, note_id, notes, relations: made, unresolved })
+        Some(Created { id, updated_at, note_id, notes, relations: made, shared, waiting, not_applied })
     })();
     match done {
         Some(c) if db.execute_batch("COMMIT").is_ok() => Ok(c),

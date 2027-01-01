@@ -138,3 +138,25 @@ test('what was not applied is put in words, and unused text can be added below',
   assert.equal(m.canAddBelow, true);
   assert.equal(D.notAppliedText({ code: 'rel_exists', name: 'Ivo' }, (s) => s.replace('Connection already there', 'Уже есть')), 'Уже есть: Ivo.');
 });
+
+test('the review card: hidden parts of a description, connection marks, pointing a connection elsewhere', () => {
+  const s = D.splitHidden('Open.\n\n[gmonly]\nHe sells names.\n[/gmonly]\n\n[for=3]The key.[/for] [reveal=2030-01-01]Dead.[/reveal]');
+  assert.deepEqual(s, { open: 'Open.', gm: ['He sells names.'], limited: ['The key.', 'Dead.'] });
+  assert.deepEqual(D.splitHidden('x [gmonly] never closed').gm, ['never closed']);
+  assert.deepEqual(['exists', 'set', 'ambiguous', 'missing'].map((x) => D.linkState(x).text), ['exists', 'in this set', 'two drafts share this name', 'not found']);
+  const p = { relations: [{ to: 'A', type: 'owes' }, 'B'] };
+  assert.deepEqual(D.pointLink(p, 0, { id: 7, name: 'Ann' }).relations, [{ to: 'Ann', type: 'owes', to_id: 7 }, 'B']);
+  assert.deepEqual(D.pointLink(p, 1, { change: 3, name: 'Bo' }).relations[1], { to: 'Bo', type: '', to_change: 3 });
+  assert.equal(p.relations[0].to, 'A', 'the draft itself is not changed until saved');
+  assert.deepEqual(D.templateOf({ fields: { Motto: 'x' }, custom_fields: { HP: 1 } }).fields.map((f) => f.key), ['Motto', 'HP']);
+  const fields = D.fieldsFor('entity', D.templateOf({}), 'create');
+  assert.equal(fields.find((f) => f.key === 'kind').type, 'kind');
+  assert.ok(fields.some((f) => f.key === 'gm_note'));
+});
+
+test('sets of applied changes, the words of a set undo, and held back duplicates', () => {
+  const c = (id, set) => ({ id, checks: set ? { set } : {} });
+  assert.deepEqual(D.setsOf([c(9), c(8, 5), c(7, 4), c(5, 5)]).map((g) => [g.set, g.items.map((x) => x.id)]), [[5, [8, 5]], [0, [9, 7]]], 'a set with one change left is an ordinary change');
+  assert.equal(D.undoSetText({ undone: [1, 2], kept: [{ name: 'Bram', reasons: ['it was edited'] }] }), 'Undone: 2. Kept: Bram (it was edited)');
+  assert.equal(D.resultText([{ id: 1, ok: true }, { id: 2, ok: false, held: true }]), '1 change applied. Held back as likely duplicates: 1. Choose on the card.');
+});
