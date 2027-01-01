@@ -70,9 +70,9 @@ fn usable(path: &std::path::Path, side: u32) -> Result<bool, &'static str> {
         return Err("the picture is too large for the model");
     }
     let reader = image::ImageReader::open(path).ok().and_then(|r| r.with_guessed_format().ok()).ok_or("the file cannot be read")?;
-    // a kind this build cannot decode goes as it is
+    // this build cannot decode AVIF: ffprobe says its size
     if reader.format() == Some(image::ImageFormat::Avif) {
-        return Ok(false);
+        return Ok(crate::imaging::first_frame_dims(path).is_some_and(|(w, h)| w.max(h) > side));
     }
     let (w, h) = reader.into_dimensions().map_err(|_| "the file is not a picture that can be read")?;
     Ok(w.max(h) > side)

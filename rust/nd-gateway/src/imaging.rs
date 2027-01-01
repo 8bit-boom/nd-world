@@ -100,13 +100,13 @@ const MODEL_MAX_PIXELS: u64 = 64_000_000;
 
 /// The picture's size, read from its header only, is more than this server will decode
 pub(crate) fn too_large_for_model(path: &Path) -> bool {
-    image::ImageReader::open(path).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|r| r.into_dimensions().ok())
+    image::ImageReader::open(path).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|r| r.into_dimensions().ok()).or_else(|| first_frame_dims(path))
         .is_some_and(|(w, h)| u64::from(w) * u64::from(h) > MODEL_MAX_PIXELS)
 }
 
 /// (LM-21) A picture as it is sent to a vision model: `(mime, bytes)`, scaled down to at most `max_side` pixels on its long side (upright, whatever its EXIF
-/// says). One that is small enough, or that this build cannot decode (AVIF ...), goes as the file is, except WebP: llama.cpp (Unsloth Studio) cannot read it, so
-/// it is sent as a lossless PNG. The file itself is never changed. None: the file cannot be read, or it is [`too_large_for_model`].
+/// says). One that is small enough goes as the file is, except WebP and AVIF: llama.cpp (Unsloth Studio) cannot read them, so they are sent as a PNG (or,
+/// when made smaller, as the smaller copy). AVIF is decoded by ffmpeg; without it the file goes as it is. The file itself is never changed. None: the file cannot be read, or it is [`too_large_for_model`].
 pub(crate) fn for_model(path: &Path, max_side: u32) -> Option<(&'static str, Vec<u8>)> {
     if too_large_for_model(path) {
         return None;
@@ -119,7 +119,24 @@ pub(crate) fn for_model(path: &Path, max_side: u32) -> Option<(&'static str, Vec
         Ok(image::ImageFormat::Avif) => "image/avif",
         _ => "image/png",
     };
-    Some(scaled(&raw, max_side).unwrap_or((mime, raw)))
+    let copy = if mime == "image/avif" { avif_copy(path, max_side) } else { scaled(&raw, max_side) };
+    Some(copy.unwrap_or((mime, raw)))
+}
+
+/// This build cannot decode AVIF itself: ffmpeg reads the picture
+fn avif_copy(path: &Path, max_side: u32) -> Option<(&'static str, Vec<u8>)> {
+    let out = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-i"]).arg(path).args(["-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"])
+        .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut img = image::load_from_memory_with_format(&out.stdout, image::ImageFormat::Png).ok()?;
+    if img.color().has_alpha() && img.to_rgba8().pixels().all(|p| p.0[3] == 255) {
+        img = DynamicImage::ImageRgb8(img.to_rgb8());
+    }
+    let smaller = img.width().max(img.height()) > max_side;
+    encode_copy(img, max_side, smaller)
 }
 
 /// The copy that is sent instead of the file, when one is needed and can be made: smaller, or a PNG of a WebP
@@ -138,6 +155,10 @@ fn scaled(raw: &[u8], max_side: u32) -> Option<(&'static str, Vec<u8>)> {
     if let Some(o) = turned {
         img.apply_orientation(o);
     }
+    encode_copy(img, max_side, smaller)
+}
+
+fn encode_copy(mut img: DynamicImage, max_side: u32, smaller: bool) -> Option<(&'static str, Vec<u8>)> {
     if smaller {
         img = img.resize(max_side, max_side, image::imageops::FilterType::Triangle);
     }
@@ -401,6 +422,25 @@ mod tests {
         let (mime, bytes) = for_model(&path, MODEL_MAP_SIDE).unwrap();
         assert_eq!(mime, "image/png");
         assert_eq!(image::load_from_memory(&bytes).unwrap().to_rgb8(), picture, "no pixel changes");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "the file is untouched");
+    }
+
+    #[test]
+    fn an_avif_goes_to_the_model_as_a_png_or_a_smaller_copy() {
+        if std::process::Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("skipped: no ffmpeg");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("portrait.avif");
+        image::RgbImage::from_pixel(64, 48, image::Rgb([200, 20, 20])).save(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let (mime, bytes) = for_model(&path, MODEL_MAP_SIDE).unwrap();
+        assert_eq!(mime, "image/png");
+        let got = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((got.width(), got.height(), got.color().has_alpha()), (64, 48, false));
+        let (mime, bytes) = for_model(&path, 32).unwrap();
+        assert_eq!((mime, image::load_from_memory(&bytes).unwrap().width()), ("image/jpeg", 32));
         assert_eq!(std::fs::read(&path).unwrap(), before, "the file is untouched");
     }
 
