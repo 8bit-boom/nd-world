@@ -67,6 +67,10 @@ async fn main() {
         nd_gateway::world_workbench::schedule_loop(&cfg);
     }
     if ai_jobs {
+        let resumed = nd_gateway::world_workbench::resume_interrupted_jobs(&cfg);
+        if resumed > 0 {
+            eprintln!("nd-gateway: auto-resumed {resumed} checkpointed Workbench job(s)");
+        }
         tokio::spawn(nd_gateway::world_workbench::keep_window_fresh(cfg.clone()));
     }
     let app_cfg = cfg.clone();

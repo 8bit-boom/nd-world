@@ -269,6 +269,37 @@ async fn a_restart_marks_the_running_turn_interrupted_and_the_chat_says_so() {
 }
 
 #[tokio::test]
+async fn an_interrupted_turn_resumes_once_from_its_saved_partial_answer() {
+    let r = rig("turn_resume", vec!["half an answer"], 10_000).await;
+    let (_, first) = r.ask(json!({})).await;
+    let tid = first["turn_id"].as_i64().unwrap();
+    let cid = first["chat_id"].as_i64().unwrap();
+    for _ in 0..100 {
+        let (_, state) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+        if state["text"].as_str().unwrap_or("").contains("half") { break; }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    nd_gateway::startup::sweep_interrupted(&r.t.cfg);
+    r.s.queue.lock().unwrap().push_back((vec![" and a finished ending.".into()], 0));
+    let (status, resumed) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/resume"), Some(json!({"client_key":"resume-once"}))).await;
+    assert_eq!(status, 200, "{resumed}");
+    let next = resumed["turn_id"].as_i64().unwrap();
+    let (status, again) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/resume"), Some(json!({"client_key":"resume-once"}))).await;
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again["turn_id"], json!(next));
+    assert_eq!(again["resumed"], true);
+    let done = r.finished(next).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let seen = r.s.seen.lock().unwrap();
+    let request = seen.last().unwrap();
+    assert!(common::prompt_of(request).contains("Continue the interrupted answer"));
+    assert!(request["messages"].as_array().unwrap().iter().any(|m| m["content"].as_str().unwrap_or("").contains("half an answer")), "{request}");
+    drop(seen);
+    assert_eq!(r.db().query_row::<String, _, _>("SELECT kind FROM ai_chat_turns WHERE id=?1", [next], |x| x.get(0)).unwrap(), "resume");
+    assert_eq!(r.chat(cid).await.iter().filter(|m| m["role"] == "assistant").count(), 2);
+}
+
+#[tokio::test]
 async fn a_second_turn_in_the_same_chat_is_refused_while_one_runs() {
     let r = rig("turn_second", vec!["still going "], 10_000).await;
     let (_, v) = r.ask(json!({})).await;

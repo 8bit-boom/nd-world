@@ -2019,7 +2019,17 @@ pub fn sweep_interrupted(cfg: &Config) {
     }
     // the Workbench's agent / deep-audit loops run in this process only; the table may not exist yet on an old database (then nothing to do)
     if let Ok(n) = db.execute(
-        "UPDATE ai_project_jobs SET status='error', error='Stopped by a server restart. Run it again.', updated_at=strftime('%s','now') WHERE status='running' AND playbook IN ('agent','deep_audit','media_read','entity_step')",
+        "UPDATE ai_project_jobs SET status='interrupted', error='Paused by a server restart; resuming its saved checkpoint.', updated_at=strftime('%s','now')
+         WHERE status='running' AND playbook='agent' AND CASE WHEN json_valid(result_json) THEN json_type(result_json,'$.state') END='object'",
+        [],
+    ) {
+        if n > 0 {
+            eprintln!("nd-gateway: found {n} resumable Workbench agent job(s)");
+        }
+    }
+    if let Ok(n) = db.execute(
+        "UPDATE ai_project_jobs SET status='error', error='Stopped by a server restart. Run it again.', updated_at=strftime('%s','now')
+         WHERE status='running' AND playbook IN ('agent','deep_audit','media_read','entity_step')",
         [],
     ) {
         if n > 0 {

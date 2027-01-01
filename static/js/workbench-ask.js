@@ -43,6 +43,7 @@
     const parts = [];
     if (Array.isArray(a.choices) && a.choices.length) parts.push(a.choices.join(", "));
     if (a.other) parts.push("Other — “" + a.other + "”");
+    if (a.decide && a.other) parts.push("the AI decides within that constraint");
     return parts.join(", ");
   }
 
@@ -335,11 +336,29 @@
       };
       if (tog) tog.addEventListener("change", () => {
         const several = tog.checked;
-        opts().forEach((i) => { if (!several && i.checked) { /* back to one: keep the first tick */ } i.type = several ? "checkbox" : "radio"; });
+        const choices = opts();
+        const keep = !several && choices.find((i) => i.checked);
+        choices.forEach((i) => {
+          i.type = several ? "checkbox" : "radio";
+          if (!several) i.checked = i === keep;
+        });
         refresh();
       });
       fs.addEventListener("change", refresh);
       refresh();
+    });
+  }
+  function wireAnswerModes(form) {
+    form.querySelectorAll("fieldset.wb-ask-q").forEach((fs) => {
+      const decide = fs.querySelector(".wb-ask-decide input");
+      if (!decide) return;
+      const picks = () => Array.prototype.slice.call(fs.querySelectorAll('input[name^="q-"]'));
+      decide.addEventListener("change", () => {
+        if (decide.checked) picks().forEach((input) => { input.checked = false; });
+      });
+      picks().forEach((input) => input.addEventListener("change", () => {
+        if (input.checked) decide.checked = false;
+      }));
     });
   }
   // Make a rendered card friendly to a thumb: on a phone (or when forced) show one question at a time with Back / Next and a row of dots; the Send bar stays
@@ -357,6 +376,7 @@
         window.ndDictation.attach(inp, b, { onError: () => {} });
       });
     }
+    wireAnswerModes(form);
     wireSeveral(form);
     const sets = Array.prototype.slice.call(form.querySelectorAll("fieldset.wb-ask-q"));
     const phone = opts.force || (typeof window !== "undefined" && window.matchMedia && window.matchMedia(PHONE_QUERY).matches);

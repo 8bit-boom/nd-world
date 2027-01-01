@@ -10,6 +10,10 @@
 .wb-policy{display:inline-flex;align-items:center;min-height:28px;padding:.15rem .55rem;border:1px solid #3a8a5a;border-radius:999px;color:var(--text-dim);font-size:.72rem;white-space:nowrap}
 .wb-policy-auto{border-color:#b8892a;color:var(--warn,#e8a33d)}
 .wb-settings-loading{opacity:.55}
+.wb-nav-count{display:inline-flex;align-items:center;justify-content:center;min-width:1.1rem;height:1.1rem;margin-left:.3rem;padding:0 .25rem;border-radius:999px;background:var(--neon);color:var(--on-neon,#000);font-size:.68rem;font-weight:700;vertical-align:middle}
+.wb-continue{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:.45rem 0;padding:.45rem .55rem;border:1px solid var(--border);border-radius:8px;background:var(--bg);font-size:.78rem;color:var(--text-dim)}
+.wb-continue strong{color:var(--text);margin-right:.2rem}
+.wb-continue button{min-height:36px}
 .wb-sub{color:var(--text-dim);font-size:.82rem}
 .wb-input{width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.45rem;margin-bottom:.5rem;font:inherit;font-size:.85rem}
 .wb-grid2{display:grid;grid-template-columns:1fr 1fr;gap:.45rem}

@@ -399,6 +399,7 @@
     const d = await r.json();
     if (valid && !valid()) return false;
     window.__wbChanges = d.changes || [];
+    if (root.wbSetProjectAttention) root.wbSetProjectAttention(pid, 'drafts', window.__wbChanges.filter((c) => ['draft', 'error'].includes(c.status)).length);
     kinds = d.kinds || kinds;
     paint(pid, box, window.__wbChanges, valid);
     return true;

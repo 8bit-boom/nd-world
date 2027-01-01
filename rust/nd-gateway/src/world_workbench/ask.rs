@@ -1044,6 +1044,9 @@ fn answer_line(item: &AnswerItem) -> String {
     if !item.other.is_empty() {
         parts.push(format!("Other: \"{}\"", item.other));
     }
+    if item.decide && !item.other.is_empty() {
+        parts.push("(use that as the constraint; decide the rest and say what you chose)".into());
+    }
     if item.decide && parts.is_empty() {
         return "(you decide; say in one line what you chose)".into();
     }
@@ -1479,6 +1482,10 @@ mod tests {
         assert!(a.items[0].decide && a.items[0].choices.is_empty());
         let text = answer_text(&ask, &a);
         assert!(text.contains("How dark should it be? → (you decide; say in one line what you chose)"), "{text}");
+        let constrained = validate_answers(&ask, &json!({"answers": [{"id": "tone", "decide": true, "other": "Keep it public-facing"}]})).unwrap();
+        assert_eq!(constrained.items[0].other, "Keep it public-facing");
+        let constrained_text = answer_text(&ask, &constrained);
+        assert!(constrained_text.contains("use that as the constraint; decide the rest"), "{constrained_text}");
         // a choice and "decide" together: decide wins, the choice is dropped
         let b = validate_answers(&ask, &json!({"answers": [{"id": "tone", "choices": ["Mixed"], "decide": true}]})).unwrap();
         assert!(b.items[0].choices.is_empty() && b.items[0].decide);

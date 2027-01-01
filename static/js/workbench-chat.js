@@ -255,6 +255,7 @@
           again.onclick = () => { m._proseErr = ""; if (!busy) ask("Please put the questions you need answered into one question card (one nd-ask block), not into plain text."); };
           er.appendChild(again); wrap.appendChild(er);
         }
+        if (m.state === "interrupted" && m.turn) mk("▶ Resume saved answer", "Continue from the partial text the server saved", () => resumeInterruptedTurn(m));
         mk("↻ Regenerate", "Ask the same question again", () => { if (!busy) regenerate(); });
         const lv = (typeof _wbLevels !== "undefined" ? _wbLevels : []), at = lv.indexOf(wbThink());
         if (at >= 0 && at < lv.length - 1) mk("↻ Think deeper (" + lv[at + 1] + ")", "Ask again at the next Think level up", () => { if (!busy) { wbThinkSet(lv[at + 1], true); regenerate(); } });
@@ -345,12 +346,6 @@
       form.addEventListener("submit", (e) => { e.preventDefault(); answerAsk(m, form, false); });
       form.addEventListener("change", (e) => {
         if (e.target && e.target.closest && e.target.closest('fieldset[data-q="take"]')) m._takeTouched = true;
-        // "You decide" and a pick exclude each other
-        const fs = e.target && e.target.closest ? e.target.closest("fieldset") : null;
-        if (!fs) return;
-        const dec = fs.querySelector(".wb-ask-decide input");
-        if (e.target === dec) { if (dec.checked) { fs.querySelectorAll("input[type=radio],input[type=checkbox]").forEach((i) => { if (i !== dec) i.checked = false; }); const t = fs.querySelector('input[type=text]'); if (t) t.value = ""; } }
-        else if (dec && (e.target.type === "radio" || e.target.type === "checkbox" || e.target.type === "text") && (e.target.type === "text" ? e.target.value : e.target.checked)) dec.checked = false;
       });
       const accept = form.querySelector(".wb-ask-accept");
       if (accept) accept.onclick = () => answerAsk(m, form, false, false, true);
@@ -361,13 +356,13 @@
       form.addEventListener("keydown", (e) => {
         const fs = e.target.closest ? e.target.closest("fieldset") : null;
         const typing = e.target.tagName === "INPUT" && (e.target.type === "text" || e.target.type === "textarea");
-        const opts = fs ? fs.querySelectorAll("input[type=radio],input[type=checkbox]").length : 0;
+        const opts = fs ? fs.querySelectorAll('input[name^="q-"]').length : 0;
         const act = root.wbAsk.keyAction(e, { options: opts, focusInQuestion: !!fs && !typing });
         if (!act) return;
         if (act.type === "submit") { e.preventDefault(); answerAsk(m, form, false); return; }
-        const inputs = fs ? fs.querySelectorAll("input[type=radio],input[type=checkbox]") : [];
+        const inputs = fs ? fs.querySelectorAll('input[name^="q-"]') : [];
         const el = inputs[act.n - 1];
-        if (el) { e.preventDefault(); el.checked = true; el.focus(); }
+        if (el) { e.preventDefault(); el.checked = true; el.dispatchEvent(new Event("change", { bubbles: true })); el.focus(); }
       });
     }
     return wrapEl;
@@ -419,6 +414,7 @@
   function askBusy(form, on) { if (form) form.querySelectorAll("button").forEach((b) => { b.disabled = on; }); }
   async function answerAsk(m, form, skipped, dismissed, accept, change) {
     if (!pid || !m.turn) return;
+    const answerPid = pid, answerProjectSeq = chatProjectSeq, answerChat = chatId;
     const body = { client_key: "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) };
     const cardForm = form || document.querySelector('.wb-msg[data-msg="' + messages.indexOf(m) + '"] form.wb-ask:not(.wb-ask-done)');
     if (accept && form) {
@@ -436,10 +432,25 @@
     }
     askError(cardForm, "");
     askBusy(cardForm, true);
-    const cid = chatId;
+    const cid = answerChat;
     let r;
-    try { r = await json("POST", API(pid, "/turns/" + m.turn + (dismissed ? "/cancel" : skipped ? "/skip" : change ? "/answer/change" : "/answer")), body); } catch (_) { r = null; }
-    if (!r) { askBusy(cardForm, false); askError(cardForm, "Could not reach the server. Your answers are still here: try again."); return; }
+    const url = API(answerPid, "/turns/" + m.turn + (dismissed ? "/cancel" : skipped ? "/skip" : change ? "/answer/change" : "/answer"));
+    if (dismissed) {
+      try { r = await json("POST", url, body); } catch (_) { r = null; }
+    } else {
+      r = await submitPending({
+        kind: "answer",
+        project_id: answerPid,
+        chat_id: cid,
+        url,
+        body,
+      }, () => pid === answerPid && chatId === cid && chatProjectSeq === answerProjectSeq,
+      (attempt) => say("Connection lost… retry " + attempt + ". Your answers are saved locally."));
+    }
+    if (!r) {
+      if (dismissed) { askBusy(cardForm, false); askError(cardForm, "Could not reach the server to dismiss these questions. Try again."); }
+      return;
+    }
     if (!r.ok) {
       // the server no longer waits for this card (answered elsewhere, superseded, stopped): show what it says, not a card that can never work
       if (r.status === 409 || r.status === 404) { say(""); if (cid) await open(cid); say((r.data && r.data.detail) || "Those questions are no longer waiting."); return; }
@@ -1096,6 +1107,25 @@
     setBusy(true); say("Reconnecting…");
     followTurn(run.turn);
   }
+  async function resumeInterruptedTurn(message) {
+    if (busy || !message.turn) return;
+    const resumePid = pid, resumeChat = chatId, resumeSeq = chatProjectSeq;
+    const body = { client_key: "resume-" + message.turn };
+    setBusy(true);
+    say("Resuming from the saved partial…");
+    const response = await submitPending({
+      kind: "resume",
+      project_id: resumePid,
+      chat_id: resumeChat,
+      url: API(resumePid, "/turns/" + message.turn + "/resume"),
+      body,
+    }, () => pid === resumePid && chatId === resumeChat && chatProjectSeq === resumeSeq,
+    (attempt) => say("Reconnecting… retry " + attempt + " for the saved resume."));
+    if (!response || pid !== resumePid || chatProjectSeq !== resumeSeq) return;
+    if (!response.ok) { setBusy(false); say((response.data && response.data.detail) || "Could not resume the saved answer."); return; }
+    const cid = response.data && response.data.chat_id;
+    if (cid) await open(cid);
+  }
   // how many takes this message asks for: the composer's pick, or what a button asked for ("More like this")
   function takeVariants(opts) {
     // ✨ Create has its own "Takes" (default 3): versions of the new entity
@@ -1138,6 +1168,49 @@
     });
     const compose = $("wb-chat-compose");
     (compose || input).parentElement.insertBefore(b, compose || input);
+  }
+  function pendingSubmissionKey(projectId, clientKey) {
+    return root.wbTurn.pendingKey(document.body.dataset.userId, projectId, clientKey);
+  }
+  async function submitPending(record, stillCurrent, retrying) {
+    const key = pendingSubmissionKey(record.project_id, record.body.client_key);
+    root.wbTurn.savePending(localStorage, key, record);
+    let attempt = 0;
+    for (;;) {
+      if (stillCurrent && !stillCurrent()) return null;
+      let response = null;
+      try { response = await json("POST", record.url, record.body); } catch (_) { response = null; }
+      if (stillCurrent && !stillCurrent()) return null;
+      if (response && !wbTurn.transient(response.status)) {
+        root.wbTurn.clearPending(localStorage, key, record.body.client_key);
+        return response;
+      }
+      attempt++;
+      if (retrying) retrying(attempt);
+      await sleep(wbTurn.delay(attempt));
+    }
+  }
+  async function recoverPendingSubmission(projectId, projectSeq) {
+    const current = () => pid === projectId && chatProjectSeq === projectSeq;
+    const pending = root.wbTurn.pendingList(localStorage, document.body.dataset.userId, projectId);
+    for (const entry of pending) {
+      if (!current()) return;
+      const record = entry.value;
+      const response = await submitPending(record, current, (n) => { if (current()) say("Reconnecting… retry " + n + " for the saved " + (record.kind === "answer" ? "answers" : "message") + "."); });
+      if (!response || !current()) return;
+      if (response.ok) {
+        const cid = response.data && response.data.chat_id;
+        if (cid) await open(cid);
+        say("Recovered the saved " + (record.kind === "answer" ? "answers" : "message") + ".");
+        continue;
+      }
+      if (record.chat_id) await open(record.chat_id);
+      if (record.kind === "turn") {
+        const input = $("wb-chat-input");
+        if (input && !input.value) input.value = record.body.text || "";
+      }
+      say((response.data && response.data.detail) || "The saved submission could not be resumed. Your text is still in the composer draft.");
+    }
   }
   async function ask(text, opts) {
     opts = opts || {};
@@ -1183,17 +1256,14 @@
       variant_hints: opts.variant_hints || presetHints(takeVariants(opts)),
     };
     // submitted (again, with the same key, when the connection drops: the server starts it only once)
-    let r = null;
-    for (let attempt = 1; attempt <= 7; attempt++) {
-      if (!requestStillCurrent()) return;
-      try { r = await json("POST", API(requestedPid, "/turns"), body); } catch (e) { r = null; }
-      if (r && !wbTurn.transient(r.status)) break;
-      r = null;
-      say("Connection lost… trying again (" + attempt + ")");
-      await sleep(wbTurn.delay(attempt));
-      if (mine !== live) return;   // another chat was opened meanwhile
-    }
-    if (mine !== live) return;
+    const r = await submitPending({
+      kind: "turn",
+      project_id: requestedPid,
+      chat_id: requestedChat,
+      url: API(requestedPid, "/turns"),
+      body,
+    }, () => requestStillCurrent() && mine === live, (attempt) => say("Connection lost… retry " + attempt + ". The message is saved locally."));
+    if (!r || mine !== live) return;
     if (!r || !r.ok) {
       // not submitted: the question goes back into the box (a regenerate: the chat as the server has it)
       const why = r ? ((r.data && r.data.detail) || "The server refused the question (" + r.status + ").") : "Could not reach the server. Your question is back in the box.";
@@ -1229,6 +1299,7 @@
     const first = await loadList(wantedChat || undefined, "", pid, projectSeq);
     if (pid !== projectId || projectSeq !== chatProjectSeq || openSeq !== chatOpenSeq) return;
     await open(wantedChat || first, pid, projectSeq, openSeq);
+    recoverPendingSubmission(projectId, projectSeq);
   };
   // ── the composer's options stay as the GM set them (WB-42) ──
   // They used to be one-message-only toggles reset after every send. Now they are state: saved in this browser at once and in the project's settings (so they come
@@ -1383,7 +1454,7 @@
       lastEst = r.data;
       est.textContent = O().estimateText(r.data.estimate, r.data.russian, copts.length_mode);
       const useSections = copts.length_mode === "sections" || (copts.length_mode === "auto" && r.data.estimate.recommended === "sections");
-      const lb = $("wb-long-start"); if (lb) lb.hidden = !(useSections && root.wbLong);
+      const lb = $("wb-long-start"); if (lb) lb.hidden = !useSections;
     }, 250);
   }
   function wireOpts() {
@@ -1404,7 +1475,15 @@
       say("Options are back to their defaults.");
     };
     const lb = $("wb-long-start");
-    if (lb) lb.onclick = () => { if (root.wbLong) root.wbLong.mount($("wb-long-mount"), pid, { words: copts.length_words, text: ($("wb-chat-input") || {}).value || "", kind: copts.kind, creativity: copts.creativity, russian: !!(lastEst && lastEst.russian), estimate: lastEst && lastEst.estimate }); };
+    if (lb) lb.onclick = async () => {
+      lb.disabled = true;
+      let ready = true;
+      try {
+        if (root.wbLoadPanel) await root.wbLoadPanel('long');
+      } catch (_) { ready = false; }
+      finally { lb.disabled = false; }
+      if (ready && root.wbLong) root.wbLong.mount($("wb-long-mount"), pid, { words: copts.length_words, text: ($("wb-chat-input") || {}).value || "", kind: copts.kind, creativity: copts.creativity, russian: !!(lastEst && lastEst.russian), estimate: lastEst && lastEst.estimate });
+    };
   }
   let attach = null;
   function init() {

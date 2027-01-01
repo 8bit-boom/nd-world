@@ -814,13 +814,10 @@ h2 { font-size: .85rem; letter-spacing: .12em; color: var(--text-dim); margin-bo
   vertical-align: middle;
 }
 .stat-table tbody td:last-child { border-right: none; }
-.stat-table .col-name {
-  display: flex;
-  align-items: center;
-  gap: .6rem;
-  border-right: 1px solid var(--border);
-}
-.stat-table .col-name-text { display: flex; flex-direction: column; gap: .15rem; }
+/* the cell stays a table cell (display:flex on it left it shorter than its row): picture and name sit side by side inside it */
+.stat-table .col-name { border-right: 1px solid var(--border); }
+.stat-table .col-name .tbl-thumb { vertical-align: middle; margin-right: .6rem; }
+.stat-table .col-name-text { display: inline-flex; flex-direction: column; gap: .15rem; vertical-align: middle; max-width: calc(100% - 38px - .6rem); }
 .stat-table .col-name-text a { color: var(--text); font-weight: bold; }
 .stat-table .col-name-text a:hover { color: var(--neon-ink, var(--neon)); text-decoration: none; }
 .stat-table .col-special { color: var(--yellow-ink, var(--yellow)); font-style: italic; max-width: 280px; }

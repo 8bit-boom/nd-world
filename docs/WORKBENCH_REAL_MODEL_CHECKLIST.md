@@ -62,6 +62,13 @@ replace with yours).
 - Set ✍ on, Format Short, Creativity Inventive, Length 1000, then send, answer a card, regenerate, open another chat, reload the page.
 - **Expected:** nothing changes until **Reset options**.
 
+## 10b. Disconnect and restart recovery
+- Start a normal Chat answer, drop the network after the POST has reached the server, then reload before it finishes. **Expected:** one turn, one model call, no duplicate user message; the saved `client_key` reconnects to it.
+- Start another answer, restart the gateway while it is writing, and reopen the chat. **Expected:** partial text stays, the turn is `interrupted`, and nothing runs until **Resume saved answer** or **Regenerate** is pressed. Resume keeps the earlier partial in history and writes one new continuation.
+- Send answers to a question card, lose the response, and reload. **Expected:** the continuation is recovered once; the answer does not become answerable twice.
+- Restart while an Agent, Batch, Long text or Fill-thin checkpoint is active. **Expected:** the safe checkpoint restarts automatically with no repeated finished item/write; an Agent stopped during a possible write waits for **Continue…** and reconciliation.
+- Record: time to reconnect, duplicate turns/answers/files/drafts, visible partial text, and any job that was left `interrupted`.
+
 ## Results (fill in: P = pass, F = fail, ~ = partial; add a note)
 
 | # | Check | Inkling 2 Mini en | Inkling 2 Mini ru | Qwen3.8 27B en | Qwen3.8 27B ru | Notes |
@@ -79,6 +86,9 @@ replace with yours).
 | 9b | Length 2500 one go | | | | | |
 | 9c | 5000+ section by section, one draft | | | | | |
 | 10 | Options persist | | | | | |
+| 10b | Lost response / reload | | | | | |
+| 10c | Server restart: Resume or Regenerate | | | | | |
+| 10d | Safe job checkpoint auto-resume | | | | | |
 
 Measured calibration (row 9): English tokens/word ____ ; Russian tokens/word ____ ; tokens/second ____ ; seconds per section request ____ ; window ____ .
 
