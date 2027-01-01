@@ -87,7 +87,7 @@
   // ── the page ────────────────────────────────────────────────────────────────
   if (typeof document === "undefined") return;
   const $ = (id) => document.getElementById(id);
-  let projectId = 0;
+  let projectId = 0, requestSeq = 0;
 
   function url() { return "/api/ai/projects/" + projectId + "/wb-settings"; }
   function thinkOn() { const b = document.querySelector("#wb-think-seg [aria-pressed='true']"); return !!b && b.getAttribute("data-think") !== "off"; }
@@ -135,8 +135,17 @@
 
   async function load(id) {
     projectId = id;
-    if (!$("wb-sampling") || !id) return;
-    try { show(await call("GET")); } catch (e) { $("wb-s-msg").textContent = "⚠ " + e.message; }
+    if (!$("wb-sampling") || !id) return false;
+    const mine = ++requestSeq, p = projectId;
+    try {
+      const d = await call("GET");
+      if (mine !== requestSeq || p !== projectId) return false;
+      show(d);
+      return true;
+    } catch (e) {
+      if (mine === requestSeq && p === projectId) $("wb-s-msg").textContent = "⚠ " + e.message;
+      return false;
+    }
   }
 
   async function save(extra) {
@@ -144,7 +153,11 @@
     const msg = $("wb-s-msg");
     const p = problem(vals);
     if (!extra && p) { msg.textContent = "⚠ " + p; return; }
-    try { show(await call("POST", Object.assign({ think: thinkOn() }, extra || { sampling: payload(vals) }))); msg.textContent = "Saved for this project."; } catch (e) { msg.textContent = "⚠ " + e.message; }
+    const mine = ++requestSeq, savedPid = projectId;
+    try {
+      const d = await call("POST", Object.assign({ think: thinkOn() }, extra || { sampling: payload(vals) }));
+      if (mine === requestSeq && savedPid === projectId) { show(d); msg.textContent = "Saved for this project."; }
+    } catch (e) { if (mine === requestSeq && savedPid === projectId) msg.textContent = "⚠ " + e.message; }
   }
 
   function init() {
@@ -193,9 +206,14 @@
     }
     if (rounds !== "") body.max_asks = +rounds;
     if (builds !== "") body.variants = +builds;
-    try { show(await call("POST", body)); msg.textContent = "Saved for this project."; } catch (e) { msg.textContent = "⚠ " + e.message; }
+    const mine = ++requestSeq, p = projectId;
+    try {
+      const d = await call("POST", body);
+      if (mine === requestSeq && p === projectId) { show(d); msg.textContent = "Saved for this project."; }
+    } catch (e) { if (mine === requestSeq && p === projectId) msg.textContent = "⚠ " + e.message; }
   }
   // exported as soon as the script runs: the project can be opened (workbench.js) before DOMContentLoaded, and a later export would miss it
   root.wbSamplingLoad = load;
+  root.wbSamplingCancel = () => { projectId = 0; requestSeq++; };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })(typeof window !== "undefined" ? window : globalThis);

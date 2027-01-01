@@ -184,6 +184,8 @@ html[data-wb-mode="desktop"][data-wb-layout="compact"] #project-chat-editor{marg
   html[data-wb-layout="bottom"] body.nd-has-bn .wb-botbar{bottom:calc(4.2rem + env(safe-area-inset-bottom) + var(--wb-kb,0px));padding-bottom:.3rem}
   html[data-wb-layout="bottom"] .wb-botbar #project-workbench-tabs{position:static;flex:1;min-width:0;flex-wrap:nowrap!important;overflow-x:auto;margin:0!important;padding:0;border:0;gap:.25rem;scrollbar-width:none}
   html[data-wb-layout="bottom"] .wb-botbar #project-workbench-tabs button{flex:0 0 auto;white-space:nowrap;min-height:48px;margin:0;padding:.3rem .7rem}
+  html[data-wb-layout="bottom"] .wb-nav-secondary{position:fixed;top:auto;right:.35rem;bottom:calc(var(--wb-bot,4rem) + .35rem);grid-template-columns:1fr 1fr;width:min(22rem,calc(100vw - .7rem));max-height:65dvh;overflow:auto;z-index:1002}
+  html[data-wb-layout="bottom"] .wb-nav-secondary button{width:100%!important;white-space:normal!important}
   html[data-wb-layout="bottom"] .wb-botbar .wb-hbtn{flex-direction:column;gap:0;min-width:52px;min-height:48px;padding:.2rem .3rem;font-size:.66rem}
   html[data-wb-layout="bottom"] .wb-botbar #wb-set-btn span:last-child{max-width:4rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   html[data-wb-layout="bottom"] .wb-botbar .wb-menu-btn{background:var(--bg3);border-color:var(--neon3,#4a6a78);color:var(--text)}

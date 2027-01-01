@@ -58,10 +58,19 @@ async function choose(page, mode, value) {
 async function reach(page, selector) {
   const el = page.locator(selector).first();
   if (await el.isVisible()) return null;
+  if (await page.locator('#wb-more-panels').isVisible()) {
+    await page.click('#wb-more-panels');
+    if (await el.isVisible()) return '#wb-secondary-panels';
+    await page.keyboard.press('Escape');
+  }
   for (const [button, drawer] of [['#wb-menu-btn', '#wb-nav'], ['#wb-set-btn', '#wb-set']]) {
     if (!(await page.locator(button).isVisible())) continue;
     await page.click(button);
     if (await el.isVisible()) return drawer;
+    if (await page.locator('#wb-more-panels').isVisible()) {
+      await page.click('#wb-more-panels');
+      if (await el.isVisible()) return drawer + ' #wb-secondary-panels';
+    }
     await page.keyboard.press('Escape');
   }
   for (const fold of ['#wb-answer-toggle', '#wb-chat-toggle', '#wb-look-btn']) {
@@ -121,6 +130,8 @@ for (const [look, names] of [[DESK, ['classic', 'focus', 'studio', 'compact']], 
           if (!/wb-deep|wb-add-files|summary|wb-chat-link/.test(s)) assert.ok(h >= 39.5, name + ': ' + s + ' is ' + h + ' px high');
         }
         if (d === '#wb-nav' || d === '#wb-set') await page.keyboard.press('Escape');
+        else if (d === '#wb-secondary-panels') await page.click('#wb-more-panels');
+        else if (d && d.endsWith('#wb-secondary-panels')) await page.keyboard.press('Escape');
         else if (d) await page.click(d);
       }
       for (const tab of TABS) {
@@ -128,6 +139,10 @@ for (const [look, names] of [[DESK, ['classic', 'focus', 'studio', 'compact']], 
         await page.click('[data-wb-panel="' + tab + '"]');
         await page.waitForFunction((t) => [...document.querySelectorAll('[data-wb-section="' + t + '"]')].some((e) => e.offsetParent), tab);
         assert.equal(await page.locator('#wb-nav').isVisible(), false, 'choosing a panel closes the menu');
+        assert.equal(await page.evaluate(() => {
+          const active = document.activeElement;
+          return !!active && (!active.closest('[hidden]') || active === document.body);
+        }), true, 'choosing a More panel leaves focus on a visible control');
         await fits(page, name + ' panel ' + tab);
       }
       // the Entities tab makes an entity, and its Create bar is not covered by anything of the layout

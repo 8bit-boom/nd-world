@@ -1,7 +1,7 @@
 # World Workbench: real-model checklist (WB-27)
 
-For the owner's next local session. **Use a restored copy of the world, never the live data.** Every browser test so far used a scripted fake Studio, so nothing in the
-Workbench has been seen with a real model. Run each row with **Inkling 2 Mini** and **Qwen3.8 27B**, in **English** and in **Russian** (switch the page language and write
+For the owner's next local session. **Use a restored copy of the world, never the live data.** The Workbench's browser tests use a scripted fake Studio, so this checklist
+has not yet verified the full feature set with a real model. Run each row with **Inkling 2 Mini** and **Qwen3.8 27B**, in **English** and in **Russian** (switch the page language and write
 the prompt in that language), and fill the table at the end. Pass = the *Expected* column happens without you fixing anything by hand. Note the Studio window size
 (ai stats / `GET /api/ai/context-info`) and the Think level for each run.
 

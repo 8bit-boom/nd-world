@@ -107,12 +107,15 @@
     const mine = ++asked, p = pid;
     const r = await call("").catch(() => null);
     // an answer for another project, or an older one, is dropped
-    if (mine !== asked || p !== pid) return;
-    if (r && r.ok) take(r.data);
+    if (mine !== asked || p !== pid) return false;
+    if (r && r.ok) { take(r.data); return true; }
     else if (data && data.job && data.job.status === "running") timer = setTimeout(() => refresh(), 4000);
+    return false;
   }
   async function post(act, body, done) {
+    const p = pid;
     const r = await call(act, body).catch(() => null);
+    if (p !== pid) return false;
     if (!r || !r.ok) { say((r && r.data && r.data.detail) || "That did not work."); return false; }
     say(done || "");
     if (r.data.job !== undefined) { asked++; take(r.data); } else await refresh();
@@ -120,9 +123,16 @@
   }
 
   api.load = function (projectId) {
-    if (!$("wb-sg")) return;
+    if (!$("wb-sg")) return false;
     pid = projectId; data = null; dirty = false; clearTimeout(timer); say("");
-    if (pid) refresh();
+    return pid ? refresh() : false;
+  };
+  api.cancel = function () {
+    asked++;
+    pid = 0;
+    data = null;
+    dirty = false;
+    clearTimeout(timer);
   };
 
   function wire() {

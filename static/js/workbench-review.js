@@ -394,16 +394,18 @@
     reload();
   }
 
-  async function load(pid, box) {
+  async function load(pid, box, valid) {
     const r = await fetch('/api/ai/projects/' + pid + '/changes', { credentials: 'same-origin' });
     const d = await r.json();
+    if (valid && !valid()) return false;
     window.__wbChanges = d.changes || [];
     kinds = d.kinds || kinds;
-    paint(pid, box, window.__wbChanges);
+    paint(pid, box, window.__wbChanges, valid);
+    return true;
   }
 
-  function paint(pid, box, changes) {
-    const reload = (local) => (local ? paint(pid, box, changes) : load(pid, box));
+  function paint(pid, box, changes, valid) {
+    const reload = (local) => (local ? paint(pid, box, changes, valid) : load(pid, box, valid));
     const g = D.groupChanges(changes);
     box.replaceChildren();
     box.classList.add('wb-dr');
