@@ -1551,6 +1551,11 @@ pub(crate) fn undo_change(db: &Connection, wid: i64, pid: i64, cid: i64, force: 
             return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": format!("This {kind} was edited after it was applied, so an undo would overwrite those edits."), "reasons": ["it was edited after it was applied"]}));
         }
     }
+    // sessions, random tables, quests, facts, rules and statistics: nothing written since is overwritten
+    if sets::edited_since(db, wid, &change) {
+        let what = match kind { "random_table" => "random table", "rule" => "rules text", "entity_stats" => "entity's statistics", other => other };
+        return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": format!("This {what} was edited after it was applied, so an undo would overwrite those edits."), "reasons": ["it was edited after it was applied"]}));
+    }
     // an update that recorded what it wrote is taken back field by field, so other changes to the entity stay
     if kind == "entity" && action == "update" && applied["wrote"].is_array() {
         if !force {

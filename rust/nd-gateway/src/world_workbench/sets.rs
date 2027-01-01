@@ -231,22 +231,49 @@ pub(super) fn mark(db: &Connection, applied: &[i64]) {
     }
 }
 
-/// Whether what a change wrote reads differently now. The undo of these kinds puts the old text back without looking, so a set asks first.
-fn edited_since(db: &Connection, wid: i64, cid: i64, kind: &str, id: i64) -> bool {
+/// Was the record an applied change wrote edited since (so that an undo would overwrite those edits)? What the change wrote is compared, and for an update
+/// also every field it kept, because an undo puts all of them back. Entities that a change created or updated are checked by their own undo.
+pub(super) fn edited_since(db: &Connection, wid: i64, change: &Value) -> bool {
+    let kind = change["kind"].as_str().unwrap_or("");
+    let create = change["action"] == "create";
+    let id = change["result_ref"].as_str().unwrap_or("").parse::<i64>().unwrap_or(0);
     let sql = match kind {
         "session" => "SELECT json_object('title', title, 'summary', COALESCE(summary,'')) FROM game_sessions WHERE id=?1 AND world_id=?2",
-        "random_table" => "SELECT json_object('name', name, 'description', COALESCE(description,''), 'entries', json(COALESCE(entries_json,'[]'))) FROM random_tables WHERE id=?1 AND (world_id=?2 OR world_id IS NULL)",
-        "quest" => "SELECT json_object('title', title, 'summary', COALESCE(summary,''), 'body', COALESCE(body,''), 'status', COALESCE(status,''), 'category', COALESCE(category,'')) FROM quests WHERE id=?1 AND world_id=?2",
-        "fact" => "SELECT json_object('content', content) FROM facts WHERE id=?1 AND world_id=?2",
-        "rule" => "SELECT json_object('rules_md', COALESCE(rules_md,'')) FROM worlds WHERE id=?2 AND ?1>=0",
-        "entity_stats" => "SELECT json_object('body', COALESCE(body,''), 'custom_fields', json(COALESCE(NULLIF(custom_fields_json,''),'{}'))) FROM entities WHERE id=?1 AND world_id=?2",
+        "random_table" => "SELECT json_object('name', name, 'description', COALESCE(description,''), 'entries', json(COALESCE(NULLIF(entries_json,''),'[]'))) FROM random_tables WHERE id=?1 AND (world_id=?2 OR world_id IS NULL)",
+        "quest" => "SELECT json_object('title', title, 'summary', COALESCE(summary,''), 'body', COALESCE(body,''), 'status', COALESCE(status,''), 'category', COALESCE(category,''), 'visible_to_players', COALESCE(visible_to_players,1)) FROM quests WHERE id=?1 AND world_id=?2",
+        "fact" => "SELECT json_object('content', content, 'visible_to_players', COALESCE(visible_to_players,1)) FROM facts WHERE id=?1 AND world_id=?2",
+        // (a rules draft that added a section is checked by its own undo)
+        "rule" if !create => "SELECT json_object('rules_md', COALESCE(rules_md,'')) FROM worlds WHERE id=?2 AND ?1>=0",
+        "entity_stats" => "SELECT json_object('body', COALESCE(body,''), 'custom_fields', json(COALESCE(NULLIF(custom_fields_json,''),'{}')), 'template_id', COALESCE(template_id,0)) FROM entities WHERE id=?1 AND world_id=?2",
         _ => return false,
     };
-    let now = db.query_row(sql, params![id, wid], |r| r.get::<_, String>(0)).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok());
-    let wrote: Value = db.query_row("SELECT payload_json FROM ai_project_changes WHERE id=?1", params![cid], |r| r.get::<_, String>(0)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
-    let Some(now) = now.as_ref().and_then(Value::as_object) else { return false };
-    // a rules draft that added a section is checked by its own undo
-    now.iter().any(|(k, v)| wrote.get(k).is_some_and(|w| match (w, v) { (Value::String(a), Value::String(b)) => a.trim() != b.trim(), (a, b) => a != b }))
+    let Some(now) = db.query_row(sql, params![id, wid], |r| r.get::<_, String>(0)).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { return false };
+    let (payload, before) = (&change["payload"], &change["before"]);
+    // lists and objects are stored as text in some places: compared as values
+    let value = |v: &Value| match v.as_str() {
+        Some(s) if s.trim_start().starts_with(['[', '{']) => serde_json::from_str(s).unwrap_or_else(|_| json!(s.trim())),
+        Some(s) => json!(s.trim()),
+        None => v.clone(),
+    };
+    now.as_object().is_some_and(|now| now.iter().any(|(key, current)| {
+        // (statistics that left the text alone: the undo keeps whatever the text is now)
+        if kind == "entity_stats" && key == "body" && payload["body"] == before["body"] {
+            return false;
+        }
+        let given = payload.get(key).filter(|v| !v.is_null());
+        let kept = if key == "custom_fields" { before.get("custom_fields_json") } else { before.get(key) };
+        // what a new record holds where the draft says nothing
+        let default = || create.then(|| match key.as_str() { "summary" | "body" | "description" => Some(json!("")), "entries" => Some(json!([])), "status" => Some(json!("active")), "category" => Some(json!("main")), _ => None }).flatten();
+        let Some(expected) = given.cloned().or_else(|| kept.cloned()).or_else(default) else { return false };
+        let (current, expected) = match key.as_str() {
+            "visible_to_players" if create => return false,
+            "visible_to_players" => (json!(current.as_i64() != Some(0)), expected),
+            "template_id" => (current.clone(), expected.as_str().and_then(|s| s.parse::<i64>().ok()).map_or(expected.clone(), |n| json!(n))),
+            "entries" | "custom_fields" => (current.clone(), value(&expected)),
+            _ => (json!(current.as_str().unwrap_or("").trim()), json!(expected.as_str().unwrap_or("").trim())),
+        };
+        current != expected
+    }))
 }
 
 /// `POST …/changes/undo-set {set}`: take back everything of the set that is as Apply left it, last first. An entry that was edited since stays and is named.
@@ -276,14 +303,13 @@ pub(super) fn undo_set(db: &Connection, wid: i64, pid: i64, set: i64) -> Respons
             } else {
                 vec!["it could not be removed".into()]
             }
-        } else if kind != "entity" && !(kind == "rule" && action == "create") && edited_since(db, wid, cid, &kind, id) {
-            vec!["it was edited after it was applied".into()]
         } else {
             let (status, body) = super::response_json(super::undo_change(db, wid, pid, cid, false));
             if status.is_success() {
                 vec![]
             } else {
-                vec![body["detail"].as_str().unwrap_or("it could not be undone").to_string()]
+                let listed: Vec<String> = body["reasons"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+                if listed.is_empty() { vec![body["detail"].as_str().unwrap_or("it could not be undone").to_string()] } else { listed }
             }
         };
         if why.is_empty() {
