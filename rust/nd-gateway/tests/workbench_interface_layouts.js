@@ -57,6 +57,14 @@ test('the Workbench has three primary workflows and keeps advanced panels under 
   for (const panel of L.SECONDARY_PANELS) assert.match(html, new RegExp('data-wb-panel="' + panel + '" data-wb-secondary'));
   assert.match(html, /id="wb-more-panels" aria-expanded="false" aria-controls="wb-secondary-panels"/);
   assert.match(html, /id="wb-write-policy" hidden/);
+  assert.match(html, /id="wb-continue" class="wb-continue" hidden/);
+  assert.match(read('static/js/workbench.js'), /wbButtonCount\([\s\S]*data-wb-panel="changes"/);
+  assert.match(read('static/js/workbench.js'), /More panels.*active jobs/);
+  assert.match(read('static/js/workbench-panels.js'), /d\.active_jobs/);
+  assert.match(read('static/js/workbench.js'), /const isMore = button\.id === 'wb-more-panels'/);
+  assert.match(read('static/js/workbench.js'), /_wbPendingAskUrls/);
+  assert.match(read('static/js/workbench-review.js'), /wbSetProjectAttention\(pid, 'drafts'/);
+  assert.match(read('static/js/workbench-chat.js'), /▶ Resume saved answer[\s\S]*\/resume/);
 });
 
 test('the new workflow and write-policy labels exist in every Workbench language', () => {
@@ -85,6 +93,16 @@ test('the Entities scripts load only when that workflow opens', () => {
   assert.match(loader, /s\.onerror = \(\) => \{ s\.remove\(\)/, 'failed loads can be retried');
   assert.match(read('static/js/workbench-panels.js'), /await window\.wbLoadPanel\(name\)/);
   assert.match(html, /<script src="\/static\/js\/workbench-pictures\.js/, 'chat picture notes remain eagerly available');
+});
+
+test('specialized Review, Long text and Media scripts load at their action boundary', () => {
+  for (const file of ['workbench-review.js', 'workbench-long.js', 'workbench-media.js']) {
+    assert.doesNotMatch(html, new RegExp('<script src="[^"]*' + file.replace('.', '\\.')));
+    assert.match(html, new RegExp(file.replace('.', '\\.')));
+  }
+  assert.match(html, /<script src="[^"]*workbench-batch\.js/, 'Batch helpers remain eager for Chat and Entities writer metadata');
+  assert.match(read('static/js/workbench-chat.js'), /wbLoadPanel\('long'\)/);
+  assert.match(read('static/js/workbench-panels.js'), /!window\.wbReview[\s\S]*wbInvalidatePanelData\('changes'\)/);
 });
 
 test('hidden panel data and advanced settings are loaded on demand', () => {

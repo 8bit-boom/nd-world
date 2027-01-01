@@ -47,6 +47,14 @@ test('the default project opens without loading hidden panels', async () => {
   assert.equal(opened.at(-1), 'chat');
 });
 
+test('the project attention summary accepts the server counts safely', async () => {
+  const { sandbox } = await load('');
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(sandbox.wbAttention({ attention: { drafts: '2', jobs: 1, asks: 'bad' } }))),
+    { drafts: 2, jobs: 1, asks: 0 }
+  );
+});
+
 test('?source= pins the page on load and opens Sources', async () => {
   const r = await load('?source=entity:12');
   assert.deepEqual(r.posted, [['/api/ai/projects/7/sources', { kind: 'entity', ref: '12', pinned: true }]]);

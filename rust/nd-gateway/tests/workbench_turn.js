@@ -117,3 +117,33 @@ test("a stopped follower ignores a late answer", async () => {
   assert.equal(updates, 0);
   assert.deepEqual(c.pending(), []);
 });
+
+test("a pending submission survives a reload and is cleared only by the same client key", () => {
+  const values = new Map();
+  const storage = {
+    getItem: (key) => values.get(key) || null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+  const key = t.pendingKey(7, 11, "k-1");
+  assert.equal(t.savePending(storage, key, { url: "/turns", body: { client_key: "k-1", text: "hello" } }), true);
+  assert.equal(t.readPending(storage, key).body.text, "hello");
+  assert.equal(t.clearPending(storage, key, "other"), false);
+  assert.equal(t.clearPending(storage, key, "k-1"), true);
+  assert.equal(t.readPending(storage, key), null);
+});
+
+test("pending submissions in separate chats of one project do not overwrite each other", () => {
+  const values = new Map();
+  const storage = {
+    get length() { return values.size; },
+    key: (i) => Array.from(values.keys())[i],
+    getItem: (k) => values.get(k) || null,
+    setItem: (k, v) => values.set(k, v),
+    removeItem: (k) => values.delete(k),
+  };
+  const first = t.pendingKey(7, 11, "first"), second = t.pendingKey(7, 11, "second");
+  t.savePending(storage, first, { url: "/a", body: { client_key: "first" }, saved_at: 1 });
+  t.savePending(storage, second, { url: "/b", body: { client_key: "second" }, saved_at: 2 });
+  assert.deepEqual(t.pendingList(storage, 7, 11).map((row) => row.value.body.client_key), ["first", "second"]);
+});

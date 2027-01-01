@@ -159,3 +159,43 @@ test('keys: a number picks an option, Ctrl+Enter sends', { skip: pre.skip }, asy
   await page.waitForFunction(() => document.getElementById('wb-chat-log').innerText.includes('Keys worked.'));
   await page.context().close();
 });
+
+test('answer modes stay mutually consistent and preserve a constrained "you decide"', { skip: pre.skip }, async () => {
+  const { page } = await asked(W.LOOKS[0], 'Question answer modes');
+  const tier = page.locator('.wb-ask fieldset[data-q="tier"]');
+  const several = tier.locator('.wb-ask-several input');
+  const remember = tier.locator('.wb-ask-remember input');
+  const decide = tier.locator('.wb-ask-decide input');
+
+  await several.check();
+  await tier.locator('input[value="Tier 2"]').check();
+  await tier.locator('input[value="Tier 3"]').check();
+  assert.equal(await tier.locator('input[name^="q-"]:checked').count(), 2);
+
+  await several.uncheck();
+  assert.equal(await tier.locator('input[name^="q-"]:checked').count(), 1, 'turning several off keeps one visible pick');
+  assert.equal(await tier.locator('input[name^="q-"]:checked').getAttribute('value'), 'Tier 2');
+
+  await remember.check();
+  await decide.check();
+  assert.equal(await tier.locator('input[name^="q-"]:checked').count(), 0, 'you decide clears ordinary choices');
+  assert.equal(await remember.isChecked(), true, 'You decide keeps Remember');
+  assert.equal(await several.isChecked(), false, 'You decide does not turn several answers back on');
+
+  await tier.locator('input[value="Tier 1"]').focus();
+  await page.keyboard.press('2');
+  assert.equal(await decide.isChecked(), false, 'keyboard pick uses the same state reconciliation as a click');
+  assert.equal(await tier.locator('input[value="Tier 2"]').isChecked(), true);
+
+  await decide.check();
+  await tier.locator('input[name="o-tier"]').fill('Keep it public-facing');
+  studio.push({ match: 'use that as the constraint', reply: 'A public-facing Tier 2 answer.' });
+  await page.click('.wb-ask-send');
+  await page.waitForFunction(() => document.getElementById('wb-chat-log').innerText.includes('A public-facing Tier 2 answer.'));
+  const summary = await page.locator('#wb-chat-log').innerText();
+  assert.match(summary, /Other — “Keep it public-facing”/);
+  assert.match(summary, /the AI decides within that constraint/);
+  assert.equal(await page.locator('.wb-ask:not(.wb-ask-done)').count(), 0);
+  await clean(page, 'answer modes');
+  await page.context().close();
+});

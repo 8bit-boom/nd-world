@@ -111,7 +111,13 @@ pub(super) fn resume_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, ji
         return false;
     }
     let saved = serde_json::from_str::<Value>(&blob).unwrap_or(json!({}));
-    let mut state: AgentState = saved.get("state").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    let Some(mut state): Option<AgentState> = saved
+        .get("state")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+    else {
+        return false;
+    };
     state.messages.push(json!({"role": "user", "content": format!("Observation (the GM answered):\n{answer}")}));
     let goal = clean(saved["goal"].as_str().unwrap_or(""), 500);
     let lang = saved["lang"].as_str().unwrap_or("").to_string();
@@ -124,6 +130,101 @@ pub(super) fn resume_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, ji
         return true;
     };
     let (cfg, wid, pid) = (cfg.clone(), wid, pid);
+    handle.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_agent(cfg, wid, pid, jid, goal, Some(max_steps), lang, think, None, Some((state, tier)))).await });
+    true
+}
+
+/// A restart kept the loop state in `result_json.state`; continue it once the server is back.
+pub(super) fn resume_interrupted(cfg: &Config, db: &Connection, wid: i64, pid: i64, jid: i64) -> bool {
+    resume_checkpoint(cfg, db, wid, pid, jid, false)
+}
+
+pub(super) fn resume_interrupted_confirmed(cfg: &Config, db: &Connection, wid: i64, pid: i64, jid: i64) -> bool {
+    resume_checkpoint(cfg, db, wid, pid, jid, true)
+}
+
+fn resume_checkpoint(cfg: &Config, db: &Connection, wid: i64, pid: i64, jid: i64, confirmed: bool) -> bool {
+    const MAX_AUTO_RESUMES: i64 = 3;
+    let Some((status, blob)) = db.query_row(
+        "SELECT status, result_json FROM ai_project_jobs WHERE id=?1 AND world_id=?2 AND project_id=?3 AND playbook='agent'",
+        params![jid, wid, pid],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    ).ok() else {
+        return false;
+    };
+    if status != "interrupted" {
+        return false;
+    }
+    let saved = serde_json::from_str::<Value>(&blob).unwrap_or(json!({}));
+    let Some(mut state): Option<AgentState> = saved
+        .get("state")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+    else {
+        return false;
+    };
+    if state.resumed >= MAX_AUTO_RESUMES {
+        let _ = db.execute(
+            "UPDATE ai_project_jobs SET status='error',error='This agent was interrupted too many times; start a new run once the server is stable.',updated_at=?1 WHERE id=?2",
+            params![now_secs(), jid],
+        );
+        return false;
+    }
+    if state.pending_action.as_ref().is_some_and(|a| a["action"].as_str() == Some("ask")) {
+        if let Some(ask_id) = db
+            .query_row(
+                "SELECT id FROM ai_asks WHERE job_id=?1 AND status='waiting' ORDER BY id DESC LIMIT 1",
+                params![jid],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        {
+            state.pending_action = None;
+            state.asks = state.asks.saturating_add(1);
+            let mut result = saved.clone();
+            result["state"] = state.to_value();
+            result["ask_id"] = json!(ask_id);
+            let _ = db.execute(
+                "UPDATE ai_project_jobs SET status='waiting',result_json=?1,error='',updated_at=?2 WHERE id=?3 AND status='interrupted'",
+                params![nd_render::py_dumps_compact(&result), now_secs(), jid],
+            );
+            return true;
+        }
+    }
+    if state.pending_action.is_some() && !confirmed {
+        let action = state
+            .pending_action
+            .as_ref()
+            .and_then(|v| v["action"].as_str())
+            .unwrap_or("work");
+        let _ = db.execute(
+            "UPDATE ai_project_jobs SET error=?1,updated_at=?2 WHERE id=?3 AND status='interrupted'",
+            params![format!("The server stopped during \"{action}\". Continue this job in Plan & Jobs to reconcile whether it completed."), now_secs(), jid],
+        );
+        return false;
+    }
+    state.resumed += 1;
+    let goal = clean(saved["goal"].as_str().unwrap_or(""), 500);
+    if goal.is_empty() {
+        return false;
+    }
+    let lang = saved["lang"].as_str().unwrap_or("").to_string();
+    let max_steps = saved["total"].as_i64().unwrap_or(6).clamp(1, MOST_STEPS);
+    let tier = saved["tier"].as_str().and_then(super::light::of_name);
+    let think = super::Think::from_value(&saved.get("think_state").cloned().unwrap_or(json!({})));
+    let mut result = saved;
+    result["state"] = state.to_value();
+    let _ = db.execute(
+        "UPDATE ai_project_jobs SET status='running',result_json=?1,error='',updated_at=?2 WHERE id=?3 AND status='interrupted'",
+        params![nd_render::py_dumps_compact(&result), now_secs(), jid],
+    );
+    let Some(handle) = tokio::runtime::Handle::try_current().ok() else {
+        let _ = db.execute("UPDATE ai_project_jobs SET status='interrupted',error='The server could not resume this agent.',updated_at=?1 WHERE id=?2", params![now_secs(), jid]);
+        return false;
+    };
+    let cfg = cfg.clone();
     handle.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_agent(cfg, wid, pid, jid, goal, Some(max_steps), lang, think, None, Some((state, tier)))).await });
     true
 }
@@ -208,6 +309,12 @@ pub(crate) struct AgentState {
     /// (LM-20) the model server refused a request that carried earlier reasoning: none is sent any more
     #[serde(default)]
     pub no_reasoning: bool,
+    /// the action that may have run when the server stopped, persisted before dispatch
+    #[serde(default)]
+    pub pending_action: Option<Value>,
+    /// how many server restarts auto-resumed this run
+    #[serde(default)]
+    pub resumed: i64,
     /// the GM let this run use the web (`Some`: the interface language)
     #[serde(default)]
     pub web: Option<String>,
@@ -409,7 +516,23 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
     if st.messages.is_empty() {
         st.messages = vec![json!({"role":"user","content":format!("Goal: {goal}\n\nProject notes: {}", if notes.trim().is_empty() { "(none)".to_string() } else { clean(&notes, 2000) })})];
     }
-    let result_of = |st: &AgentState, done: i64| json!({"goal":clean(&goal,500),"done":done,"total":max_steps,"think":think.label(),"tier":caps.tier.name(),"staged":st.staged,"applied":st.applied,"files":st.made,"log":st.log});
+    let result_of = |st: &AgentState, done: i64| json!({"goal":clean(&goal,500),"done":done,"total":max_steps,"think":think.label(),"think_state":think.to_value(),"lang":lang,"tier":caps.tier.name(),"staged":st.staged,"applied":st.applied,"files":st.made,"log":st.log});
+
+    if let Some(pending) = st.pending_action.take() {
+        let action = pending["action"].as_str().unwrap_or("work");
+        st.messages.push(json!({
+            "role":"user",
+            "content":format!(
+                "Recovery after a server restart: the previous step may have executed \"{action}\" ({}) before its result was saved. Do not assume it succeeded or failed. Check the world / staged changes / files with a read tool when needed, and continue without repeating a side effect unless the check proves it did not happen.",
+                clean(&nd_render::py_dumps_compact(&pending), 500)
+            )
+        }));
+        if let Some(db) = writes::open(&cfg) {
+            let mut result = result_of(&st, st.step);
+            result["state"] = st.to_value();
+            job_progress(&db, jid, &result);
+        }
+    }
 
     // (LM-20) models whose template keeps earlier reasoning get their own back within the run, so their cached prompt stays the same
     let keeps = think.on && !caps.small_toolset && crate::model_profile::keeps_reasoning(&backend.per_model, &model);
@@ -475,12 +598,34 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
             let this = json!([action, args]);
             // the same dice or script again can give something new; a repeated question is dropped by the question rules
             let repeated = this == st.last_call && !matches!(action.as_str(), "finish" | "ask" | "roll_dice" | "run_script");
-            let observation: String;
             if repeated || (forced && !kit::closing_tools(&offered).contains(&action.as_str())) {
                 st.forced = repeated;
                 st.log.push(json!({"step":step,"action":"repeat","summary":format!("Not run again: {action}")}));
-                observation = "You already did this, and its result is above. Do not call it again: stage what the goal asks for, or finish.".to_string();
-            } else if action == "finish" {
+                let observation = "You already did this, and its result is above. Do not call it again: stage what the goal asks for, or finish.".to_string();
+                st.pending_action = None;
+                st.last_call = this;
+                st.messages.push(json!({"role":"user","content":format!("Observation (step {step} of {max_steps}):\n{observation}")}));
+                if let Some(db) = writes::open(&cfg) {
+                    st.cites = labels.cites.clone();
+                    st.seen = labels.seen.iter().cloned().collect();
+                    let mut result = result_of(&st, st.step);
+                    result["state"] = st.to_value();
+                    job_progress(&db, jid, &result);
+                }
+                continue;
+            } else {
+                let observation: String;
+                let side_effect = matches!(action.as_str(), "stage" | "stage_many" | "make_stats" | "ask")
+                    || super::tools::WORK_TOOLS.contains(&action.as_str());
+                if side_effect {
+                    st.pending_action = Some(json!({"step":step,"action":action,"args":args}));
+                    if let Some(db) = writes::open(&cfg) {
+                        let mut result = result_of(&st, st.step);
+                        result["state"] = st.to_value();
+                        job_progress(&db, jid, &result);
+                    }
+                }
+                if action == "finish" {
                 let answer = args.get("answer").and_then(Value::as_str).filter(|a| !a.trim().is_empty()).unwrap_or(&call.note).trim().to_string();
                 st.log.push(json!({"step":step,"action":"finish","summary":clean(&answer,200)}));
                 let refused_draft = st.log.iter().any(|l| l["action"] == "stage" || l["action"] == "stage_many");
@@ -683,6 +828,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
                             let _ = db.execute("INSERT INTO ai_asks (world_id, origin, project_id, job_id, round, status, preface, questions_json, created_at) VALUES (?1,'job',?2,?3,?4,'waiting',?5,?6,?7)", params![wid, pid, jid, st.asks + 1, args.get("preface").and_then(Value::as_str).unwrap_or(""), kept.to_value().to_string(), now]);
                             let aid = db.last_insert_rowid();
                             st.asks += 1;
+                            st.pending_action = None;
                             st.cites = labels.cites.clone();
                             st.seen = labels.seen.iter().cloned().collect();
                             let mut result = result_of(&st, step);
@@ -695,8 +841,10 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
                     }
                 }
             }
+            st.pending_action = None;
             st.last_call = this;
             st.messages.push(json!({"role":"user","content":format!("Observation (step {step} of {max_steps}):\n{observation}")}));
+            }
         }
         if let Some(db) = writes::open(&cfg) {
             st.cites = labels.cites.clone();
@@ -735,10 +883,24 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
         staged_note.push_str(&format!("\n\nFrom the web (not part of your world unless you decide so):\n{}", pages.join("\n")));
     }
     let body = format!("{answer}{staged_note}");
+    let _ = db.execute_batch("BEGIN IMMEDIATE");
     let artifact = insert_artifact(&db, wid, pid, "agent_report", &format!("Agent: {}", clean(&goal, 80)), &body, &Value::Array(labels.cites.clone()));
+    let Some(artifact) = artifact else {
+        let _ = db.execute_batch("ROLLBACK");
+        return;
+    };
     let mut result = result_of(&st, st.step);
     for (k, v) in [("ok", json!(true)), ("finished", json!(finished)), ("artifact_id", json!(artifact)), ("citations", json!(labels.cites))] {
         result[k] = v;
     }
-    job_finish(&db, jid, if finished { "completed" } else { "incomplete" }, &result, "");
+    let final_status = if finished { "completed" } else { "incomplete" };
+    job_finish(&db, jid, final_status, &result, "");
+    let finalized = db
+        .query_row("SELECT status FROM ai_project_jobs WHERE id=?1", params![jid], |r| r.get::<_, String>(0))
+        .is_ok_and(|status| status == final_status);
+    if !finalized {
+        let _ = db.execute_batch("ROLLBACK");
+        return;
+    }
+    let _ = db.execute_batch("COMMIT");
 }

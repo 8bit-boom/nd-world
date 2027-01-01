@@ -50,6 +50,7 @@
       <button type="button" class="save-chat-btn" onclick="wbNewProject()">Create your first project</button>
     </div>
     <div id="wb-work" style="display:none">
+    <div id="wb-continue" class="wb-continue" hidden aria-label="Continue project work"></div>
     <div id="wb-ask-strip" class="wb-ask-strip" style="display:none" role="status" aria-label="Waiting for your answer"></div>
     <div id="wb-slot-top">
     <div id="project-workbench-tabs" style="display:none;gap:.35rem;flex-wrap:wrap;margin:.75rem 0" role="tablist" aria-label="World Workbench panels">
@@ -352,6 +353,15 @@ const WB_PANEL_ASSETS = {
     "/static/js/workbench-entities-focus.js?v={{ asset_v('js/workbench-entities-focus.js') }}",
     "/static/js/workbench-entities-thin.js?v={{ asset_v('js/workbench-entities-thin.js') }}",
     "/static/js/workbench-entities-ui.js?v={{ asset_v('js/workbench-entities-ui.js') }}"
+  ],
+  changes: [
+    "/static/js/workbench-review.js?v={{ asset_v('js/workbench-review.js') }}"
+  ],
+  sources: [
+    "/static/js/workbench-media.js?v={{ asset_v('js/workbench-media.js') }}"
+  ],
+  long: [
+    "/static/js/workbench-long.js?v={{ asset_v('js/workbench-long.js') }}"
   ]
 };</script>
 <script src="/static/js/keyboard-inset.js?v={{ asset_v('js/keyboard-inset.js') }}"></script>
@@ -370,16 +380,13 @@ const WB_PANEL_ASSETS = {
 <script src="/static/js/workbench-drafts.js?v={{ asset_v('js/workbench-drafts.js') }}"></script>
 <script src="/static/js/workbench-suggest.js?v={{ asset_v('js/workbench-suggest.js') }}"></script>
 <script src="/static/js/workbench-batch.js?v={{ asset_v('js/workbench-batch.js') }}"></script>
-<script src="/static/js/workbench-review.js?v={{ asset_v('js/workbench-review.js') }}"></script>
 <script src="/static/js/workbench-data.js?v={{ asset_v('js/workbench-data.js') }}"></script>
 <script src="/static/js/workbench-panels.js?v={{ asset_v('js/workbench-panels.js') }}"></script>
 <script src="/static/js/workbench-sampling.js?v={{ asset_v('js/workbench-sampling.js') }}"></script>
 <script src="/static/js/workbench-budget.js?v={{ asset_v('js/workbench-budget.js') }}"></script>
-<script src="/static/js/workbench-media.js?v={{ asset_v('js/workbench-media.js') }}"></script>
 <script src="/static/js/workbench-language.js?v={{ asset_v('js/workbench-language.js') }}"></script>
 <script src="/static/js/workbench-turn.js?v={{ asset_v('js/workbench-turn.js') }}"></script>
 <script src="/static/js/workbench-ask.js?v={{ asset_v('js/workbench-ask.js') }}"></script>
-<script src="/static/js/workbench-long.js?v={{ asset_v('js/workbench-long.js') }}"></script>
 <script src="/static/js/workbench-options.js?v={{ asset_v('js/workbench-options.js') }}"></script>
 <script src="/static/js/workbench-paste.js?v={{ asset_v('js/workbench-paste.js') }}"></script>
 <script src="/static/js/workbench-variants.js?v={{ asset_v('js/workbench-variants.js') }}"></script>

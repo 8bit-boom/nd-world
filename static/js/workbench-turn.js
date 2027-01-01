@@ -45,6 +45,42 @@
   // A response that says the server is not reachable right now (worth retrying) against one that says the turn is not there / not ours (not)
   function transient(status) { return !status || status === 408 || status === 425 || status === 429 || status >= 500; }
 
+  function pendingKey(userId, projectId, clientKey) {
+    const base = "nd-wb-pending:" + String(userId || "") + ":" + String(projectId || 0);
+    return clientKey ? base + ":" + String(clientKey) : base;
+  }
+  function savePending(storage, key, value) {
+    try { storage.setItem(key, JSON.stringify(Object.assign({ saved_at: Date.now() }, value))); return true; } catch (e) { return false; }
+  }
+  function readPending(storage, key) {
+    try {
+      const value = JSON.parse(storage.getItem(key) || "null");
+      if (!value || !value.url || !value.body || !value.body.client_key) return null;
+      return value;
+    } catch (e) { return null; }
+  }
+  function clearPending(storage, key, clientKey) {
+    try {
+      const current = readPending(storage, key);
+      if (clientKey && current && current.body.client_key !== clientKey) return false;
+      storage.removeItem(key);
+      return true;
+    } catch (e) { return false; }
+  }
+  function pendingList(storage, userId, projectId) {
+    const prefix = pendingKey(userId, projectId) + ":";
+    const rows = [];
+    try {
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i);
+        if (!key || !key.startsWith(prefix)) continue;
+        const value = readPending(storage, key);
+        if (value) rows.push({ key, value });
+      }
+    } catch (e) { return []; }
+    return rows.sort((a, b) => Number(a.value.saved_at || 0) - Number(b.value.saved_at || 0));
+  }
+
   // opts: url(state) -> string; fetchJson(url) -> Promise<{ok,status,data}> (rejects when the network is down); onUpdate(state, data); onDone(data, state);
   // onLink(true|false) (reconnecting or not); onFatal(status, data); timers: setTimer(fn, ms) -> id, clearTimer(id) (default: setTimeout)
   function follow(opts) {
@@ -81,7 +117,7 @@
     };
   }
 
-  const api = { delay, fresh, apply, query, running, transient, follow, STEADY, MAX_WAIT };
+  const api = { delay, fresh, apply, query, running, transient, pendingKey, savePending, readPending, clearPending, pendingList, follow, STEADY, MAX_WAIT };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbTurn = api;
 })(typeof window !== "undefined" ? window : globalThis);
