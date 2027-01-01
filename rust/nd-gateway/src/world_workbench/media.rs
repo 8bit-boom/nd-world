@@ -97,6 +97,7 @@ pub(super) fn image_mime(url: &str) -> Option<&'static str> {
         "jpg" | "jpeg" => Some("image/jpeg"),
         "webp" => Some("image/webp"),
         "gif" => Some("image/gif"),
+        "avif" => Some("image/avif"),
         _ => None,
     }
 }
@@ -274,7 +275,7 @@ impl World {
         let Some((path, (size, mtime))) = disk(&self.uploads, url).and_then(|p| stat(&p).map(|st| (p, st))) else { return State::Unreadable("the file is missing".into()) };
         if kind == "image" {
             if image_mime(&path.to_string_lossy()).is_none() {
-                return State::Unreadable("not a png, jpg, webp or gif picture".into());
+                return State::Unreadable("not a png, jpg, webp, avif or gif picture".into());
             }
             if size as u64 > MAX_IMAGE_BYTES {
                 return State::Unreadable("the picture is over 40 MiB".into());
