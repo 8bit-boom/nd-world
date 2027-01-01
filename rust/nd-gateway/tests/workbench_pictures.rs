@@ -102,7 +102,8 @@ impl Rig {
     }
     async fn agent(&self, light: &str) -> Value {
         let jid = self.send("POST", "/api/ai/projects/11/agent", Some(json!({"goal": "What is on the pictures?", "light": light, "max_steps": 9}))).await["job_id"].as_i64().unwrap();
-        for _ in 0..400 {
+        // up to 60 s: a debug build scaling pictures on a busy CI machine is slow
+        for _ in 0..2000 {
             let jobs = self.send("GET", "/api/ai/projects/11/jobs", None).await;
             if let Some(j) = jobs["jobs"].as_array().unwrap().iter().find(|j| j["id"] == jid && j["status"] != "running") {
                 return j.clone();
