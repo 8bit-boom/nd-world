@@ -831,7 +831,12 @@ fn session_detail(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, heade
     if !editor {
         // the GM's preparation and the table's raw words are not for reading along
         prep = json!([]);
-        loot = json!([]);
+        // loot may still be the GM's plan: it is read once this session's recap has been published
+        if gs.get("player_summary_published").and_then(|v| v.as_i64()).unwrap_or(0) == 0 {
+            loot = json!([]);
+        } else {
+            loot = crate::audience::value_text_for(&loot, viewer);
+        }
         crate::audience::clean_row(&mut gsv, viewer, &["summary", "player_summary"]);
         if gs.get("player_summary_published").and_then(|v| v.as_i64()).unwrap_or(0) == 0 {
             gsv.remove("player_summary");

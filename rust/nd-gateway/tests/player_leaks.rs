@@ -28,8 +28,8 @@ fn seed(t: &common::TestApp) {
           (1, 900, 'ZQNOTEGM', 0, 0, '2026-01-01 00:00:00'), (2, 900, 'shared note [gmonly]ZQNOTEMARK[/gmonly]', 1, 0, '2026-01-01 00:00:00'),
           (3, 901, 'ZQNOTEGM', 1, 0, '2026-01-01 00:00:00');
         INSERT INTO game_sessions (id, world_id, title, session_num, session_date, summary, prep_json, npcs_json, loot_json, live_transcript, player_summary, player_summary_published, created_at, updated_at) VALUES
-          (1, 1, 'First night', 1, '2026-01-02', 'Open summary [gmonly]ZQSESSSUM[/gmonly]', '{"notes":"ZQSESSPREP"}', '[{"entity_id":901,"kind":"entity"},{"entity_id":900,"kind":"entity"}]', '[{"name":"ZQSESSLOOT"}]', 'ZQSESSTRANS', 'Recap [gmonly]ZQSESSPLAYER[/gmonly] done', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
-          (2, 1, 'Second', 2, '2026-01-09', '[gmonly]ZQSESSSUM[/gmonly]', NULL, NULL, NULL, 'ZQSESSTRANS', 'ZQSESSPLAYER unpublished', 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00');
+          (1, 1, 'First night', 1, '2026-01-02', 'Open summary [gmonly]ZQSESSSUM[/gmonly]', '{"notes":"ZQSESSPREP"}', '[{"entity_id":901,"kind":"entity"},{"entity_id":900,"kind":"entity"}]', '[{"name":"ZQGIVENLOOT"}]', 'ZQSESSTRANS', 'Recap [gmonly]ZQSESSPLAYER[/gmonly] done', 1, '2026-01-01 00:00:00', '2026-01-01 00:00:00'),
+          (2, 1, 'Second', 2, '2026-01-09', '[gmonly]ZQSESSSUM[/gmonly]', NULL, NULL, '[{"name":"ZQSESSLOOT"}]', 'ZQSESSTRANS', 'ZQSESSPLAYER unpublished', 0, '2026-01-01 00:00:00', '2026-01-01 00:00:00');
         INSERT INTO facts (id, world_id, game_session_id, content, visible_to_players, tags, created_at) VALUES
           (1, 1, 1, 'ZQFACTHID', 0, 'probe', '2026-01-01 00:00:00'), (2, 1, 1, 'shared fact [gmonly]ZQFACTMARK[/gmonly]', 1, 'probe', '2026-01-01 00:00:00'),
           (3, 1, NULL, 'loose fact [for=999]ZQFACTMARK[/for]', 1, 'probe', '2026-01-01 00:00:00');
@@ -261,6 +261,20 @@ async fn nothing_of_the_gms_reaches_the_model_or_the_tools_for_them() {
         assert_clean(&format!("prompt {i}"), &p.to_string(), &mut leaks).await;
     }
     assert!(leaks.is_empty(), "{}", leaks.join("\n"));
+}
+
+/// A session's loot is read by players once that session's recap is published, and not before.
+#[tokio::test]
+async fn loot_is_shared_with_the_published_recap() {
+    let t = common::start("leaks_loot.db").await;
+    common::add_user(&t, 50, "pia@example.test", "player");
+    seed(&t);
+    let pia = common::login(&t, "pia@example.test", "pw-pia@example.test").await;
+    for (sid, word, shown) in [(1, "ZQGIVENLOOT", true), (2, "ZQSESSLOOT", false)] {
+        let (status, _, page) = common::send(&t.app, "GET", &format!("/sessions/{sid}"), &pia, None, &[]).await;
+        assert_eq!(status.as_u16(), 200, "{page}");
+        assert_eq!(page.contains(word), shown, "session {sid}");
+    }
 }
 
 /// A filtered form saved back keeps what its writer was not shown.

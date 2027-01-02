@@ -301,6 +301,11 @@ pub(super) async fn run_log_recap_job(id: i64) {
             .into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n");
         let mut loot: Vec<Value> = serde_json::from_str::<Value>(loot.as_deref().filter(|l| !l.is_empty()).unwrap_or("[]")).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
         if audience != "gm" {
+            // the session's loot may still be the GM's plan: players are told of it once the GM has published this session's recap
+            let published: bool = db.query_row("SELECT coalesce(player_summary_published, 0) != 0 FROM game_sessions WHERE id = ?1", [gsid], |r| r.get(0)).unwrap_or(false);
+            if !published {
+                loot.clear();
+            }
             loot = loot.iter().map(|i| crate::audience::value_text_for(i, crate::audience::Viewer::Table)).collect();
         }
         let model = model.filter(|m| !m.is_empty()).or_else(|| surface_default(&c, "recap")).unwrap_or_default();
