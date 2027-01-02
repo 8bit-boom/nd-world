@@ -4,12 +4,15 @@
   function create(loaders, projectId) {
     const loaded = new Set();
     const pending = new Map();
+    // the newest load of each panel: what it drew stays current after it has finished, so its buttons can redraw it
+    const latest = new Map();
     let generation = 0;
 
     function reset() {
       generation++;
       loaded.clear();
       pending.clear();
+      latest.clear();
     }
 
     function invalidate(panel) {
@@ -27,13 +30,14 @@
       if (force) invalidate(panel);
       if (loaded.has(key)) return true;
       const runAt = generation;
-      const task = Promise.resolve().then(() => loader(pid, () => generation === runAt && projectId() === pid && pending.get(key) === task)).then((ok) => {
+      const task = Promise.resolve().then(() => loader(pid, () => generation === runAt && projectId() === pid && latest.get(key) === task)).then((ok) => {
         if (generation === runAt && projectId() === pid && pending.get(key) === task && ok !== false) loaded.add(key);
         return ok !== false;
       }).finally(() => {
         if (pending.get(key) === task) pending.delete(key);
       });
       pending.set(key, task);
+      latest.set(key, task);
       return task;
     }
 

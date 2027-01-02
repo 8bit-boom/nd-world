@@ -45,7 +45,7 @@ test('the Entities tab makes an entity by hand', { skip: pre.skip, timeout: 1500
       await page.goto('/workbench?project=' + pid + '#entities');
       await page.waitForSelector('#wb-ent-new');
       const tabs = await page.locator('#project-workbench-tabs [data-wb-panel]').allTextContents();
-      assert.equal(tabs[1], 'Entities');
+      assert.equal(tabs[1], 'Create & edit');
       await fits(page, 'start');
 
       await page.click('#wb-ent-new');

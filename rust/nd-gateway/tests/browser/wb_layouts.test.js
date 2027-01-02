@@ -22,10 +22,10 @@ after(async () => {
   if (studio) await studio.stop();
 });
 
-async function open(look, name) {
+async function open(look, name, opts) {
   studio.reset();
   studio.setFallback('The gate holds. See [R1] for the wall.');
-  const page = await W.openLook(browser, gw, look);
+  const page = await W.openLook(browser, gw, look, opts);
   const pid = await W.makeProject(page, gw.base, name);
   await W.openWorkbench(page, pid);
   await page.waitForSelector('#wb-think-seg [data-think="low"]', { state: 'attached' });
@@ -67,7 +67,8 @@ async function reach(page, selector) {
     if (!(await page.locator(button).isVisible())) continue;
     await page.click(button);
     if (await el.isVisible()) return drawer;
-    if (await page.locator('#wb-more-panels').isVisible()) {
+    // only the More button that is in this drawer: one elsewhere is under the drawer's backdrop
+    if (await page.locator(drawer + ' #wb-more-panels').isVisible()) {
       await page.click('#wb-more-panels');
       if (await el.isVisible()) return drawer + ' #wb-secondary-panels';
     }
@@ -294,6 +295,7 @@ test('desktop Focus: two drawers, a way back to the chat from another panel, and
   await page.click('#wb-menu-btn');
   await settled(page);
   assert.equal((await page.locator('#wb-nav').boundingBox()).x, 0, 'panels from the left');
+  await page.click('#wb-nav #wb-more-panels');
   await page.click('#wb-nav [data-wb-panel="audit"]');
   assert.equal(await page.locator('#wb-panel-name').innerText(), 'Audit');
   await page.click('#wb-back-chat');
@@ -311,8 +313,15 @@ test('desktop Focus: two drawers, a way back to the chat from another panel, and
 });
 
 test('Classic and Compact fold the settings and remember it', { skip: pre.skip }, async () => {
-  const { page } = await open(DESK, 'Layout folds');
-  assert.ok(await page.locator('#wb-think-seg').isVisible(), 'Classic starts open');
+  const { page } = await open(DESK, 'Layout folds', { freshLayout: true });
+  // a computer's first visit: the answer settings are folded, with the button that opens them in sight, and what is opened stays open
+  assert.equal(await page.locator('#wb-think-seg').isVisible(), false, 'Classic on a computer starts folded');
+  assert.equal(await page.getAttribute('#wb-answer-toggle', 'aria-expanded'), 'false');
+  await page.click('#wb-answer-toggle');
+  assert.ok(await page.locator('#wb-think-seg').isVisible(), 'and the button opens them');
+  await page.reload();
+  await page.waitForSelector('#wb-chat-input');
+  assert.ok(await page.locator('#wb-think-seg').isVisible(), 'opened stays open');
   await page.click('#wb-answer-toggle');
   assert.equal(await page.locator('#wb-think-seg').isVisible(), false);
   assert.match(await page.locator('#wb-modes').innerText(), /Effort: Off/);

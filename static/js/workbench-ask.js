@@ -338,10 +338,10 @@
         const several = tog.checked;
         const choices = opts();
         const keep = !several && choices.find((i) => i.checked);
-        choices.forEach((i) => {
-          i.type = several ? "checkbox" : "radio";
-          if (!several) i.checked = i === keep;
-        });
+        // the others are unticked first: a ticked box that turns into a radio button unticks the ones before it
+        if (!several) choices.forEach((i) => { if (i !== keep) i.checked = false; });
+        choices.forEach((i) => { i.type = several ? "checkbox" : "radio"; });
+        if (keep) keep.checked = true;
         refresh();
       });
       fs.addEventListener("change", refresh);

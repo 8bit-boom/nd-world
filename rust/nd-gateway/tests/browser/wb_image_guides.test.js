@@ -46,8 +46,13 @@ async function open(look, layout, name) {
   const pid = await W.makeProject(page, gw.base, name);
   await W.openWorkbench(page, pid);
   await page.waitForFunction((v) => document.documentElement.getAttribute('data-wb-layout') === v, layout);
-  await page.waitForSelector('#wb-image-model option[value="krea-2"]', { state: 'attached' });
   return { page, pid };
+}
+
+// the guides load when the answer settings are first on the screen
+async function reachGuides(page, selector) {
+  await reach(page, selector);
+  await page.waitForSelector('#wb-image-model option[value="krea-2"]', { state: 'attached' });
 }
 
 async function fits(page, what) {
@@ -61,7 +66,7 @@ for (const [look, layouts] of LAYOUTS) {
   for (const layout of layouts) {
     test('the model list and the switch work and the answer names the guide, ' + look.name + ' ' + layout, { skip: pre.skip }, async () => {
       const { page, pid } = await open(look, layout, 'Guides ' + look.name + ' ' + layout);
-      await reach(page, '#wb-image-model');
+      await reachGuides(page, '#wb-image-model');
       await page.selectOption('#wb-image-model', 'chroma');
       await reach(page, '#wb-image-mode');
       await page.click('#wb-image-mode');
@@ -79,7 +84,10 @@ for (const [look, layouts] of LAYOUTS) {
       // kept after a reload, for this project
       await page.waitForFunction(async (p) => { const r = await fetch('/api/ai/projects/' + p + '/wb-settings'); const c = (await r.json()).settings.composer || {}; return c.image_mode === true && c.image_model === 'chroma'; }, pid);
       await page.reload();
-      await page.waitForFunction(() => document.getElementById('wb-image-model').value === 'chroma' && document.getElementById('wb-image-mode').getAttribute('aria-pressed') === 'true');
+      // what a message would be sent with, before the settings are opened; then the list, once they are
+      await page.waitForFunction(() => window.wbImage && window.wbImage.choice() === 'chroma' && document.getElementById('wb-image-mode').getAttribute('aria-pressed') === 'true');
+      await reachGuides(page, '#wb-image-model');
+      await page.waitForFunction(() => document.getElementById('wb-image-model').value === 'chroma');
       await page.waitForSelector('.wb-msg-guide', { state: 'attached' });
       assert.deepEqual(page.__problems, []);
       await page.context().close();
@@ -91,7 +99,7 @@ for (const look of [DESK, PHONE]) {
   test('a GM reads, changes, resets, adds and deletes a guide, ' + look.name, { skip: pre.skip }, async () => {
     const { page } = await open(look, 'classic', 'Editor ' + look.name);
     page.on('dialog', (d) => d.accept());
-    await reach(page, '#wb-ig > summary');
+    await reachGuides(page, '#wb-ig > summary');
     await page.click('#wb-ig > summary');
     await page.selectOption('#wb-ig-pick', 'krea-2');
     const builtin = await page.inputValue('#wb-ig-short');

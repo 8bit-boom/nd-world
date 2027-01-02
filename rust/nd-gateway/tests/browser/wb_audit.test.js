@@ -30,14 +30,18 @@ for (const look of [W.LOOKS[0], W.LOOKS[2]]) {
     const pid = await W.makeProject(page, gw.base, 'Audit ' + look.name);
     await W.openWorkbench(page, pid);
     const button = page.locator('button', { hasText: 'Full audit' });
-    await page.waitForFunction(() => typeof _projectSourcesCache !== 'undefined' && !!_projectSourcesCache);
+    // the Audit panel is behind "More", and its scripts load when it is first opened
+    await W.openPanel(page, 'audit');
+    await button.waitFor();
+    await page.waitForFunction(() => typeof runProjectFullAudit === 'function');
     let asked = '';
     page.once('dialog', (dlg) => { asked = dlg.message(); dlg.dismiss(); });
-    await page.evaluate(() => runProjectFullAudit());
+    await button.click();
+    await page.waitForFunction(() => !/Measuring the world/.test(document.getElementById('project-audit-list').textContent));
     assert.match(asked, /reads \d+ piece\(s\): about \d+ requests, roughly [\d.]+ minutes/);
     assert.equal(studio.requests.length, 0, 'nothing is read when the GM says no');
     page.once('dialog', (dlg) => dlg.accept());
-    await page.evaluate(() => runProjectFullAudit());
+    await button.click();
     await page.waitForFunction(() => /Full audit done: \d+ finding/.test(document.getElementById('project-audit-list').textContent), null, { timeout: 20000 });
     assert.ok(studio.requests.length >= 1);
     assert.equal(await button.count(), 1);

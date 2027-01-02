@@ -105,6 +105,9 @@ async function openLook(browser, gw, look, opts) {
   await context.addInitScript((theme) => { try { localStorage.setItem('nd_theme', theme); } catch (e) { /* private window */ } }, look.scheme);
   // phones start on the Menu layout; the other tests are written against Classic (a choice the page makes later is kept). `opts.freshLayout`: a new device
   if (!opts.freshLayout) await context.addInitScript(() => { try { if (!localStorage.getItem('nd-wb-layout-phone')) localStorage.setItem('nd-wb-layout-phone', 'classic'); } catch (e) { /* private window */ } });
+  // desktop Classic starts with the answer settings folded (workbench-layout.js defaultFold); the tests work with them open, as a GM who unfolded them
+  // once. `opts.freshLayout` keeps the real first visit, which wb_layouts.test.js checks.
+  if (!opts.freshLayout) await context.addInitScript(() => { try { if (!localStorage.getItem('nd-wb-fold-answer-desktop-classic')) localStorage.setItem('nd-wb-fold-answer-desktop-classic', '0'); } catch (e) { /* private window */ } });
   const page = await context.newPage();
   page.__problems = [];
   page.on('pageerror', (e) => page.__problems.push('pageerror: ' + e));
@@ -143,6 +146,13 @@ async function shotOf(page, selector, name) {
   return file;
 }
 
+// A Workbench panel chosen as the GM does it: Chat, Create & edit and Review drafts are tabs, the others are behind "More".
+async function openPanel(page, name) {
+  const tab = page.locator('[data-wb-panel="' + name + '"]').first();
+  if (!(await tab.isVisible())) await page.click('#wb-more-panels');
+  await tab.click();
+}
+
 // A Workbench project made through the app's own route; returns its id.
 async function makeProject(page, base, name) {
   const r = await page.request.post(base + '/api/ai/projects', { data: { name: name || 'E2E project' } });
@@ -172,4 +182,4 @@ async function launch(pw) {
   return pw.chromium.launch();
 }
 
-module.exports = { SHOTS, LOOKS, MODEL, startChatStudio, startWorld, openLook, overflow, shot, shotOf, makeProject, openWorkbench, prerequisites, launch, GM: H.GM };
+module.exports = { SHOTS, LOOKS, MODEL, startChatStudio, startWorld, openLook, openPanel, overflow, shot, shotOf, makeProject, openWorkbench, prerequisites, launch, GM: H.GM };

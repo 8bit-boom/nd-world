@@ -89,3 +89,21 @@ test('force refresh shares an in-flight request instead of racing it', async () 
   finish(true);
   assert.deepEqual(await Promise.all([first, second]), [true, true]);
 });
+
+// What a loader drew has buttons that redraw it later (Review drafts): the draw stays current until a newer load, another project or a reset.
+test('a finished load stays current for its own buttons until it is replaced', async () => {
+  const checks = [];
+  let pid = 5;
+  const data = D.create({ changes: (_, valid) => { checks.push(valid); return true; } }, () => pid);
+  await data.load('changes');
+  assert.equal(checks[0](), true, 'after the load has finished');
+  data.invalidate('changes');
+  assert.equal(checks[0](), true, 'stale data, but still the view on screen');
+  await data.load('changes');
+  assert.deepEqual([checks[0](), checks[1]()], [false, true], 'a newer load replaces it');
+  pid = 6;
+  assert.equal(checks[1](), false, 'another project');
+  pid = 5;
+  data.reset();
+  assert.equal(checks[1](), false, 'after a reset');
+});

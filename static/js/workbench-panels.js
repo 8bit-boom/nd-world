@@ -975,6 +975,15 @@ async function showProjectWorkbenchPanel(name) {
   const fromSecondary = !!(secondary && secondary.contains(document.activeElement));
   try { history.replaceState(null, '', '#' + name); } catch (_) {}
   if (window.wbCloseMorePanels) window.wbCloseMorePanels();
+  // the button that was pressed is hidden with its menu: the focus goes back at once, not when the panel has loaded
+  if (fromSecondary) {
+    requestAnimationFrame(() => {
+      const more = document.getElementById('wb-more-panels');
+      const menu = document.getElementById('wb-menu-btn');
+      const target = more && more.getClientRects().length ? more : menu && menu.getClientRects().length ? menu : null;
+      if (target) target.focus();
+    });
+  }
   document.querySelectorAll('[data-wb-section]').forEach((panel) => {
     panel.style.display = panel.dataset.wbSection === name ? '' : 'none';
   });
@@ -1005,14 +1014,6 @@ async function showProjectWorkbenchPanel(name) {
         panel.removeAttribute('aria-busy');
         controls.forEach((control) => { if (control.dataset.wbLoadingDisabled) { delete control.dataset.wbLoadingDisabled; control.disabled = false; } });
       }
-    }
-    if (fromSecondary) {
-      requestAnimationFrame(() => {
-        const more = document.getElementById('wb-more-panels');
-        const menu = document.getElementById('wb-menu-btn');
-        const target = more && more.getClientRects().length ? more : menu && menu.getClientRects().length ? menu : null;
-        if (target) target.focus();
-      });
     }
     if (loadFailed) return;
   }
