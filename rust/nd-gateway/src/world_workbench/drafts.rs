@@ -64,7 +64,7 @@ fn unclosed_hiding(text: &str) -> bool {
 }
 
 /// The blocks of a text that not every reader sees: `[gmonly]`, `[for=IDs]`, `[reveal=DATE]`
-fn hidden_blocks() -> &'static regex::Regex {
+pub(crate) fn hidden_blocks() -> &'static regex::Regex {
     static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     R.get_or_init(|| regex::Regex::new(r"(?si)\[gmonly\].*?\[/gmonly\]|\[for=[0-9][^\]]*\].*?\[/for\]|\[reveal=[^\]]*\].*?\[/reveal\]").expect("a fixed pattern"))
 }

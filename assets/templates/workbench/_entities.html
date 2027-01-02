@@ -4,6 +4,7 @@
     <div class="wb-ent-actions">
       <button type="button" class="save-chat-btn wb-ent-primary" id="wb-ent-new">New entity</button>
       <button type="button" class="new-chat-btn" id="wb-ent-edit" aria-expanded="false" aria-controls="wb-ent-pick">Edit an existing entity</button>
+      <button type="button" class="new-chat-btn" id="wb-ent-note" aria-expanded="false" aria-controls="wb-note">Add a note</button>
     </div>
     <div id="wb-ent-pick" class="wb-ent-field" hidden>
       <label for="wb-ent-pick-search">Which entity do you want to edit?</label>
@@ -11,6 +12,30 @@
       <div class="wb-ent-found" id="wb-ent-pick-found"></div>
     </div>
     <p class="wb-ent-msg" id="wb-ent-start-msg" role="status"></p>
+    <div id="wb-note" class="wb-note" hidden>
+      <div class="wb-ent-field">
+        <label for="wb-note-search">Which entry is the note for?</label>
+        <input type="search" id="wb-note-search" class="wb-input" placeholder="Search all entities…" autocomplete="off">
+        <div class="wb-ent-found" id="wb-note-found"></div>
+        <p class="wb-note-chosen" id="wb-note-chosen" hidden><span>Note for</span> <b id="wb-note-chosen-name" data-i18n-skip></b></p>
+      </div>
+      <div class="wb-ent-field">
+        <label for="wb-note-instruction">To have the model write it, say what it should be about</label>
+        <input type="text" id="wb-note-instruction" class="wb-input" maxlength="1000" autocomplete="off">
+        <button type="button" class="new-chat-btn" id="wb-note-write" disabled>Write it for me</button>
+      </div>
+      <div class="wb-ent-field">
+        <label for="wb-note-text">Note</label>
+        <textarea id="wb-note-text" class="wb-input" rows="5" maxlength="20000"></textarea>
+      </div>
+      <label class="wb-ent-check"><input type="checkbox" id="wb-note-visible"> Players can see it</label>
+      <p class="wb-sub">A note is added to the entry. Its other notes stay as they are.</p>
+      <div class="wb-ent-actions">
+        <button type="button" class="save-chat-btn wb-ent-primary" id="wb-note-add" disabled>Add note</button>
+        <button type="button" class="new-chat-btn" id="wb-note-undo" hidden>Undo</button>
+      </div>
+      <p class="wb-ent-msg" id="wb-note-msg" role="status" aria-live="polite"></p>
+    </div>
     <details class="wb-opts" id="wb-thin">
       <summary>Fill thin entries <span class="wb-opts-state" id="wb-thin-count" data-i18n-skip></span></summary>
       <div class="wb-ig-body">

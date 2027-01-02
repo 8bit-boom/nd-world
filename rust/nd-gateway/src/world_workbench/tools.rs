@@ -133,6 +133,7 @@ pub fn apply_directives(cfg: &Config, db: &Connection, wid: i64, pid: i64, text:
     let (mut out, mut made, mut scripts) = (Vec::<String>::new(), Vec::<Value>::new(), 0usize);
     let mut outputs: Vec<String> = Vec::new();
     let (mut draft_blocks, mut drafted) = (0usize, 0usize);
+    let (mut note_blocks, mut noted) = (0usize, 0usize);
     let mut i = 0;
     while i < lines.len() {
         let l = lines[i];
@@ -141,7 +142,9 @@ pub fn apply_directives(cfg: &Config, db: &Connection, wid: i64, pid: i64, text:
         let is_script = t.starts_with("```nd-script");
         let is_stats = t.starts_with("```nd-stats");
         let is_draft = t.starts_with("```nd-draft");
-        if !(is_file || is_script || is_stats || is_draft) {
+        // (notes.rs) only a chat turn whose message asked for a note stages one
+        let is_note = t.starts_with("```nd-note") && source == "chat" && super::turn_note(db, job_id).is_some();
+        if !(is_file || is_script || is_stats || is_draft || is_note) {
             out.push(l.to_string());
             i += 1;
             continue;
@@ -162,6 +165,17 @@ pub fn apply_directives(cfg: &Config, db: &Connection, wid: i64, pid: i64, text:
                 out.push(lines.join("\n"));
             }
             draft_blocks += 1;
+        } else if is_note {
+            // (notes.rs) one draft and one chip per note; an auto-applying project writes the hidden ones at once
+            let turn = super::turn_note(db, job_id).unwrap_or_default();
+            if note_blocks >= super::notes::MAX_BLOCKS {
+                out.push("[note not added: at most 3 note blocks per answer]".into());
+            } else {
+                let lines = super::notes::stage_block(db, wid, pid, job_id, note_blocks, &body, super::notes::MAX_NOTES.saturating_sub(noted), &turn);
+                noted += lines.iter().filter(|l| l.starts_with("[[draft:")).count();
+                out.push(lines.join("\n"));
+            }
+            note_blocks += 1;
         } else if is_stats {
             // a request, not a file: the draft is written in the background and the answer keeps a chip to it
             match start_stats(cfg, db, wid, &body) {

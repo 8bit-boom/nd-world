@@ -133,6 +133,8 @@
   const MAKE_EN = /^\s*(?:please\s+|pls\s+|now\s+)?(?:create|make|save|turn)\s+(?:this|it|that)\s+(?:into\s+|as\s+)(?:a\s+|an\s+|the\s+)?(?:new\s+)?(?:entity\s+(?:of\s+kind\s+)?|page\s+)?([\p{L}][\p{L} -]*?)(?:\s+(?:called|named)\s+["“']?(.+?)["”']?)?\s*[.!]?\s*$/iu;
   const MAKE_RU = /^\s*(?:пожалуйста[, ]+\s*)?(?:создай|сделай|сохрани|оформи)\s+(?:это|его|её)?\s*(?:как|в\s+виде)\s+(?:новую\s+|новый\s+|новое\s+)?([\p{L}][\p{L} -]*?)(?:\s+(?:под\s+названием|по\s+имени|называется)\s+["«“']?(.+?)["»”']?)?\s*[.!]?\s*$/iu;
 
+  const NEW_NOTE = /^\s*(?:please\s+|pls\s+|now\s+|пожалуйста[, ]+\s*)?(?:(?:add|write)\s+notes?|(?:добавь|запиши)\s+заметк[уи])(?![\p{L}])/iu;
+
   function stripQuotes(s) { return String(s || "").trim().replace(/^["“«'`]+|["”»'`]+$/g, "").trim(); }
 
   function detectIntent(text) {
@@ -143,6 +145,8 @@
       const kind = KIND_WORDS[m[1].trim().toLowerCase()] || "";
       if (kind) return { type: "create", kind, name: stripQuotes(m[2] || ""), word: m[1].trim() };
     }
+    // "add notes to Mara about the debt" asks the chat to write a note; it does not put the last answer anywhere
+    if (NEW_NOTE.test(t)) return null;
     m = PUT_EN.exec(t) || PUT_RU.exec(t);
     if (!m) return null;
     let rest = m[1], mode = "";

@@ -17,6 +17,12 @@
   function draftChip(cid, name, kind, flag) {
     const badge = flag === "dup" ? ' <span class="wb-draft-badge" title="The world or another draft already has an entity with this name">possible duplicate</span>' : flag === "upd" ? ' <span class="wb-draft-badge wb-draft-upd">changes an existing entity</span>' : "";
     const btn = (act, label) => '<button type="button" class="wb-draft-btn" data-act="' + act + '">' + label + "</button>";
+    if (kind === "note") {
+      // a note on an entry: `done` is one the project added at once, `shown` one that players would see
+      const done = flag === "done";
+      const who = flag === "shown" ? ' <span class="wb-draft-badge">Players will see it</span>' : ' <span class="wb-draft-kind">GM only</span>';
+      return '<span class="wb-draft-chip" data-cid="' + esc(cid) + '" data-kind="note"><span class="wb-draft-name">📝 ' + esc(name || "Note") + '</span> <span class="wb-draft-kind">note</span>' + who + " " + btn("review", "Review") + (done ? "" : btn("apply", "Add note") + btn("discard", "Discard")) + '<span class="wb-draft-result" role="status" aria-live="polite">' + (done ? " Added." : "") + "</span></span>";
+    }
     return '<span class="wb-draft-chip" data-cid="' + esc(cid) + '"><span class="wb-draft-name">✨ ' + esc(name || "Draft") + "</span>" + (kind ? ' <span class="wb-draft-kind">' + esc(kind) + "</span>" : "") + badge + " " + btn("review", "Review") + btn("apply", flag === "upd" ? "Apply change" : "Create") + btn("discard", "Discard") + '<span class="wb-draft-result" role="status" aria-live="polite"></span></span>';
   }
   function inline(t, cites, depth) {

@@ -100,8 +100,8 @@ function wbDownload(filename, text) {
 // where a page the Workbench made or changed lives
 function wbPageLink(change) {
   const id = change.action === 'create' ? change.result_ref : change.ref;
-  if (!id && ['entity', 'quest', 'session'].includes(change.kind)) return '';
-  return { entity: '/entity/' + id, quest: '/quests/' + id, session: '/sessions/' + id, fact: '/facts', rule: '/rules', random_table: '/tables' }[change.kind] || '';
+  if (!id && ['entity', 'quest', 'session', 'entity_note'].includes(change.kind)) return '';
+  return { entity: '/entity/' + id, entity_note: '/entity/' + id, quest: '/quests/' + id, session: '/sessions/' + id, fact: '/facts', rule: '/rules', random_table: '/tables' }[change.kind] || '';
 }
 
 async function loadProjectSources(pid, valid) {

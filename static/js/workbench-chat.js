@@ -127,7 +127,9 @@
     let r = null;
     try { r = await json("POST", API(pid, "/changes/" + encodeURIComponent(cid) + "/" + (btn.dataset.act === "apply" ? "apply" : "discard")), {}); } catch (_) { r = null; }
     if (r && r.ok) {
-      say2(btn.dataset.act === "apply" ? "Created, hidden from players. Turn it on in the entity if you want them to see it." : "Discarded.");
+      const mine = chip.dataset.kind === "note" && ((r.data && r.data.changes) || []).find((c) => String(c.id) === String(cid));
+      const added = mine && mine.checks && mine.checks.applied && mine.checks.applied.visible ? "Note added. Players can see it." : "Note added (GM only).";
+      say2(btn.dataset.act !== "apply" ? "Discarded." : chip.dataset.kind === "note" ? added : "Created, hidden from players. Turn it on in the entity if you want them to see it.");
       buttons.forEach((b) => { b.hidden = b.dataset.act !== "review"; b.disabled = false; });
       if (typeof loadProjectChanges === "function") loadProjectChanges(pid);
     } else {

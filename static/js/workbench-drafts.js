@@ -2,8 +2,8 @@
 // Drafts & Changes in the Workbench: what a card shows, how the list is grouped, the edit form's fields, a line diff, and mixing variants field by field.
 // Pure logic with no DOM access, shared by the page and the node tests.
 (function (root) {
-  const KIND_NAMES = { entity: "entity", entity_stats: "stats", quest: "quest", fact: "fact", rule: "rule", session: "session", random_table: "random table" };
-  const GROUP_NAMES = { entity: "Entities", entity_stats: "Stats", quest: "Quests", fact: "Facts", rule: "Rules", session: "Sessions", random_table: "Random tables" };
+  const KIND_NAMES = { entity: "entity", entity_stats: "stats", quest: "quest", fact: "fact", rule: "rule", session: "session", random_table: "random table", entity_note: "note" };
+  const GROUP_NAMES = { entity: "Entities", entity_stats: "Stats", quest: "Quests", fact: "Facts", rule: "Rules", session: "Sessions", random_table: "Random tables", entity_note: "Notes" };
   const HOW_WORDS = {
     exact: "has the same name",
     alias: "matches one of its names",
@@ -57,6 +57,7 @@
       extra.forEach((t) => { if (t && t.key) fields.push(f("fields." + t.key, t.label || t.key, "line", { custom: true })); });
       return fields;
     }
+    if (kind === "entity_note") return [f("text", "Note", "area", { rows: 6 }), f("visible_to_players", "Players can see it", "bool")];
     if (kind === "quest") return [f("title", "Title", "line"), f("summary", "Summary", "area", { rows: 3 }), f("body", "Details", "area", { rows: 6 }), f("status", "Status", "line"), f("category", "Category", "line"), seen()];
     if (kind === "fact") return [f("content", "Fact", "area", { rows: 4 }), seen()];
     if (kind === "rule") return [f("title", "Title", "line"), f("body", "Rule text", "area", { rows: 8 })];
@@ -140,7 +141,7 @@
     const payload = c.payload || {};
     const badges = [];
     const draft = c.status === "draft";
-    if (c.action === "create" && c.kind === "entity") {
+    if (c.action === "create" && (c.kind === "entity" || c.kind === "entity_note")) {
       const shown = payload.visible_to_players === true;
       badges.push({ key: "visibility", tone: shown ? "warn" : "ok", text: shown ? "Players can see it" : "GM only" });
     }

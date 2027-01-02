@@ -33,6 +33,9 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] Pass 5 (ET-40): the tab also edits an entity that exists: search any kind, the same AI help, a review of current and resulting text with what a replacement would drop, pick fields, Save, Undo. Scripted Studio only; not tested with a real model or a real phone.
 - [ ] Owner: a check with real models on a restored copy (`WORKBENCH_REAL_MODEL_CHECKLIST.md`, "Entities tab").
 
+## Notes from the Workbench (2027-01-02, branch `claude/github-repos-review-nett3f`; docs/WORKBENCH_NOTES.md)
+- [x] "Add a note to X about …" in chat makes note drafts (GM only unless asked for players); "Add a note" on the Entities tab, by hand or written by the model; Undo; existing notes are never changed, identical ones are skipped. Also fixed: Review drafts did not redraw after its buttons. Scripted Studio and headless browser only; not tried with a real model or a real phone, translations not checked by a native speaker.
+
 ## Hint button (2026-12-27, branch `claude/github-repos-review-nett3f`)
 - [x] "?" (Hint) in the top bar, the cockpit, sign in, join, shared character and printed handout: a panel saying what the page is for and what can be done on it. Texts (English, Russian) in `static/hints/*.json`, keyed by path; `static/js/nd-hint.js`. A new page fails `rust/nd-gateway/tests/hints.rs` until it has an entry. When a page's controls change, change its entry. No button on the TV screens.
 

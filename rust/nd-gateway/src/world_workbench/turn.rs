@@ -168,6 +168,13 @@ struct Req {
     look: String,
     /// the language of this answer (language.rs): kept by everything that continues it
     out_lang: Option<super::language::OutLang>,
+    /// (notes.rs) the message asks for notes on entries; whether it asks that players see them; who asked
+    #[serde(default)]
+    note: bool,
+    #[serde(default)]
+    note_shown: bool,
+    #[serde(default)]
+    author: i64,
 }
 
 /// (SM-12) The one output format of a turn: only its text is added to the prompt.
@@ -180,6 +187,8 @@ enum Output {
     Draft,
     /// "here is what I understood", before the draft
     Confirm,
+    /// an `nd-note` block (notes.rs)
+    Note,
 }
 
 /// The format of a new turn. The page's switches win (✨ Create over "Write as entity text" when both are on); what a switch leaves open is read from the
@@ -199,7 +208,7 @@ fn choose_output(paste_flag: Option<bool>, create_flag: Option<bool>, paste_gues
 
 impl Req {
     fn output(&self) -> Output {
-        if self.confirm { Output::Confirm } else if self.create { Output::Draft } else if self.paste_ready { Output::EntityText } else { Output::Answer }
+        if self.note { Output::Note } else if self.confirm { Output::Confirm } else if self.create { Output::Draft } else if self.paste_ready { Output::EntityText } else { Output::Answer }
     }
 }
 
@@ -969,9 +978,10 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     p.image = req.image.clone();
     // (an answer that also holds an entry reads everything the entry needs; the rules then keep what is GM-only out of the picture prompt)
     let with_entry = matches!(req.output(), Output::Draft | Output::EntityText);
-    let open_only = req.image.is_some() && !with_entry && !super::image_guides::wants_secrets(&req.question);
+    // (notes.rs) for a note players will see, only what players may read goes to the model
+    let open_only = req.note_shown || (req.image.is_some() && !with_entry && !super::image_guides::wants_secrets(&req.question));
     // a picture prompt never gets what players cannot see of a picture, unless the GM asks for secrets in this message
-    let open_pictures = req.image.is_some() && !super::image_guides::wants_secrets(&req.question);
+    let open_pictures = req.note_shown || (req.image.is_some() && !super::image_guides::wants_secrets(&req.question));
     // the pictures of those entries are described first, so that what is read, asked and written has the same words about them
     let served = match crate::long_io::known_window() { w if w > 0 => w, _ => backend.as_ref().map_or(0, |b| b.context_tokens) };
     let window_now = if req.window > 0 { req.window } else { served };
@@ -1226,6 +1236,10 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         Output::Confirm => {
             contract.push_str(&creation_text(&db.c(), wid, pid, req, false, small, caps.tier));
             contract.push_str(super::ask::CONFIRM_TEXT);
+        }
+        Output::Note => {
+            let ids: Vec<i64> = req.primary.iter().chain(&req.mentioned).copied().collect();
+            contract.push_str(&super::notes::instructions(&super::notes::entries_of(&db.c(), wid, &ids), req.note_shown, small));
         }
     }
     let picture_too = guide.as_ref().filter(|_| matches!(output, Output::Draft | Output::EntityText));
@@ -1618,7 +1632,9 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
         p.note = "Making files and running scripts…".into();
         sync(p, true)?;
         // a model that drafts an entity nobody asked for (the GM wanted a prompt or a picture): shown as text, nothing staged
-        if !req.create && (req.image.is_some() || super::create_ctx::wants_other_product(&req.question)) { raw = raw.replace("```nd-draft", "```json"); }
+        if !req.create && (req.note || req.image.is_some() || super::create_ctx::wants_other_product(&req.question)) { raw = raw.replace("```nd-draft", "```json"); }
+        // (notes.rs) and a note nobody asked for is shown, not staged
+        if !req.note { raw = raw.replace("```nd-note", "```json"); }
         let applied = super::tools::apply_directives(cfg, &db.c(), wid, pid, &raw, "chat", p.tid, req.add_files);
         p.text.truncate(seg);
         p.text.push_str(&applied.text);
@@ -1759,7 +1775,7 @@ fn hold_back_blocks(req: &Req, p: &mut Progress, from: usize) -> bool {
     let asked = super::agent_kit::mentioned(&question);
     let lower = question.to_lowercase();
     let stats = ["stat", "характеристик", "статы"].iter().any(|w| lower.contains(w));
-    let (text, held) = super::internet::gather::hold_back(&p.text[from..], &[("nd-draft", req.create), ("nd-file", asked.contains(&"create_file")), ("nd-script", asked.contains(&"run_script")), ("nd-stats", stats)]);
+    let (text, held) = super::internet::gather::hold_back(&p.text[from..], &[("nd-draft", req.create), ("nd-note", req.note), ("nd-file", asked.contains(&"create_file")), ("nd-script", asked.contains(&"run_script")), ("nd-stats", stats)]);
     if held.is_empty() {
         return false;
     }
@@ -1768,6 +1784,13 @@ fn hold_back_blocks(req: &Req, p: &mut Progress, from: usize) -> bool {
     p.diag.push(format!("This answer used web pages, so its {} block was shown as text, not run: your message did not ask for it.", held.join(", ")));
     p.dirty = true;
     true
+}
+
+/// (notes.rs) What the note staging needs to know of turn `tid`: None when its message asked for no note
+pub(super) fn note_of(db: &Connection, tid: i64) -> Option<super::notes::Turn> {
+    let raw: String = db.query_row("SELECT COALESCE(req_json,'') FROM ai_chat_turns WHERE id=?1", params![tid], |r| r.get(0)).ok()?;
+    let req: Req = serde_json::from_str(&raw).ok().filter(|r: &Req| r.note)?;
+    Some(super::notes::Turn { players_asked: req.note_shown, web: req.web, author: req.author, prefer: req.primary.iter().chain(&req.mentioned).copied().collect() })
 }
 
 /// The chat's model, for the small requests a turn makes about its own answer
@@ -1783,7 +1806,7 @@ async fn own_model(cfg: &Config, db: &Db, profile: &str) -> Option<(crate::ai::B
 
 /// (SM-17) Unreadable JSON blocks after offset `from` of the answer: one `repair` request each (at most `MAX_REPAIRS`), and only a result that adds nothing
 async fn repair_blocks(cfg: &Config, db: &Db, wid: i64, p: &mut Progress, from: usize) -> Result<(), String> {
-    if !p.text.get(from..).is_some_and(|t| t.contains("```nd-draft") || t.contains("```nd-stats") || t.contains("```chart")) { return Ok(()); }
+    if !p.text.get(from..).is_some_and(|t| t.contains("```nd-draft") || t.contains("```nd-note") || t.contains("```nd-stats") || t.contains("```chart")) { return Ok(()); }
     let mut part = p.text[from..].to_string();
     let broken = super::blocks::unreadable(&mut part);
     if !broken.is_empty() {
@@ -1927,6 +1950,7 @@ fn closing_line(output: Output, two_step: bool, asking: bool, assumed: bool, pic
         Output::Draft if two_step => format!("Now write the entry as plain Markdown, with no block and no JSON{}", if asking { " (or ask first, as the rules above say)" } else { "" }),
         Output::Draft => format!("Now write one ```nd-draft block and a line or two about it{}", if asking { " (or ask first, as the rules above say)" } else { "" }),
         Output::Confirm => "Now write the 3 to 5 short lines, with no block".to_string(),
+        Output::Note => format!("Now write one ```nd-note block and at most one short sentence{}", if asking { " (or ask first, as the rules above say)" } else { "" }),
     };
     let then = if picture_too { " End with the picture prompt in its ```text block." } else { "" };
     format!("{what}{after}.{then} {}", lang.closing(picture))
@@ -2414,13 +2438,18 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         let image_on = flag("image_mode") && image.is_some();
         let (create_flag, paste_flag) = if prompt { (Some(image_on && create_flag == Some(true)), Some(image_on && paste_flag == Some(true))) } else { (create_flag, paste_flag) };
         let asks_to_create = asks_to_create && !other;
-        let output = choose_output(paste_flag, create_flag, super::paste::wants_entity_text(&text) && !prompt, !other && (ask_cfg.mode == "creation" || asks_to_create), &text);
+        // (notes.rs) a message that asks for a note gets one, whatever the switches say: "add a note to the Iron Guild" is not a new faction
+        let note = !prompt && super::notes::wants_note(&text);
+        let (create_flag, paste_flag, asks_to_create) = if note { (Some(false), Some(false), false) } else { (create_flag, paste_flag, asks_to_create) };
+        let output = choose_output(paste_flag, create_flag, super::paste::wants_entity_text(&text) && !prompt && !note, !other && !note && (ask_cfg.mode == "creation" || asks_to_create), &text);
+        let output = if note { Output::Note } else { output };
         let mode_only = output == Output::Draft && create_flag.is_none() && !asks_to_create;
         let req = if let Some(b) = &base {
             Req { messages: history, question: text.clone(), asks_left, ask_first: false, ask_mode: ask_cfg.mode.clone(), inline_variants: ask_cfg.inline, image: image.clone(), ..b.clone() }
         } else {
             // (OD-3) ✨ Create answers at once and lists what it assumed, unless "Ask me first" (or the project asks before creating) was chosen
             let creating = create_flag.unwrap_or_else(|| !other && (ask_cfg.mode == "creation" || asks_to_create));
+            let variants = if note { 1 } else { variants };
             let mode = if creating && !ticked && ask_cfg.mode == "when_needed" && variants <= 1 { "assume".to_string() } else if ticked && matches!(ask_cfg.mode.as_str(), "never" | "assume") { "when_needed".to_string() } else { ask_cfg.mode.clone() };
             Req { messages: history, question: text.clone(), level: level.clone(), tier, native: flag("native") || super::settings::backend_for(db, wid, pid).is_some_and(|b| crate::model_profile::active(&b.per_model, &b.model).is_some_and(|p| p.native_reasoning())), extra_passes: flag("extra_passes"), length_cap: false, preserve: flag("preserve"), deep: flag("deep"), web: flag("web"), web_lang: clean(input.get("web_lang").and_then(Value::as_str).unwrap_or(""), 5).to_lowercase(), window, template, add_files: flag("add_files_to_sources") || flag("add_to_project"), script_followup, sampling, sampling_line,
             ask_mode: mode, asks_left, ask_first: flag("ask_first"), paste_ready: output == Output::EntityText,
@@ -2429,7 +2458,8 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             creativity: super::tune::creativity_of(input.get("creativity").and_then(Value::as_str)).to_string(),
                 light: input.get("light").and_then(Value::as_str).unwrap_or("auto").to_string(),
             length_words: super::tune::clamp_words(input.get("length_words").and_then(Value::as_i64).unwrap_or(0)),
-            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, mode_only, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new(), image, primary: vec![], mentioned: vec![], not_these: vec![], look: look.clone(), out_lang: None } };
+            create: output == Output::Draft, create_kind: clean(input.get("create_kind").and_then(Value::as_str).unwrap_or(""), 40).to_lowercase(), confirm: false, mode_only, inline_variants: ask_cfg.inline, variants, variant_hints, variant_base, regen_of: 0, regen_slot: 0, regen_label: String::new(), image, primary: vec![], mentioned: vec![], not_these: vec![], look: look.clone(), out_lang: None,
+            note, note_shown: note && super::notes::wants_players(&text), author: input.get("_actor").and_then(Value::as_i64).unwrap_or(0) } };
         let mut req = req;
         // (Pass 1b) a new answer (and a regenerated one) takes the current choice; one that continues an answer keeps that answer's language
         if base.is_none() {

@@ -47,8 +47,11 @@
   function summaryBox(change) {
     const p = change.payload || {};
     const box = el('div', 'wb-dr-sum');
-    const text = p.summary || p.content || p.body || p.description || '';
-    if (text) box.appendChild(el('div', '', String(text).slice(0, 280) + (String(text).length > 280 ? '…' : '')));
+    // a note is read whole before it is added, in the GM's own words
+    const note = change.kind === 'entity_note';
+    const text = (note ? p.text : p.summary || p.content || p.body || p.description) || '';
+    const cap = note ? 20000 : 280;
+    if (text) { const line = el('div', note ? 'wb-dr-note' : '', String(text).slice(0, cap) + (String(text).length > cap ? '…' : '')); if (note) line.setAttribute('data-i18n-skip', ''); box.appendChild(line); }
     const bits = [p.kind, p.subtype, Array.isArray(p.tags) ? p.tags.map((t) => '#' + t).join(' ') : p.tags].filter(Boolean);
     if (bits.length) box.appendChild(el('div', 'wb-dr-meta', bits.join(' · ')));
     return box;
@@ -387,7 +390,8 @@
     if (r.status === 409) {
       const why = (r.data.reasons || []).concat(r.data.fields ? ['these fields were changed since: ' + Object.keys(r.data.fields).join(', ')] : []);
       const text = (r.data.detail || 'Something changed after this was applied.') + (why.length && !r.data.detail ? '\n' + why.join('\n') : '');
-      if (change.kind === 'entity' && change.action === 'update' && confirm(text + '\n\nUndo anyway and put the old text back?')) r = await post('/api/ai/projects/' + pid + '/changes/' + change.id + '/undo', { force: true });
+      const again = change.kind === 'entity' && change.action === 'update' ? '\n\nUndo anyway and put the old text back?' : change.kind === 'entity_note' ? '\n\nDelete the note anyway?' : '';
+      if (again && confirm(text + again)) r = await post('/api/ai/projects/' + pid + '/changes/' + change.id + '/undo', { force: true });
       else { lastResult = 'Not undone: ' + text.replace(/\n/g, ' '); reload(); return; }
     }
     lastResult = r.ok ? 'Undone.' : 'Could not undo: ' + (r.data.detail || r.status);

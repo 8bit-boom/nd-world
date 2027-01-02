@@ -712,3 +712,10 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-lang-other[aria-invalid="true"]{border-color:var(--danger,#e66)}
 .wb-lang-chip{font-size:.72rem;font-weight:700;letter-spacing:.04em;min-width:2.6em}
 .wb-ent-run-switch{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin:.3rem 0}
+.wb-dr-note{white-space:pre-wrap;color:var(--text)}
+/* Entities tab: Add a note */
+.wb-note{border:1px solid var(--border);border-radius:8px;padding:.7rem;margin:.4rem 0 .8rem;min-width:0}
+.wb-note textarea{min-height:6rem;resize:vertical}
+.wb-note-chosen{margin:.35rem 0 0;overflow-wrap:anywhere}
+.wb-note .wb-ent-found .new-chat-btn,.wb-note>.wb-ent-field>.new-chat-btn{min-height:var(--wb-ent-tap)}
+.wb-note .wb-input{min-height:var(--wb-ent-tap)}

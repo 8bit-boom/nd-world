@@ -599,6 +599,7 @@
   function load(id) {
     wire();
     if (root.wbThin) root.wbThin.load(id);
+    if (root.wbEntNotes) root.wbEntNotes.load(id);
     if (id === pid) { ready = ready.then(refresh); return ready; }
     leave();
     pid = id;

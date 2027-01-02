@@ -59,6 +59,11 @@ pub(crate) mod media;
 pub(crate) mod rank;
 pub(crate) mod settings;
 mod turn;
+
+/// (notes.rs) the chat turn whose `nd-note` block is being read
+fn turn_note(db: &Connection, tid: i64) -> Option<notes::Turn> {
+    turn::note_of(db, tid)
+}
 pub(crate) mod compact;
 pub(crate) mod put;
 pub(crate) mod think;
@@ -68,6 +73,7 @@ pub(crate) mod style_guide;
 mod entity_pictures;
 mod entry_questions;
 mod focus;
+pub(crate) mod notes;
 mod primary;
 pub mod internet;
 
@@ -160,6 +166,8 @@ enum Route {
     MediaRead(i64),
     MediaCoverage(i64),
     TurnStart(i64),
+    NoteAdd(i64),
+    NoteWrite(i64),
     WbSettings(i64),
     TurnGet(i64, i64),
     TurnResume(i64, i64),
@@ -311,6 +319,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "chats", cid, "primary"]) => Some(Route::ChatPrimary(num(pid)?, num(cid)?)),
         ("GET", [pid, "chats", cid]) => Some(Route::GetChat(num(pid)?, num(cid)?)),
         ("POST", [pid, "chats"]) => Some(Route::SaveChat(num(pid)?)),
+        ("POST", [pid, "notes", "add"]) => Some(Route::NoteAdd(num(pid)?)),
+        ("POST", [pid, "notes", "write"]) => Some(Route::NoteWrite(num(pid)?)),
         ("POST", [pid, "turns"]) => Some(Route::TurnStart(num(pid)?)),
         ("GET", [pid, "turns", tid]) => Some(Route::TurnGet(num(pid)?, num(tid)?)),
         ("POST", [pid, "turns", tid, "resume"]) => Some(Route::TurnResume(num(pid)?, num(tid)?)),
@@ -615,9 +625,10 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
         .get("action")
         .and_then(Value::as_str)
         .unwrap_or("create");
-    if !["entity", "entity_stats", "quest", "fact", "rule", "session", "random_table"].contains(&kind)
+    if !["entity", "entity_stats", "quest", "fact", "rule", "session", "random_table", notes::KIND].contains(&kind)
         || !["create", "update"].contains(&action)
         || (kind == "entity_stats" && action != "update")
+        || (kind == notes::KIND && action != "create")
     {
         return Err((StatusCode::BAD_REQUEST, ("Unknown staged change kind/action").to_string()));
     }
@@ -647,6 +658,11 @@ fn stage_change(db: &Connection, wid: i64, pid: i64, input: &Value) -> Result<Va
     }
     // (WB-04) one shape for every entity draft: cleaned fields, and a warning for everything that was changed or left out
     let mut checks = json!({});
+    // a note draft: the entry must be in this world and the note must say something (notes.rs)
+    if kind == notes::KIND {
+        let entity = input.get("ref").and_then(Value::as_str).and_then(|r| r.trim().parse::<i64>().ok()).unwrap_or(0);
+        (payload, checks) = notes::draft_of(db, wid, entity, &payload)?;
+    }
     if kind == "entity" {
         let gave_body = payload.get("body").and_then(Value::as_str).is_some_and(|b| !b.trim().is_empty());
         let (clean_payload, found) = drafts::normalize_entity(db, wid, pid, &payload, action == "create");
@@ -1136,6 +1152,17 @@ fn apply_change_as(db: &Connection, wid: i64, pid: i64, cid: i64, user_id: i64, 
                 Err(e) => Err(e),
             }
         }
+        (notes::KIND, "create") => {
+            let entity = reference.parse::<i64>().unwrap_or(0);
+            // (notes.rs) players see it only when the draft says so and, in an auto-applying project, the GM has looked at that choice
+            let checks = &change["checks"];
+            let chosen = checks["edited"] == true || checks["visibility_chosen"] == true;
+            let visible = payload.get("visible_to_players").and_then(Value::as_bool) == Some(true) && (!auto || chosen);
+            notes::apply(db, wid, entity, user_id, &payload, visible).map(|info| {
+                result_ref = entity.to_string();
+                applied_info = info;
+            })
+        }
         ("quest", "create") => {
             let title = payload
                 .get("title")
@@ -1609,6 +1636,14 @@ pub(crate) fn undo_change(db: &Connection, wid: i64, pid: i64, cid: i64, force: 
                     None => db.execute("DELETE FROM entity_notes WHERE id=?1", params![nid]),
                 };
             }
+        }
+        let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
+        return reply(StatusCode::OK, &list_changes(db, wid, pid));
+    }
+    // (notes.rs) an added note is deleted while it is still what was added
+    if kind == notes::KIND {
+        if let Err(why) = notes::undo(db, &applied, force) {
+            return reply(StatusCode::CONFLICT, &json!({"ok": false, "detail": format!("{why} Send force to undo anyway.")}));
         }
         let _ = db.execute("UPDATE ai_project_changes SET status='undone', updated_at=?1 WHERE id=?2", params![now_secs(), cid]);
         return reply(StatusCode::OK, &list_changes(db, wid, pid));
@@ -2824,7 +2859,7 @@ pub async fn serve(cfg: Arc<Config>, req: Request<Body>) -> Option<Response<Body
     let route = parse_route(&method, uri.path())?;
     // a chat turn carries what was attached to the question (transcripts and documents as text)
     // (WB-46) a saved chat is bigger than 64 KB long before it is too long: the page saves the whole chat (the old limit refused it as "Request body is too large")
-    let limit = if matches!(route, Route::SaveChat(_)) { 8 * 1024 * 1024 } else if matches!(route, Route::EntityDraftSave(..)) { 512 * 1024 } else if matches!(route, Route::TurnStart(_) | Route::FileCreate(_) | Route::RunTool(..)) { 2 * 1024 * 1024 } else { 64 * 1024 };
+    let limit = if matches!(route, Route::SaveChat(_)) { 8 * 1024 * 1024 } else if matches!(route, Route::EntityDraftSave(..)) { 512 * 1024 } else if matches!(route, Route::TurnStart(_) | Route::FileCreate(_) | Route::RunTool(..) | Route::NoteAdd(_)) { 2 * 1024 * 1024 } else { 64 * 1024 };
     let body = if method == Method::POST {
         match axum::body::to_bytes(req.into_body(), limit).await {
             Ok(b) => b,
@@ -3643,6 +3678,16 @@ fn blocking(
                 let plan = update::plan(&db, wid, id, &payload, write_policy(&db, wid, pid) == "auto_apply", &sets::Scope::of(&db, wid, pid, cid));
                 update::listed(&mut checks, &payload, plan.as_ref());
             }
+            if kind == notes::KIND {
+                let entity = change["ref"].as_str().and_then(|r| r.parse::<i64>().ok()).unwrap_or(0);
+                match notes::draft_of(&db, wid, entity, &payload) {
+                    Ok((clean_payload, found)) => {
+                        payload = clean_payload;
+                        checks.insert("warnings".into(), found["warnings"].clone());
+                    }
+                    Err((status, why)) => return detail(status, &why),
+                }
+            }
             checks.insert("edited".into(), json!(true));
             let title = if kind == "entity" && action == "create" { payload.get("name").and_then(Value::as_str).map(|n| clean(n, 256)).filter(|n| !n.is_empty()) } else { None };
             let _ = db.execute(
@@ -4122,7 +4167,21 @@ fn blocking(
                 "This playbook job cannot be restarted",
             )
         }
-        Route::TurnStart(pid) => turn::start(cfg, &db, wid, pid, &input, &crate::i18n::page_code(headers)),
+        Route::TurnStart(pid) => {
+            // who is asking, for a note an auto-applying project writes at once (never taken from the request)
+            let mut input = input.clone();
+            input.insert("_actor".into(), json!(actor.user_id));
+            turn::start(cfg, &db, wid, pid, &input, &crate::i18n::page_code(headers))
+        }
+        Route::NoteAdd(pid) | Route::NoteWrite(pid) if !project_exists(&db, wid, pid) => detail(StatusCode::NOT_FOUND, "No such project in this world"),
+        Route::NoteAdd(pid) => {
+            let (status, body) = notes::add(&db, wid, pid, actor.user_id, &input);
+            reply(status, &body)
+        }
+        Route::NoteWrite(pid) => {
+            let (status, body) = notes::write(cfg, &db, wid, pid, &input, &crate::i18n::page_code(headers));
+            reply(status, &body)
+        }
         Route::TurnGet(pid, tid) => turn::get(&db, wid, pid, tid, uri),
         Route::TurnResume(pid, tid) => turn::resume(cfg, &db, wid, pid, tid, &input),
         Route::TurnCancel(pid, tid) => {

@@ -7,9 +7,9 @@
 //!   Scripts and files are never repaired.
 use serde_json::{json, Value};
 
-const KINDS: [&str; 7] = ["nd-draft", "nd-stats", "nd-file", "nd-script", "nd-text", "nd-ask", "chart"];
+const KINDS: [&str; 8] = ["nd-note", "nd-draft", "nd-stats", "nd-file", "nd-script", "nd-text", "nd-ask", "chart"];
 /// Blocks that hold one JSON value
-const JSON_KINDS: [&str; 4] = ["nd-draft", "nd-stats", "nd-ask", "chart"];
+const JSON_KINDS: [&str; 5] = ["nd-note", "nd-draft", "nd-stats", "nd-ask", "chart"];
 /// The languages a fence written inside a block may name; a closing fence followed by other words is still the closing fence
 const LANGUAGES: [&str; 24] = ["json", "js", "python", "py", "rust", "text", "txt", "md", "markdown", "yaml", "toml", "bash", "sh", "sql", "html", "css", "csv", "xml", "rhai", "c", "cpp", "java", "lua", "diff"];
 /// The longest block a repair is asked for: a longer one could not be sent whole, or come back whole
@@ -209,6 +209,7 @@ pub(super) struct Broken {
 fn readable(kind: &str, body: &str) -> bool {
     match kind {
         "nd-draft" => super::drafts::items_of(body).iter().any(|o| ["name", "update", "entity_id", "id"].iter().any(|k| o.contains_key(*k))),
+        "nd-note" => !super::notes::items_of(body).is_empty() && super::notes::items_of(body).iter().all(|o| o.contains_key("text") || o.contains_key("note") || o.contains_key("content")),
         "nd-stats" => crate::ai_stats::run::parse_object(body).is_some(),
         _ => super::chart::parse_spec(body).is_ok(),
     }
@@ -230,7 +231,7 @@ pub(super) fn unreadable(text: &mut String) -> Vec<Broken> {
             i += 1;
             continue;
         };
-        let kind = ["nd-draft", "nd-stats", "chart"].into_iter().find(|k| info == *k);
+        let kind = ["nd-draft", "nd-note", "nd-stats", "chart"].into_iter().find(|k| info == *k);
         let view: Vec<&str> = lines.iter().map(String::as_str).collect();
         let Some(end) = block_end(&view, i) else {
             i += 1;
@@ -271,6 +272,7 @@ pub(super) fn repair_request(b: &Broken, kinds: &[String]) -> (String, String, V
             item["properties"]["body"] = json!({"type": "string"});
             (r#"{"entities": [{"name", "kind", "summary", "body", "secrets", "tags", "relations", "update"}]}"#, schema)
         }
+        "nd-note" => (r#"{"notes": [{"to", "text", "visible_to_players"}]}"#, json!({"type": "object", "properties": {"notes": {"type": "array", "items": {"type": "object", "properties": {"to": text, "text": {"type": "string"}, "visible_to_players": {"type": "boolean"}}, "required": ["to", "text"]}}}, "required": ["notes"]})),
         "nd-stats" => (r#"{"entity_id": 12, "tier", "role", "party_size", "instruction"}"#, json!({"type": "object", "properties": {"entity_id": {"type": "integer"}, "tier": text, "power": text, "role": text, "party_size": {"type": "integer"}, "instruction": text, "read_media": {"type": "boolean"}}, "required": ["entity_id"]})),
         _ => (r#"{"type": "bar|line|area|pie|donut|scatter", "title", "x": {"label", "values": []}, "y": {"label"}, "series": [{"name", "values": []}], "unit"}"#, {
             let strings = json!({"type": "array", "items": {"type": "string"}});
@@ -327,6 +329,14 @@ pub(super) fn accept_repair(b: &Broken, reply: &str) -> Option<String> {
             !items.is_empty() && items.iter().all(|o| o.get("name").and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty() && raw.contains(&n.trim().to_lowercase())))
                 && items.iter().all(|o| o.get("update").and_then(Value::as_f64).is_none_or(|n| known.contains(&n)))
                 && keeps(&b.body, &items, &v.to_string())
+        }
+        // a repair gives the notes back: every one to an entry the block named, its words the block's
+        "nd-note" => {
+            let items = super::notes::items_of(&v.to_string());
+            let said = words(&b.body);
+            !items.is_empty() && items.iter().all(|o| o.get("to").and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty() && raw.contains(&n.trim().to_lowercase()))
+                && o.get("text").and_then(Value::as_str).is_some_and(|t| words(t).keys().all(|w| said.contains_key(w)))
+                && (o.get("visible_to_players") != Some(&Value::Bool(true)) || raw.contains("true")))
         }
         "nd-stats" => v.get("entity_id").and_then(Value::as_f64).is_some_and(|n| known.contains(&n)),
         _ => super::chart::normalize(&v).is_ok() && v["series"].as_array().is_some_and(|s| s.iter().all(|s| s["values"].as_array().is_some_and(|a| a.iter().all(|n| n.as_f64().is_some_and(|n| known.contains(&n)))))),

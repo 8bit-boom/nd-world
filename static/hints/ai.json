@@ -87,6 +87,7 @@
           {"en": "One draft makes one entity. Give a name and a kind, fill the rest by hand, and press Create.", "ru": "Один черновик — одна запись. Укажите имя и тип, заполните остальное и нажмите «Create»."},
           {"en": "“Edit an existing entity” loads it here. It changes only when you tick fields in the review and save.", "ru": "«Edit an existing entity» загружает запись. Меняются только поля, отмеченные в проверке, после сохранения."},
           {"warn": true, "en": "Replace can drop links, headings or hidden blocks. The review names them and leaves the box unticked.", "ru": "«Replace» может убрать ссылки, заголовки или скрытые блоки. Проверка называет их и не ставит галочку."},
+          {"en": "“Add a note” puts a note on any entry: write it, or have the AI write it. GM only unless you tick the box.", "ru": "«Add a note» добавляет заметку к любой записи: напишите сами или пусть напишет ИИ. Только для мастера, если не отметить."},
           {"en": "“Write it now” asks the AI for the whole entry from your idea. ✨ beside a field helps with that one field.", "ru": "«Write it now» просит ИИ написать всю запись по идее. ✨ у поля помогает только с ним."},
           {"en": "“Ask me questions first” shows up to three questions to click, or to skip. The writing keeps your answers.", "ru": "«Ask me questions first» задаёт до трёх вопросов с вариантами, их можно пропустить. Ответы учитываются при написании."},
           {"en": "“Ideas for it” offers names, connections, hooks and checks. Nothing is taken until you press its button.", "ru": "«Ideas for it» предлагает имена, связи, зацепки и проверки. Берётся только то, что вы нажали."},
@@ -103,6 +104,7 @@
         ]},
         {"title": {"en": "Projects and chat", "ru": "Проекты и чат"}, "items": [
           {"en": "Make a project, then ask. Answers cite their sources. Enter sends, Esc stops.", "ru": "Создайте проект и спрашивайте. Ответы ссылаются на источники. Enter, Esc."},
+          {"en": "“Add a note to … about …” makes note drafts to review. Players see one only if you ask for that.", "ru": "«Добавь заметку к … о …» готовит заметки на проверку. Игроки увидят заметку, только если вы об этом попросили."},
           {"en": "Effort, Deep read, Create and variants change how it answers.", "ru": "«Effort», «Deep read», «Create» и варианты меняют стиль ответа."},
           {"en": "“Sampling & scripts” names the model and its profile; “Model profile” picks another. Code blocks can be copied.", "ru": "«Sampling & scripts» называет модель и её профиль; «Model profile» выбирает другой. Блоки кода можно копировать."},
           {"en": "Attach files or dictate with Alt+M. Chats can be renamed, searched and downloaded.", "ru": "Прикладывайте файлы, диктуйте (Alt+M), переименовывайте и скачивайте чаты."},
