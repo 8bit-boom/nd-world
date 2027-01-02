@@ -1,4 +1,4 @@
-// The owner: the phone's Reader layout is too cluttered when a question is asked. While a question waits, Reader shows the question: no "Continue work",
+// The owner: the phone is too cluttered when a question is asked. While a question waits, Menu, Bottom bar and Reader show the question: no "Continue work",
 // no "Waiting for your answer" strip, no answer buttons or source tags; the card starts at its first line and the descriptions sit under their options.
 'use strict';
 const { test, before, after } = require('node:test');
@@ -38,13 +38,13 @@ const seen = (page) => page.evaluate(() => {
   };
 });
 
-for (const look of [W.LOOKS[2], W.LOOKS[3]]) {
-  test('Reader shows only the question while one waits, ' + look.name, { skip: pre.skip }, async () => {
+for (const [layout, look] of ['menu', 'bottom', 'reader'].flatMap((l) => [[l, W.LOOKS[2]], [l, W.LOOKS[3]]])) {
+  test(layout + ' shows only the question while one waits, ' + look.name, { skip: pre.skip }, async () => {
     studio.reset();
     studio.push({ match: 'Ask now', repeat: true, reply: JSON.stringify(GOOD) });
     const page = await W.openLook(browser, gw, look);
-    await page.addInitScript(() => localStorage.setItem('nd-wb-layout-phone', 'reader'));
-    await W.openWorkbench(page, await W.makeProject(page, gw.base, 'Reader ask ' + look.name));
+    await page.addInitScript((l) => localStorage.setItem('nd-wb-layout-phone', l), layout);
+    await W.openWorkbench(page, await W.makeProject(page, gw.base, layout + ' ask ' + look.name));
     await page.evaluate(() => { const b = document.getElementById('wb-ask-first'); if (b.getAttribute('aria-pressed') !== 'true') b.click(); });
     await page.fill('#wb-chat-input', 'Write her entry');
     await page.click('#wb-chat-send');
@@ -53,7 +53,7 @@ for (const look of [W.LOOKS[2], W.LOOKS[3]]) {
       if (when === 'reopened') { await page.reload(); await page.locator('.wb-ask input[type=radio]').first().waitFor({ state: 'attached', timeout: 20000 }); }
       await page.waitForTimeout(1200);
       assert.deepEqual(await seen(page), { clutter: [], questionInView: true, descUnder: true }, when);
-      await W.shot(page, 'reader-ask-' + look.name + '-' + when);
+      await W.shot(page, layout + '-ask-' + look.name + '-' + when);
     }
     // dismissed: the rest of the page comes back
     await page.click('.wb-ask-dismiss');

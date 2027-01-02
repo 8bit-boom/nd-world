@@ -128,13 +128,13 @@
     if (root.wbLoadAnswerSettings) root.wbLoadAnswerSettings();
   }
 
-  // Reader shows a new question from its first line, not from the buttons under it: the conversation has just scrolled to its end
+  // Menu, Bottom bar and Reader on a phone show a new question from its first line, not from the buttons under it: the conversation has just scrolled to its end
   function readQuestions() {
     const log = $("wb-chat-log");
     if (!log || !root.MutationObserver) return;
     const seen = new WeakSet();
     new root.MutationObserver(() => {
-      if (mode() !== "phone" || chosen.phone !== "reader") return;
+      if (mode() !== "phone" || !current().fill) return;
       const form = [...log.querySelectorAll("form.wb-ask:not(.wb-ask-done)")].pop();
       if (!form || seen.has(form)) return;
       seen.add(form);
