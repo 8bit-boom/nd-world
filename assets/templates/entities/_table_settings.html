@@ -1,0 +1,53 @@
+{# The GM's table settings (static/js/table-settings.js fills the column list and draws the preview; docs/TABLE_VIEWS.md). #}
+<dialog id="tv-dialog" class="tv-dialog" aria-labelledby="tv-title">
+  <div class="tv-head">
+    <h2 id="tv-title">Table settings</h2>
+    <button type="button" id="tv-close" aria-label="Close">✕</button>
+  </div>
+  <div class="tv-body">
+    <form id="tv-form" class="tv-form" onsubmit="return false">
+      <fieldset>
+        <legend>Columns</legend>
+        <label class="tv-check"><input type="checkbox" id="tv-auto"> <span>Automatic columns</span></label>
+        <ol id="tv-columns" class="tv-columns"></ol>
+      </fieldset>
+      <fieldset class="tv-grid">
+        <legend>Look</legend>
+        <label><span>Row spacing</span>
+          <select name="spacing"><option value="compact">Compact</option><option value="normal">Normal</option><option value="roomy">Roomy</option></select></label>
+        <label><span>Pictures</span>
+          <select name="thumb_size"><option value="none">No pictures</option><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
+        <label><span>Picture shape</span>
+          <select name="thumb_shape"><option value="rounded">Rounded</option><option value="square">Square</option><option value="circle">Circle</option></select></label>
+        <label><span>Long text</span>
+          <select name="wrap"><option value="wrap">Wrap</option><option value="clamp1">One line</option><option value="clamp2">Two lines</option><option value="clamp3">Three lines</option><option value="nowrap">Never wrap</option></select></label>
+        <label><span>Borders</span>
+          <select name="borders"><option value="default">Default</option><option value="grid">Full grid</option><option value="rows">Rows only</option><option value="none">No borders</option></select></label>
+        <label class="tv-check"><input type="checkbox" name="stripes"> <span>Striped rows</span></label>
+      </fieldset>
+      <fieldset class="tv-grid">
+        <legend>Order</legend>
+        <label><span>Sort by</span> <select name="sort_key"></select></label>
+        <label><span>Direction</span> <select name="sort_dir"><option value="asc">Ascending</option><option value="desc">Descending</option></select></label>
+        <label><span>Group by</span> <select name="group"></select></label>
+        <label><span>Rows per page</span>
+          <select name="per_page"><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option><option value="200">200</option><option value="0">All</option></select></label>
+      </fieldset>
+    </form>
+    <section class="tv-preview-pane">
+      <div class="tv-preview-head">
+        <h3>Preview</h3>
+        <label class="tv-check"><input type="checkbox" id="tv-as-players"> <span>As players see it</span></label>
+      </div>
+      <div id="tv-preview" class="tv-preview" inert></div>
+    </section>
+  </div>
+  <div class="tv-foot">
+    <span id="tv-status" role="status"></span>
+    <button type="button" id="tv-reset">Reset to default</button>
+    <button type="button" id="tv-cancel">Cancel</button>
+    <button type="button" id="tv-save" class="btn-primary">Save</button>
+  </div>
+</dialog>
+<script type="application/json" id="tv-data">{{ tv.editor|tojson }}</script>
+<script src="/static/js/table-settings.js?v={{ asset_v('js/table-settings.js') }}"></script>

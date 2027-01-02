@@ -213,6 +213,7 @@ worlds they've been invited into (`WorldMembership`).
 | Method | Path | Access | Description |
 |---|---|---|---|
 | GET | `/kind/{kind}` | Player | Paginated/searchable list of entities of one kind, filtered to what the caller may see. |
+| POST | `/api/table-settings/{kind}/save` | GM | Saves the table settings of one entry kind in the open world, `{"settings": {…}}`; `null` resets them. See docs/TABLE_VIEWS.md. |
 | GET | `/kind/{kind}/download.zip` | Player* | Downloads every visible entity of a kind as one `.md` file per entity, zipped. GM always; a player only once the world's `players_can_download_entities` toggle is on. |
 | GET | `/kind/{kind}/download-selected.zip` | Player* | Same, but only the checkbox-selected entities (bulk-action bar), via `?id=` query params. |
 | GET | `/entity/{entity_id}` | Player | Entity detail page: body, notes, links to other entities, image gallery. Any other entity's name OR `Entity.aliases` (comma-separated alternate/short names, e.g. "Vosk, Edmund Vosk" for a full name of "Hunter Edmund Vosk, the Greyfather") mentioned in the body or a note is automatically wikilinked (`rendering.autolink_entities`) — no manual `[Name](url)` needed; only entities the current viewer can already see are eligible, and an entity never links to itself. `?as=player` (GM only; add `&player=ID` to see one player's `[for]` secrets) previews the content as a player gets it, GM-only text stripped. |

@@ -435,6 +435,7 @@ pub(super) fn world_import(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         Some(Value::Array(a)) => a.clone(),
         _ => return None, // a non-list entities: Python's iteration failure
     };
+    crate::table_view::import(&c.db, wid, &w, data.get("world").and_then(|h| h.get("table_views")))?;
     let uploads = cfg_uploads(c)?;
     let mut created: i64 = 0;
     let mut updated: i64 = 0;

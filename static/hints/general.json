@@ -58,6 +58,8 @@
         {"who": "edit", "en": "The New button adds an entry. Field Templates defines extra fields for a kind.", "ru": "Кнопка «New» добавляет запись. «Field Templates» задаёт дополнительные поля вида."},
         {"who": "gm", "en": "Import from document and Import from archive let the AI propose entries. Nothing is added until you review it.", "ru": "«Import from document…» и «Import from archive…»: ИИ предлагает записи; ничего не добавится без вашей проверки."},
         {"en": "Tick entries to download or export them.", "ru": "Отметьте записи, чтобы скачать или экспортировать их."},
+        {"en": "In the table view, press a column heading to sort by it; press it again to turn the order round.", "ru": "В таблице нажмите на заголовок столбца, чтобы отсортировать по нему; ещё раз — в обратном порядке."},
+        {"who": "gm", "en": "Table settings, in the table view, chooses columns, their look and what players see, with a preview and a reset.", "ru": "«⚙ Table settings» (в таблице): столбцы, их вид и что видят игроки; есть предпросмотр и сброс."},
         {"who": "edit", "en": "Ticked entries can also get a visibility, a folder, tags, or AI auto-tags.", "ru": "Отмеченным записям можно задать видимость, папку, теги или ИИ-теги."},
         {"who": "edit", "warn": true, "en": "Delete Selected removes the ticked entries for good.", "ru": "«Delete Selected» удаляет отмеченные записи безвозвратно."},
         {"who": "edit", "warn": true, "en": "Removing a folder keeps its entries, which become Unfiled. Auto-tag can replace the tags they had.", "ru": "Удаление папки оставляет записи без папки. «Auto-tag» может заменить прежние теги."}

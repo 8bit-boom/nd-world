@@ -87,6 +87,12 @@ Block** (Attack Pool/Defense Pool/Health/Armor/Speed + a repeatable
 Abilities list — usable on Characters, Creatures, or anything needing quick
 combat stats).
 
+## Table views
+
+The ≡ button on a kind's page shows its entries as a table; click a column heading to sort. As GM, **⚙ Table settings** chooses the columns
+(and which of them players see), their names and widths, spacing, pictures, sorting, grouping and rows per page for that kind in this world,
+with a live preview and a reset. Details: [TABLE_VIEWS.md](../TABLE_VIEWS.md).
+
 ## Search
 
 **🔍 Search** (top nav) does full-text search across names, tags, summaries,

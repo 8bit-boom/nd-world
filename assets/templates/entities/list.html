@@ -18,6 +18,7 @@
       <a href="{{ (vq + 'view=grid')|wq }}" class="view-btn {% if view == 'grid' %}active{% endif %}" title="Card view">⊞</a>
       <a href="{{ (vq + 'view=table')|wq }}" class="view-btn {% if view == 'table' %}active{% endif %}" title="Table view">≡</a>
     </div>
+    {% if tv and tv.editor %}<button type="button" id="tv-open" class="tv-open" aria-haspopup="dialog">⚙ Table settings</button>{% endif %}
     <a href="/kind/{{ kind }}/download.zip" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.4rem .85rem;font-size:.8rem;border-radius:3px;text-decoration:none;display:inline-flex;align-items:center">⬇ Download all as .md</a>
     <a href="{{ '/entity-templates'|wq }}" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.4rem .85rem;font-size:.8rem;border-radius:3px;text-decoration:none;display:inline-flex;align-items:center">🗒 Field Templates</a>
     {% if request.state.user and request.state.user.is_gm %}<button type="button" data-doc-import id="nd-di-open" title="Let the AI read a .md, .txt, .docx or .pdf file and propose entities (nothing is added until you review it)" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.4rem .85rem;font-size:.8rem;border-radius:3px;cursor:pointer;display:inline-flex;align-items:center">📄 Import from document…</button><button type="button" data-archive-import id="nd-ai-open" title="Drop a .zip or .7z: nd-world lists what is inside, you choose what to import, and the AI reads the documents (nothing is added until you review it)" style="background:var(--bg3);border:1px solid var(--border);color:var(--text-dim);padding:.4rem .85rem;font-size:.8rem;border-radius:3px;cursor:pointer;display:inline-flex;align-items:center">📦 Import from archive…</button>{% endif %}
@@ -152,105 +153,7 @@
 
     {% if view == 'table' %}
 
-    {# ── Macro: renders one table (stat or text) for a list of entities ── #}
-    {% macro render_table(rows) %}
-    <div class="stat-table-wrap">
-    {% if table_cols %}
-    <table class="stat-table">
-      <thead><tr>
-        <th class="col-cb"><input type="checkbox" class="table-select-all-cb" title="Select all in this table"/></th>
-        <th class="col-name">Name</th>
-        {% for col in table_cols %}<th>{{ col }}</th>{% endfor %}
-      </tr></thead>
-      <tbody>
-      {% for e in rows %}
-      {% set st = entity_stats.get(e.id, {}) %}
-      <tr class="kind-{{ e.kind }}{% if not st %} no-stats{% endif %}">
-        <td class="col-cb"><input type="checkbox" class="row-cb" data-id="{{ e.id }}" data-name="{{ e.name }}"/></td>
-        <td class="col-name">
-          {% if e.image_url %}<img class="tbl-thumb" src="{{ e.image_url|thumb }}" alt="" loading="lazy"/>{% endif %}
-          <div class="col-name-text">
-            <a href="{{ ('/entity/' + e.id|string)|wq }}">{{ e.name|md_line }}</a>
-            {% if e.subtype %}<span class="entity-sub">{{ e.subtype }}</span>{% endif %}
-          </div>
-        </td>
-        {% for col in table_cols %}
-        {% set val = st.get(col, '') %}
-        <td class="{% if col == 'Special conditions' %}col-special{% endif %}">{{ val if val else '—' }}</td>
-        {% endfor %}
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    {% else %}
-    <table class="stat-table">
-      <thead><tr>
-        <th class="col-cb"><input type="checkbox" class="table-select-all-cb" title="Select all in this table"/></th>
-        <th class="col-name">Name</th>
-        {% if char_feat_folder %}
-        <th style="width:70px">Rank</th>
-        {% elif kind == 'feat' %}
-        <th style="width:130px">Subtype</th>
-        {% endif %}
-        <th>Description</th>
-      </tr></thead>
-      <tbody>
-      {% for e in rows %}
-      {% set st = entity_stats.get(e.id, {}) %}
-      <tr class="kind-{{ e.kind }}">
-        <td class="col-cb"><input type="checkbox" class="row-cb" data-id="{{ e.id }}" data-name="{{ e.name }}"/></td>
-        <td class="col-name">
-          {% if e.image_url %}<img class="tbl-thumb" src="{{ e.image_url|thumb }}" alt="" loading="lazy"/>{% endif %}
-          <div class="col-name-text"><a href="/entity/{{ e.id }}">{{ e.name|md_line }}</a></div>
-        </td>
-        {% if char_feat_folder %}
-        <td class="col-rank">{{ st.get('Rank', '—') }}</td>
-        {% elif kind == 'feat' %}
-        <td class="col-type">{{ e.subtype or '—' }}</td>
-        {% endif %}
-        <td>{{ (e.summary or (e.body | entry_text | truncate(200, True, '…')) or '—') | md_line }}</td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    {% endif %}
-    </div>
-    {% endmacro %}
-
-    {% if is_parent_folder %}
-    {# ── Grouped sections: one table per immediate subfolder ── #}
-    {% for group_path, group_rows in subfolder_groups %}
-    {% set label = group_path.split('/')[-1] %}
-    <div class="group-section">
-      <div class="group-header">
-        <span class="group-label">📁 {{ label }}</span>
-        <span class="group-count">{{ group_rows | length }}</span>
-        <a class="group-link" href="{{ ('/kind/' + kind + '?folder=' + group_path|urlencode + ('&q=' + q if q else ''))|wq }}">open folder →</a>
-      </div>
-      {{ render_table(group_rows) }}
-    </div>
-    {% endfor %}
-
-    {% else %}
-    {# ── Single table (a leaf folder, or the whole kind), paginated ── #}
-    {{ render_table(table_page_entities) }}
-    {% if table_total_pages > 1 %}
-    {% set qs_prefix = '?' + ('folder=' + active_folder|urlencode + '&' if active_folder is not none else '') + ('q=' + q|urlencode + '&' if q else '') + 'view=table&page=' %}
-    <div class="pagination">
-      {% if table_page > 1 %}
-      <a href="{{ (qs_prefix + (table_page - 1)|string)|wq }}" class="page-link">&larr; Prev</a>
-      {% else %}
-      <span class="page-link disabled">&larr; Prev</span>
-      {% endif %}
-      <span class="page-info">Page {{ table_page }} of {{ table_total_pages }}</span>
-      {% if table_page < table_total_pages %}
-      <a href="{{ (qs_prefix + (table_page + 1)|string)|wq }}" class="page-link">Next &rarr;</a>
-      {% else %}
-      <span class="page-link disabled">Next &rarr;</span>
-      {% endif %}
-    </div>
-    {% endif %}
-    {% endif %}
+    {% include "entities/_stat_table.html" %}
 
     {% else %}
     {# ── Card grid view (with the layout switcher: cards / compact / portrait wall / split) ── #}
@@ -817,5 +720,6 @@ document.getElementById('bulk-folder-apply-btn').addEventListener('click', async
 <script src="/static/js/nd-views.js?v={{ asset_v('js/nd-views.js') }}"></script>
 <script src="/static/js/nd-board.js?v={{ asset_v('js/nd-board.js') }}"></script>
 <script src="/static/js/entity-views.js?v={{ asset_v('js/entity-views.js') }}"></script>
+{% if tv and tv.editor %}{% include "entities/_table_settings.html" %}{% endif %}
 {% if request.state.user and request.state.user.is_gm %}<script src="/static/js/doc-import-core.js?v={{ asset_v('js/doc-import-core.js') }}"></script><script src="/static/js/doc-import.js?v={{ asset_v('js/doc-import.js') }}"></script><script src="/static/js/chunked-upload.js?v={{ asset_v('js/chunked-upload.js') }}"></script><script src="/static/js/archive-import-core.js?v={{ asset_v('js/archive-import-core.js') }}"></script><script src="/static/js/archive-import.js?v={{ asset_v('js/archive-import.js') }}"></script>{% endif %}
 {% endblock %}

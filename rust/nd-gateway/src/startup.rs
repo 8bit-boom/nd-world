@@ -81,6 +81,7 @@ fn run_schema(db: &rusqlite::Connection) -> Option<()> {
     ensure_cartographer_update_runs(db).ok()?;
     ensure_hot_indexes(db).ok()?;
     ensure_text_spill(db).ok()?;
+    ensure_table_views(db).ok()?;
     Some(())
 }
 
@@ -92,6 +93,18 @@ fn ensure_text_spill(db: &rusqlite::Connection) -> Result<bool, String> {
         .map_err(|e| e.to_string())?;
     if !has {
         db.execute_batch("ALTER TABLE worlds ADD COLUMN text_spill INTEGER NOT NULL DEFAULT 0;").map_err(|e| e.to_string())?;
+    }
+    Ok(!has)
+}
+
+/// docs/TABLE_VIEWS.md: the GM's table settings, per world and entry kind (additive; NULL = the automatic tables)
+fn ensure_table_views(db: &rusqlite::Connection) -> Result<bool, String> {
+    let has: bool = db
+        .query_row("SELECT COUNT(*) = 0 OR SUM(name = 'table_views_json') > 0 FROM pragma_table_info('worlds')", [], |r| r.get::<_, i64>(0))
+        .map(|n| n > 0)
+        .map_err(|e| e.to_string())?;
+    if !has {
+        db.execute_batch("ALTER TABLE worlds ADD COLUMN table_views_json TEXT;").map_err(|e| e.to_string())?;
     }
     Ok(!has)
 }
@@ -1696,6 +1709,9 @@ pub(crate) fn heal_schema(db: &rusqlite::Connection) -> Result<Vec<String>, Stri
     crate::upload_access::ensure_table(db).map_err(|e| e.to_string())?;
     if ensure_text_spill(db)? {
         done.push("added worlds.text_spill".into());
+    }
+    if ensure_table_views(db)? {
+        done.push("added worlds.table_views_json".into());
     }
     match ensure_theme_tables(db) {
         Ok(true) => done.push("created table world_theme_report".into()),

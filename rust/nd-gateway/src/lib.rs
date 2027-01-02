@@ -57,6 +57,7 @@ pub mod retrieval;
 pub mod ai;
 pub mod world_workbench;
 pub mod text_styles;
+pub mod table_view;
 pub mod textfold;
 pub mod i18n;
 pub mod translate;

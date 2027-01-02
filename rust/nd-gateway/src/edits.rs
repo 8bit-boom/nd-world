@@ -585,7 +585,7 @@ const SLUG_ROUTES: &[(&str, &str, SlugHandler)] = &[("/api/maps/schematic/", "/m
     ("/maps/schematic/", "/elements", sc_elements), ("/maps/schematic/", "/rename", sc_rename), ("/maps/schematic/", "/delete", sc_delete),
     ("/maps/schematic/", "/grid", sc_grid), ("/maps/schematic/", "/link-combat", sc_link_combat), ("/maps/schematic/", "/unlink-combat", sc_unlink_combat),
     ("/maps/schematic/", "/pull-combat", sc_pull_combat), ("/maps/schematic/", "/push-combat", sc_push_combat), ("/maps/schematic/", "/light", sc_light), ("/boards/", "/save", board_save), ("/boards/", "/delete", board_delete), ("/kind/", "/bulk-delete", bulk_delete), ("/maps/", "/rename", map_rename), ("/maps/", "/folder", map_set_folder), ("/maps/schematic/", "/folder", sc_set_folder), ("/maps/", "/delete", map_delete),
-    ("/api/maps/", "/overlay", map_overlay_save)];
+    ("/api/maps/", "/overlay", map_overlay_save), ("/api/table-settings/", "/save", crate::table_view::save)];
 
 fn slug_route(path: &str) -> Option<(SlugHandler, String)> {
     // Phase 1 linked scene runtime: PATCH one existing token.

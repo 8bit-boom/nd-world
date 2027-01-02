@@ -1,0 +1,63 @@
+{# The table of a kind's page; rust/nd-gateway/src/table_view.rs works out what it holds (docs/TABLE_VIEWS.md). #}
+{% macro render_table(rows) %}
+<div class="stat-table-wrap">
+<table class="{{ tv.classes }}">
+  <thead><tr>
+    <th class="col-cb"><input type="checkbox" class="table-select-all-cb" title="Select all in this table"/></th>
+    {% for col in tv.columns %}<th{% if col.class == 'col-name' %} class="col-name"{% endif %}{% if col.width %} style="width:{{ col.width }}px"{% endif %}{% if col.dir %} aria-sort="{{ 'ascending' if col.dir == 'asc' else 'descending' }}"{% endif %}><a class="tv-sort" href="{{ col.href|wq }}" title="Sort by this column"{% if col.custom %} data-i18n-skip{% endif %}>{{ col.label }}</a>{% if col.dir %}<span class="tv-dir" aria-hidden="true">{{ '▲' if col.dir == 'asc' else '▼' }}</span>{% endif %}</th>{% endfor %}
+  </tr></thead>
+  <tbody>
+  {% for e in rows %}
+  <tr class="kind-{{ e.kind }}{% if e.dim %} no-stats{% endif %}">
+    <td class="col-cb"><input type="checkbox" class="row-cb" data-id="{{ e.id }}" data-name="{{ e.name }}"/></td>
+    {% for cell in e.cells %}
+    {% if cell.key == 'name' %}
+    <td class="col-name">{% if cell.box %}<div class="tv-name-box"{% if cell.width %} style="width:{{ cell.width }}px"{% endif %}>{% endif %}
+      {% if tv.thumbs and e.image_url %}<img class="tbl-thumb" src="{{ e.image_url|thumb }}" alt="" loading="lazy"/>{% endif %}
+      <div class="col-name-text">
+        <a href="{{ ('/entity/' + e.id|string)|wq }}">{{ e.name|md_line }}</a>
+        {% if e.subtype %}<span class="entity-sub">{{ e.subtype }}</span>{% endif %}
+      </div>
+    {% if cell.box %}</div>{% endif %}</td>
+    {% else %}
+    <td{% if cell.class %} class="{{ cell.class }}"{% endif %}>{% if cell.box %}<div class="tv-box"{% if cell.width %} style="width:{{ cell.width }}px"{% endif %}>{{ cell.html|safe }}</div>{% else %}{{ cell.html|safe }}{% endif %}</td>
+    {% endif %}
+    {% endfor %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}
+
+<div id="tv-area">
+{% for section in tv.sections %}
+{% if section.label is none %}
+{{ render_table(section.rows) }}
+{% else %}
+<div class="group-section">
+  <div class="group-header">
+    <span class="group-label">{% if section.icon %}{{ section.icon }} {% endif %}{{ section.label|md_line }}</span>
+    <span class="group-count">{{ section.count }}</span>
+    {% if section.path %}<a class="group-link" href="{{ ('/kind/' + kind + '?folder=' + section.path|urlencode + ('&q=' + q if q else ''))|wq }}">open folder →</a>{% endif %}
+  </div>
+  {{ render_table(section.rows) }}
+</div>
+{% endif %}
+{% endfor %}
+{% if tv.total_pages > 1 %}
+<div class="pagination">
+  {% if tv.page > 1 %}
+  <a href="{{ (tv.page_base + (tv.page - 1)|string)|wq }}" class="page-link">&larr; Prev</a>
+  {% else %}
+  <span class="page-link disabled">&larr; Prev</span>
+  {% endif %}
+  <span class="page-info">Page {{ tv.page }} of {{ tv.total_pages }}</span>
+  {% if tv.page < tv.total_pages %}
+  <a href="{{ (tv.page_base + (tv.page + 1)|string)|wq }}" class="page-link">Next &rarr;</a>
+  {% else %}
+  <span class="page-link disabled">Next &rarr;</span>
+  {% endif %}
+</div>
+{% endif %}
+</div>

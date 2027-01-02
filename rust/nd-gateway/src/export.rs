@@ -127,7 +127,11 @@ pub(crate) fn world_export_text(db: &Connection, uploads: &std::path::Path, wid:
 pub(crate) fn world_export_without(db: &Connection, uploads: &std::path::Path, wid: i64, missing: &std::collections::HashSet<String>) -> Option<(String, String)> {
     let w = db.query_row("SELECT * FROM worlds WHERE id = ?1", [wid], |r| crate::layout::row_map(r)).ok()?;
     let slug = w.get("slug").and_then(|v| v.as_str())?.to_string();
-    let header_obj = json!({"world": {"name": w.get("name"), "slug": w.get("slug"), "description": w.get("description"), "accent": w.get("accent")}});
+    let mut header_obj = json!({"world": {"name": w.get("name"), "slug": w.get("slug"), "description": w.get("description"), "accent": w.get("accent")}});
+    // the GM's table settings, only when there are any
+    if let Some(views) = crate::table_view::for_export(&w) {
+        header_obj["world"]["table_views"] = views;
+    }
     let header_text = nd_render::py_dumps_indent_as(&header_obj, 2, false);
     let trimmed = header_text.trim_end();
     let prefix = format!("{},\n  \"entities\": ", trimmed[..trimmed.len() - 1].trim_end());

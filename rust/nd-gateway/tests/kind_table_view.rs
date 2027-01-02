@@ -44,7 +44,7 @@ async fn every_kind_root_has_the_switch_and_a_table_of_everything() {
         let table = get(&app, &format!("/kind/{kind}?view=table"), &gm).await;
         assert!(table.contains("class=\"stat-table\""), "{kind}");
         assert_eq!(rows(&table, base..base + 2), 2, "{kind}");
-        assert_eq!(table.contains("<th>Body</th>"), kind != "organization", "{kind}: stat columns where the kind has them");
+        assert_eq!(table.contains(">Body</a></th>"), kind != "organization", "{kind}: stat columns where the kind has them");
         let seen = get(&app, &format!("/kind/{kind}?view=table"), &player).await;
         assert!(seen.contains("class=\"view-toggle\""), "{kind}");
         assert_eq!(rows(&seen, base..base + 2), 1, "{kind}: a hidden entity in a player's table");

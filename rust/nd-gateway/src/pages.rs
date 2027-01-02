@@ -463,9 +463,6 @@ pub fn simple(pages: &Pages, cfg: &Config, page: &Simple, uri: &Uri, headers: &H
     render_with(pages, &template, p.ctx, headers)
 }
 
-const COL_PRIORITY: &[&str] = &["rank", "rarity", "damage", "armor", "rounds", "strength", "body", "dexterity", "perception", "augment slots", "max health",
-    "max pp", "feats", "cost", "difficulty to craft", "effect", "type of feat", "requirement", "requirements", "special conditions"];
-
 /// `GET /kind/{kind}` (app/main.py `list_entities`): one kind's entities, by folder, with the stat columns of the kinds that have them.
 pub fn kind_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Response<Body>> {
     use serde_json::{json, Map, Value};
@@ -486,12 +483,27 @@ pub fn kind_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) ->
     let mut p = crate::layout::build(&db, cfg, "GET", uri, headers, now)?;
     let world = p.world.clone()?; // no world: Python redirects to /worlds
     let wid = world.get("id")?.as_i64()?;
-    if !p.is_gm {
+    let section_open = |role: Option<&str>| -> Option<bool> {
         let s = |k: &str| world.get(k).and_then(|v| v.as_str());
-        if nd_perm::sections::section_level(false, p.role.as_deref(), s("section_access_json"), s("custom_kinds_json"), &format!("kind_{kind}"))? == "none" {
-            return None;
-        }
+        Some(nd_perm::sections::section_level(false, role, s("section_access_json"), s("custom_kinds_json"), &format!("kind_{kind}"))? != "none")
+    };
+    if !p.is_gm && !section_open(p.role.as_deref())? {
+        return None;
     }
+    // the GM's table settings dialog draws its live preview through this page: unsaved settings (`tvpreview`), optionally as a player
+    // with no personal grants would get it (`tvas=players`). For anyone but the GM both are ignored.
+    let preview: Option<Value> = if p.is_gm { qp("tvpreview").and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_object).map(|v| crate::table_view::clean(&v)) } else { None };
+    if preview.is_some() {
+        view = "table".into();
+    }
+    let as_players = preview.is_some() && qp("tvas").as_deref() == Some("players");
+    let viewer = match (p.is_gm, as_players) {
+        (true, false) => crate::audience::Viewer::Gm,
+        (true, true) => crate::audience::Viewer::Table,
+        _ => crate::audience::Viewer::Player(p.user_id),
+    };
+    let gm = viewer.is_gm();
+    let viewer_id: i64 = if as_players { 0 } else { p.user_id };
     let rows = |sql: &str, params: &[&dyn rusqlite::ToSql]| -> Option<Vec<Map<String, Value>>> {
         let mut st = db.prepare_cached(sql).ok()?;
         let r = st.query_map(params, |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok();
@@ -503,7 +515,7 @@ pub fn kind_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) ->
     )?;
     // the base query: this kind in this world, what the viewer may see (deps.filter_visible_entities), the search
     let mut base = String::from("FROM entities WHERE entities.kind = ?1 AND entities.world_id = ?2");
-    if !p.is_gm {
+    if !gm {
         base.push_str(" AND (entities.visible_to_players IS NOT 0 OR entities.id IN (SELECT entity_player_access.entity_id FROM entity_player_access WHERE entity_player_access.user_id = ?3))");
     } else {
         base.push_str(" AND ?3 IS NOT NULL");
@@ -514,7 +526,27 @@ pub fn kind_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) ->
         base.push_str(" AND ?4 IS NOT NULL");
     }
     let like = format!("%{q}%");
-    let args: [&dyn rusqlite::ToSql; 4] = [&kind, &wid, &p.user_id, &like];
+    if as_players && !section_open(Some("player"))? {
+        base.push_str(" AND 0");
+    }
+    // a player's search reads only what they may read: a word that stands in a hidden block finds nothing
+    if !gm && !q.is_empty() {
+        let found = rows(&format!("SELECT entities.id, entities.name, entities.tags, entities.summary, entities.body {base}"), &[&kind, &wid, &viewer_id, &like])?;
+        let mut ids = vec![];
+        let mut matches = db.prepare_cached("SELECT lower(?1) LIKE lower(?2)").ok()?;
+        for e in &found {
+            let text = |k: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let read = |k: &str| crate::audience::text_for(&text(k), viewer).unwrap_or_default();
+            for t in [text("name"), read("tags"), read("summary"), read("body")] {
+                if matches.query_row([&t, &like], |r| r.get::<_, bool>(0)).ok()? {
+                    ids.push(e.get("id")?.as_i64()?.to_string());
+                    break;
+                }
+            }
+        }
+        base.push_str(&format!(" AND entities.id IN ({})", ids.join(",")));
+    }
+    let args: [&dyn rusqlite::ToSql; 4] = [&kind, &wid, &viewer_id, &like];
     let mut folder_counts: Vec<(String, i64)> = vec![];
     {
         let mut st = db.prepare_cached(&format!("SELECT entities.folder, count(entities.id) {base} GROUP BY entities.folder")).ok()?;
@@ -543,11 +575,23 @@ pub fn kind_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) ->
     let fval = folder.clone().unwrap_or_default();
     let flike = format!("{fval}/%");
     let entities = if folder.is_some() {
-        let a: [&dyn rusqlite::ToSql; 6] = [&kind, &wid, &p.user_id, &like, &fval, &flike];
+        let a: [&dyn rusqlite::ToSql; 6] = [&kind, &wid, &viewer_id, &like, &fval, &flike];
         rows(&format!("SELECT entities.* {base}{extra} ORDER BY entities.folder NULLS LAST, nd_sort(entities.name)"), &a)?
     } else {
         rows(&format!("SELECT entities.* {base} ORDER BY entities.folder NULLS LAST, nd_sort(entities.name)"), &args)?
     };
+    // what a player is sent is read from texts with the hidden blocks already gone: cards, descriptions, stats and columns alike
+    let mut entities = entities;
+    if !gm {
+        for e in entities.iter_mut() {
+            for k in ["summary", "body", "subtype", "tags"] {
+                if let Some(Value::String(t)) = e.get(k) {
+                    let t = crate::audience::text_for(t, viewer).unwrap_or_default();
+                    e.insert(k.into(), Value::String(t));
+                }
+            }
+        }
+    }
     let efolder = |e: &Map<String, Value>| e.get("folder").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let mut grouped: Vec<(String, Vec<Value>)> = vec![];
     for e in &entities {
@@ -557,96 +601,29 @@ pub fn kind_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) ->
             None => grouped.push((k, vec![Value::Object(e.clone())])),
         }
     }
-    let mut subfolder_groups: Vec<Value> = vec![];
-    if is_parent {
-        let f = folder.clone().unwrap();
-        let prefix = format!("{f}/");
-        let mut gmap: Vec<(String, Vec<Value>)> = vec![];
-        for e in &entities {
-            let ef = efolder(e);
-            let key = if ef.is_empty() || ef == f {
-                f.clone()
-            } else if let Some(rest) = ef.strip_prefix(&prefix) {
-                format!("{prefix}{}", rest.split('/').next().unwrap_or(""))
-            } else {
-                f.clone()
-            };
-            match gmap.iter_mut().find(|(g, _)| *g == key) {
-                Some(g) => g.1.push(Value::Object(e.clone())),
-                None => gmap.push((key, vec![Value::Object(e.clone())])),
-            }
-        }
-        // sorted by (is the folder itself, lower-cased name); Python's lower() of these names
-        gmap.sort_by(|a, b| ((a.0 == f), a.0.to_lowercase()).cmp(&((b.0 == f), b.0.to_lowercase())));
-        subfolder_groups = gmap.into_iter().map(|(k, v)| json!([k, v])).collect();
-    }
-    let stat_kind = matches!(kind.as_str(), "item" | "feat" | "creature" | "character");
     let char_feat_folder = kind == "feat"
         && folder.as_deref().map_or(false, |f| !f.is_empty() && ["Race Feats", "Common Feats", "Profession Feats"].iter().any(|r| f == *r || f.starts_with(&format!("{r}/"))));
     if view.is_empty() {
         view = if folder.is_some() { "table".into() } else { "grid".into() };
     }
-    // a table is drawn inside a folder, and on a kind's root page when asked for (all of the kind's entities)
-    let tabled = folder.is_some() || view == "table";
-    let mut entity_stats = Map::new();
-    let mut table_cols: Vec<String> = vec![];
-    if tabled {
-        let mut freq: Vec<(String, i64)> = vec![];
-        static RANK: std::sync::OnceLock<fancy_regex::Regex> = std::sync::OnceLock::new();
-        let rank_re = RANK.get_or_init(|| fancy_regex::Regex::new(r"(?i)\b(rank\s+(\d+)|edge|origin)\b").unwrap());
-        for e in &entities {
-            let mut d: Vec<(String, String)> = vec![];
-            if stat_kind && !char_feat_folder {
-                for r in nd_render::text::parse_stats(e.get("body").and_then(|v| v.as_str()).unwrap_or("")) {
-                    let (k, v) = (r["key"].as_str()?.to_string(), r["val"].as_str()?.to_string());
-                    match d.iter_mut().find(|(a, _)| *a == k) {
-                        Some(x) => x.1 = v,
-                        None => d.push((k, v)),
-                    }
-                }
-            }
-            let ef = efolder(e);
-            if kind == "feat" && !ef.is_empty() {
-                if let Ok(Some(m)) = rank_re.captures(&ef) {
-                    let seg = m[1].to_lowercase();
-                    let v = if seg.starts_with("rank") {
-                        seg.split_whitespace().last().unwrap_or("").to_string()
-                    } else {
-                        let mut c = seg.chars();
-                        c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-                    };
-                    match d.iter_mut().find(|(a, _)| a == "Rank") {
-                        Some(x) => x.1 = v,
-                        None => d.push(("Rank".into(), v)),
-                    }
-                }
-            }
-            if !d.is_empty() {
-                for (k, _) in &d {
-                    match freq.iter_mut().find(|(a, _)| a == k) {
-                        Some(x) => x.1 += 1,
-                        None => freq.push((k.clone(), 1)),
-                    }
-                }
-                let id = e.get("id")?.as_i64()?.to_string();
-                entity_stats.insert(id, Value::Object(d.into_iter().map(|(k, v)| (k, Value::String(v))).collect()));
-            }
-        }
-        if stat_kind && !char_feat_folder {
-            let prio = |k: &str| COL_PRIORITY.iter().position(|c| *c == k.to_lowercase()).unwrap_or(999) as i64;
-            let mut cols = freq.clone();
-            cols.sort_by_key(|(k, n)| (prio(k), -n));
-            table_cols = cols.into_iter().take(8).map(|(k, _)| k).collect();
-        }
-    }
-    let (mut table_page, mut table_total) = (1i64, 1i64);
-    let mut table_page_entities: Vec<Value> = entities.iter().cloned().map(Value::Object).collect();
-    if !is_parent && view == "table" {
-        table_total = std::cmp::max(1, (entities.len() as i64 + 49) / 50);
-        table_page = page.max(1).min(table_total);
-        let s = ((table_page - 1) * 50) as usize;
-        table_page_entities = entities.iter().skip(s).take(50).cloned().map(Value::Object).collect();
-    }
+    let table = if view == "table" {
+        Some(crate::table_view::build(crate::table_view::Input {
+            db: &db,
+            world: &world,
+            kind: &kind,
+            entities: &entities,
+            viewer,
+            settings: preview.clone().or_else(|| crate::table_view::saved(&world, &kind)),
+            folder: folder.as_deref(),
+            q: &q,
+            sort: qp("sort").map(|k| (k, qp("dir").unwrap_or_default())),
+            page,
+            is_parent,
+            char_feat_folder,
+        })?)
+    } else {
+        None
+    };
     // the worlds list here is _visible_worlds (the same set as the layout's), already in the context
     let c = &mut p.ctx;
     c.insert("kind".into(), kind.clone().into());
@@ -666,15 +643,8 @@ pub fn kind_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) ->
     };
     c.insert("card_limit".into(), json!(card_limit));
     c.insert("card_page".into(), json!(120));
-    c.insert("entity_stats".into(), json!({"__intkeys__": Value::Object(entity_stats)}));
-    c.insert("table_cols".into(), json!(table_cols));
-    c.insert("is_parent_folder".into(), json!(is_parent));
-    c.insert("subfolder_groups".into(), Value::Array(subfolder_groups));
-    c.insert("char_feat_folder".into(), json!(char_feat_folder));
+    c.insert("tv".into(), table.unwrap_or(Value::Null));
     c.insert("world_players".into(), Value::Array(world_players.into_iter().map(Value::Object).collect()));
-    c.insert("table_page_entities".into(), Value::Array(table_page_entities));
-    c.insert("table_page".into(), json!(table_page));
-    c.insert("table_total_pages".into(), json!(table_total));
     render_with(pages, "entities/list.html", p.ctx, headers)
 }
 
