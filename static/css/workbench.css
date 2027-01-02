@@ -727,3 +727,18 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-note-chosen{margin:.35rem 0 0;overflow-wrap:anywhere}
 .wb-note .wb-ent-found .new-chat-btn,.wb-note>.wb-ent-field>.new-chat-btn{min-height:var(--wb-ent-tap)}
 .wb-note .wb-input{min-height:var(--wb-ent-tap)}
+/* Audit findings (Audit tab) */
+.wb-find{margin-top:.6rem;font-size:.78rem;color:var(--text-dim)}
+.wb-find-note{margin:.15rem 0}
+.wb-find-bar{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.3rem 0}
+.wb-find-bar button{margin:0;width:auto;min-height:36px}
+.wb-find-show select{width:auto;display:inline-block}
+.wb-find-card{background:var(--bg3);border:1px solid var(--border);border-left:3px solid var(--border);border-radius:6px;padding:.45rem .55rem;margin:.35rem 0;overflow-wrap:anywhere}
+.wb-find-high{border-left-color:#f55}
+.wb-find-medium{border-left-color:#fa4}
+.wb-find-title{color:var(--text);font-weight:600}
+.wb-find-quote{font-style:italic}
+.wb-find-links{display:flex;flex-wrap:wrap;gap:.6rem;margin:.25rem 0}
+.wb-find-links a{color:var(--text);text-decoration:underline;text-decoration-color:var(--neon);overflow-wrap:anywhere}
+.wb-find-actions{display:flex;flex-wrap:wrap;gap:.4rem}
+.wb-find-actions button{margin:0;width:auto;min-height:36px}

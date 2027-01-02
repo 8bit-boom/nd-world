@@ -471,9 +471,26 @@ fn severity_rank(v: &Value) -> i32 {
     }
 }
 
-async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: super::Think, full: bool) {
+/// What the model's reading of the world found, and how far it got
+pub(super) struct ModelRead {
+    pub found: Vec<Value>,
+    pub note: String,
+    pub scanned: usize,
+    unread: usize,
+    compared: bool,
+    rejected: usize,
+    unconfirmed: usize,
+    total_pieces: usize,
+    scan: usize,
+}
+
+/// The model's part of an audit: the pieces from `from` on (with what earlier ones gave, `prior`), the comparison across them and the second question
+/// about every serious finding. `checkpoint(db, phase, done, total, found)` keeps the job's progress. None: the job was paused or cancelled.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn read_by_model(cfg: &Config, wid: i64, pid: i64, jid: i64, lang: &str, think: &super::Think, full: bool, from: usize, prior: Vec<Value>,
+    mut checkpoint: impl FnMut(&Connection, &str, usize, usize, &[Value], usize)) -> Option<ModelRead> {
     let backend = {
-        let Some(db) = writes::open(&cfg) else { return };
+        let db = writes::open(cfg)?;
         super::settings::backend_for(&db, wid, pid)
     };
     let mut model = String::new();
@@ -481,23 +498,15 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: sup
         model = crate::ai::resolve_model(b, "").await.0;
         super::refresh_levels(b, &model).await; // the quant and the window decide the tier
     }
-    let (caps, window) = caps_and_window(backend.as_ref(), &model, &think);
-    let (mut findings, world) = {
-        let Some(db) = writes::open(&cfg) else { return };
-        let mut f = audit_findings(&db, wid);
-        f.extend(dangling_references(&db, wid));
-        (f, cut_world(&db, wid, &caps, window))
-    };
-    let deterministic = findings.len();
+    let (caps, window) = caps_and_window(backend.as_ref(), &model, think);
+    let world = cut_world(&*writes::open(cfg)?, wid, &caps, window);
     let total_pieces = world.pieces.len();
     let scan = if full { total_pieces } else { total_pieces.min(QUICK_PIECES) };
-    let mut model_found: Vec<Value> = Vec::new();
-    let (mut scanned, mut compared, mut rejected, mut unconfirmed) = (0usize, false, 0usize, 0usize);
+    let from = from.min(scan);
+    let mut model_found: Vec<Value> = prior;
+    let (mut scanned, mut compared, mut rejected, mut unconfirmed) = (from, false, 0usize, 0usize);
     let mut unread = 0usize;
     let mut model_note = String::new();
-    let progress = |db: &Connection, phase: &str, done: usize, total: usize, n: usize| {
-        job_progress(db, jid, &json!({"phase":phase,"done":done,"total":total,"mode": if full { "full" } else { "quick" },"pieces_in_world":total_pieces,"findings":n}));
-    };
     let gone = |reply: &str| reply.starts_with("[AI unavailable") || reply.starts_with("[AI error");
     match &backend {
         None => model_note = "Model scan skipped: the AI backend is not configured (Settings > System).".into(),
@@ -505,16 +514,20 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: sup
         Some(b) => {
             let system = format!("{SYSTEM}{}{lang}", if think.name() != "low" { "" } else { " Method: in `reasoning`, first go through the text, list the statements that could clash and check each pair; only then fill `findings`." });
             let format = schema();
-            for (i, piece) in world.pieces.iter().take(scan).enumerate() {
-                if !after_chat(&cfg, jid).await {
-                    return; // cancelled
+            for (i, piece) in world.pieces.iter().take(scan).enumerate().skip(from) {
+                if !after_chat(cfg, jid).await {
+                    return None; // paused or cancelled
                 }
                 {
-                    let Some(db) = writes::open(&cfg) else { return };
-                    progress(&db, "scan", i, scan, deterministic + model_found.len());
+                    let db = writes::open(cfg)?;
+                    checkpoint(&db, "scan", i, scan, &model_found, total_pieces);
                 }
                 let text = piece_text(&world.lines, piece);
-                let reply = scan_call(b, &model, &system, &text, &think, &format).await;
+                let reply = scan_call(b, &model, &system, &text, think, &format).await;
+                // a call cut off by Pause or Cancel read nothing: the piece is read again when the run goes on
+                if job_status(&*writes::open(cfg)?, jid) != "running" {
+                    return None;
+                }
                 scanned += 1;
                 if gone(&reply) {
                     model_note = format!("Model scan stopped: {}", clean(&reply, 200));
@@ -535,12 +548,12 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: sup
                 let budget = caps.audit_piece_chars.map_or(world.size, |n| n * 2);
                 let (facts, _) = shared_facts(&world.lines, &world.pieces[..scanned], budget);
                 if !facts.is_empty() {
-                    if !after_chat(&cfg, jid).await {
-                        return;
+                    if !after_chat(cfg, jid).await {
+                        return None;
                     }
                     {
-                        let Some(db) = writes::open(&cfg) else { return };
-                        progress(&db, "compare", scanned, scan, deterministic + model_found.len());
+                        let db = writes::open(cfg)?;
+                        checkpoint(&db, "compare", scanned, scan, &model_found, total_pieces);
                     }
                     let mut so_far = String::new();
                     for f in &model_found {
@@ -552,7 +565,7 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: sup
                     }
                     let user = format!("FINDINGS SO FAR:\n{}\nSTATEMENTS FROM DIFFERENT PIECES:\n{facts}", if so_far.is_empty() { "(none)\n" } else { &so_far });
                     let system = format!("{CROSS_SYSTEM}{lang}");
-                    let reply = scan_call(b, &model, &system, &user, &think, &format).await;
+                    let reply = scan_call(b, &model, &system, &user, think, &format).await;
                     if gone(&reply) {
                         model_note = format!("The comparison across pieces did not run: {}", clean(&reply, 200));
                     } else if !readable_reply(&reply) {
@@ -585,15 +598,15 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: sup
                     kept.push(f);
                     continue;
                 }
-                if !after_chat(&cfg, jid).await {
-                    return;
+                if !after_chat(cfg, jid).await {
+                    return None;
                 }
                 {
-                    let Some(db) = writes::open(&cfg) else { return };
-                    progress(&db, "confirm", asked, serious, deterministic + kept.len());
+                    let db = writes::open(cfg)?;
+                    checkpoint(&db, "confirm", asked, serious, &kept, total_pieces);
                 }
                 asked += 1;
-                let reply = confirm_call(b, &model, &f, &world.lines, &think, caps.tier, &lang).await;
+                let reply = confirm_call(b, &model, &f, &world.lines, think, caps.tier, lang).await;
                 match read_confirm(&reply).filter(|_| !gone(&reply)) {
                     Some(true) => {
                         f["confirmed"] = json!(true);
@@ -611,6 +624,23 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: sup
             model_found = kept;
         }
     }
+    Some(ModelRead { found: model_found, note: model_note, scanned, unread, compared, rejected, unconfirmed, total_pieces, scan })
+}
+
+async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: super::Think, full: bool) {
+    let mut findings = {
+        let Some(db) = writes::open(&cfg) else { return };
+        let mut f = audit_findings(&db, wid);
+        f.extend(dangling_references(&db, wid));
+        f
+    };
+    let deterministic = findings.len();
+    let mode = if full { "full" } else { "quick" };
+    let checkpoint = |db: &Connection, phase: &str, done: usize, total: usize, found: &[Value], pieces: usize| {
+        job_progress(db, jid, &json!({"phase":phase,"done":done,"total":total,"mode":mode,"pieces_in_world":pieces,"findings":deterministic + found.len()}));
+    };
+    let Some(read) = read_by_model(&cfg, wid, pid, jid, &lang, &think, full, 0, Vec::new(), checkpoint).await else { return };
+    let ModelRead { found: model_found, note: model_note, scanned, unread, compared, rejected, unconfirmed, total_pieces, scan } = read;
     let model_findings = model_found.len();
     findings.extend(model_found);
     // rules findings first within a severity (they are checked facts), then the model's (read by a model, to be checked by the GM)
@@ -619,9 +649,11 @@ async fn run(cfg: Config, wid: i64, pid: i64, jid: i64, lang: String, think: sup
     if job_status(&db, jid) != "running" {
         return;
     }
+    // every finding is also a reviewable row (findings.rs)
+    super::findings::record(&db, wid, pid, &findings);
     let title = if full { "Full continuity audit" } else { "Deep continuity audit" };
     let artifact = insert_artifact(&db, wid, pid, "audit", title, &nd_render::py_dumps_compact(&Value::Array(findings.clone())), &json!([]));
-    let result = json!({"ok":true,"phase":"done","mode": if full { "full" } else { "quick" },"done":scanned - unread,"total":scan,"pieces_in_world":total_pieces,
+    let result = json!({"ok":true,"phase":"done","mode": mode,"done":scanned - unread,"total":scan,"pieces_in_world":total_pieces,
         "pieces_scanned":scanned - unread,"unread_pieces":unread,"truncated":total_pieces > scanned,"compared":compared,
         "findings":findings.len(),"rule_findings":deterministic,"model_findings":model_findings,"rejected_findings":rejected,"unconfirmed_findings":unconfirmed,
         "model_note":model_note,"artifact_id":artifact,"applied":false});

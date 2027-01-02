@@ -463,3 +463,29 @@ request and shown under the question ("Used: …"), including the ask mode the s
 * Drafts and background jobs are stored outside the chat, so compaction does not touch them.
 * The star route takes the message's `role` and `content` besides `index`: after a compaction a stale page gets the right message or a 409, never another one.
 
+## Audit findings and scheduled audits (`world_workbench/findings.rs`)
+
+An audit only reports. Nothing it does changes an entry, quest, fact, session, link or source.
+
+**What is checked without a model** (five steps, in this order): entries (duplicate names, empty summaries, unfinished quests, hidden blocks left open, `[[wiki links]]`
+that name no entry or quest); connections (links, session NPC lists and quest links that point at nothing, an entry connected to itself or to another world, a pair
+stored in both directions); sources (project sources that are gone or whose copy is out of date, saved answers that cite a deleted record); facts (a fact that names
+an entry changed more than a day after the fact was written); claims (saved chat answers that name what they read without citing it, or cite a label that names
+nothing; answers made with ✨ Create are skipped).
+
+**Findings** are rows (`ai_audit_findings`), one per thing found, per project. The same thing is not listed twice. *Dismiss* keeps it away for good (a stale fact comes
+back if the entry changes again); *Resolved* brings it back if it is found again; a rule finding that is no longer found is closed by itself. Each lists the pages it
+is about, with their stable source ids. Open findings are counted on the project, in **Continue work** and on the Audit tab.
+
+**When an audit runs** only when asked: **Check for problems now** (or `POST …/audit/run {"model": false}`), a saved schedule of mode *Run audit* (1-168 h; off until
+turned on), the quick and deep audit buttons (their findings are listed too), or session start (below). The model reads only when **Also let the model read** is ticked,
+on the button or on the schedule: the first 12 pieces of the world, as the deep audit does. The choice is off by default and a saved schedule that leaves it out is off.
+
+**Job.** Each run is a `scheduled_audit` job in *Plan & Jobs*: **Pause**, **Continue** and **Cancel**. Progress is kept after every step and every piece read, so a
+paused or restart-stopped run goes on where it was (after a restart it waits for **Continue**). One runs or waits paused per project; a schedule that comes due
+meanwhile does nothing. A report is written only when a run found something new. The schedule keeps who turned it on: if that account is no longer GM, or the
+project is gone, the schedule turns itself off.
+
+Routes (GM only): `POST …/audit/run`, `GET …/findings?status=open|dismissed|resolved|gone`, `POST …/findings/{id} {"status": "open|dismissed|resolved"}`,
+`POST …/jobs/{id}/pause`, and the job routes that already exist (`cancel`, `restart`). Tests: `tests/workbench_findings.rs`.
+

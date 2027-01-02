@@ -20,6 +20,7 @@ use crate::writes;
 mod agent;
 mod agent_kit;
 mod audit;
+pub(crate) mod findings;
 pub(crate) mod batch;
 pub(crate) mod lore;
 pub(crate) mod tune;
@@ -110,6 +111,10 @@ enum Route {
     DeleteArtifact(i64, i64),
     AddArtifact(i64),
     Audit(i64),
+    AuditRun(i64),
+    Findings(i64),
+    FindingDecide(i64, i64),
+    PauseJob(i64, i64),
     DeepAudit(i64),
     AuditEstimate(i64),
     Agent(i64),
@@ -269,6 +274,10 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("POST", [pid, "artifacts"]) => Some(Route::AddArtifact(num(pid)?)),
         ("POST", [pid, "artifacts", aid, "delete"]) => Some(Route::DeleteArtifact(num(pid)?, num(aid)?)),
         ("POST", [pid, "audit"]) => Some(Route::Audit(num(pid)?)),
+        ("POST", [pid, "audit", "run"]) => Some(Route::AuditRun(num(pid)?)),
+        ("GET", [pid, "findings"]) => Some(Route::Findings(num(pid)?)),
+        ("POST", [pid, "findings", fid]) => Some(Route::FindingDecide(num(pid)?, num(fid)?)),
+        ("POST", [pid, "jobs", jid, "pause"]) => Some(Route::PauseJob(num(pid)?, num(jid)?)),
         ("POST", [pid, "audit", "deep"]) => Some(Route::DeepAudit(num(pid)?)),
         ("POST", [pid, "audit", "deep", "estimate"]) => Some(Route::AuditEstimate(num(pid)?)),
         ("POST", [pid, "agent"]) => Some(Route::Agent(num(pid)?)),
@@ -371,7 +380,7 @@ pub fn run_due_schedules(cfg: &Config) {
     let now = now_secs();
     let rows = db
         .prepare(
-            "SELECT world_id,project_id,mode,interval_hours
+            "SELECT world_id,project_id,mode,interval_hours,use_model,enabled_by
          FROM ai_project_schedules
          WHERE enabled=1 AND next_run_at>0 AND next_run_at<=?1",
         )
@@ -383,15 +392,24 @@ pub fn run_due_schedules(cfg: &Config) {
                     r.get::<_, i64>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)? != 0,
+                    r.get::<_, i64>(5)?,
                 ))
             })
             .ok()
             .map(|it| it.flatten().collect::<Vec<_>>())
         })
         .unwrap_or_default();
-    for (wid, pid, mode, interval) in rows {
+    for (wid, pid, mode, interval, use_model, enabled_by) in rows {
+        // the schedule runs in the name of the GM who turned it on: one who is no longer GM, or a project that is gone, turns it off
+        // (0: saved before this was kept; only GMs could save a schedule)
+        if !project_exists(&db, wid, pid) || (enabled_by > 0 && !di::actor_is_gm(&db, enabled_by)) {
+            let _ = db.execute("UPDATE ai_project_schedules SET enabled=0,next_run_at=0,updated_at=?1 WHERE world_id=?2 AND project_id=?3", params![now, wid, pid]);
+            continue;
+        }
         if mode == "audit" {
-            let _ = audit(&db, wid, pid);
+            // one already running or paused stands for this run
+            let _ = findings::start(cfg, &db, wid, pid, use_model, "schedule");
         } else {
             let ids = db
                 .prepare(
@@ -435,6 +453,12 @@ pub fn run_due_schedules(cfg: &Config) {
             params![now, next, now, wid, pid],
         );
     }
+}
+
+fn schedule_row(db: &Connection, wid: i64, pid: i64) -> Option<Value> {
+    db.query_row("SELECT enabled,mode,interval_hours,next_run_at,last_run_at,use_model FROM ai_project_schedules WHERE project_id=?1 AND world_id=?2", params![pid, wid], |r| {
+        Ok(json!({"ok":true,"enabled":r.get::<_,i64>(0)?!=0,"mode":r.get::<_,String>(1)?,"interval_hours":r.get::<_,i64>(2)?,"next_run_at":r.get::<_,i64>(3)?,"last_run_at":r.get::<_,i64>(4)?,"use_model":r.get::<_,i64>(5)?!=0}))
+    }).optional().ok().flatten()
 }
 
 pub fn resume_interrupted_jobs(cfg: &Config) -> usize {
@@ -1812,8 +1836,11 @@ pub(crate) fn undo_change(db: &Connection, wid: i64, pid: i64, cid: i64, force: 
 pub fn schedule_loop(cfg: &Config) {
     static STARTED: std::sync::Once = std::sync::Once::new();
     let cfg = cfg.clone();
+    // an audit the GM asked the model to read runs on the server's runtime
+    let runtime = tokio::runtime::Handle::try_current().ok();
     STARTED.call_once(|| {
         std::thread::spawn(move || loop {
+            let _entered = runtime.as_ref().map(|h| h.enter());
             std::thread::sleep(std::time::Duration::from_secs(60));
             run_due_schedules(&cfg);
         });
@@ -2829,6 +2856,8 @@ fn audit_findings(db: &Connection, wid: i64) -> Vec<Value> {
 
 fn audit(db: &Connection, wid: i64, pid: i64) -> Value {
     let findings = audit_findings(db, wid);
+    findings::record(db, wid, pid, &findings);
+    findings::close_unfound(db, wid, pid, &["duplicate_name", "missing_summary", "incomplete_quest", "visibility_boundary"], &findings);
     let now = now_secs();
     let _=db.execute("INSERT INTO ai_project_artifacts (world_id,project_id,kind,title,body,citations_json,status,created_at,updated_at) VALUES (?1,?2,'audit','Continuity audit',?3,'[]','review',?4,?5)",
         params![wid,pid,nd_render::py_dumps_compact(&Value::Array(findings.clone())),now,now]);
@@ -3052,9 +3081,9 @@ fn blocking(
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
             if method == Method::GET {
-                match db.query_row("SELECT enabled,mode,interval_hours,next_run_at,last_run_at FROM ai_project_schedules WHERE project_id=?1 AND world_id=?2",params![pid,wid],|r|Ok(json!({"ok":true,"enabled":r.get::<_,i64>(0)?!=0,"mode":r.get::<_,String>(1)?,"interval_hours":r.get::<_,i64>(2)?,"next_run_at":r.get::<_,i64>(3)?,"last_run_at":r.get::<_,i64>(4)?}))).optional().ok().flatten(){
+                match schedule_row(&db, wid, pid) {
                     Some(row)=>reply(StatusCode::OK,&row),
-                    None=>reply(StatusCode::OK,&json!({"ok":true,"enabled":false,"mode":"refresh","interval_hours":24,"next_run_at":0,"last_run_at":0}))
+                    None=>reply(StatusCode::OK,&json!({"ok":true,"enabled":false,"mode":"refresh","interval_hours":24,"next_run_at":0,"last_run_at":0,"use_model":false}))
                 }
             } else {
                 let enabled = input
@@ -3075,23 +3104,25 @@ fn blocking(
                     .and_then(Value::as_i64)
                     .unwrap_or(24)
                     .clamp(1, 168);
+                // the model reads only when the GM says so: a request that leaves it out turns it off
+                let use_model = mode == "audit" && input.get("use_model").and_then(Value::as_bool) == Some(true);
                 let now = now_secs();
                 let next = if enabled { now + interval * 3600 } else { 0 };
                 let run_now = input
                     .get("run_now")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let _=db.execute("INSERT INTO ai_project_schedules (world_id,project_id,enabled,mode,interval_hours,next_run_at,last_run_at,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,0,?7,?8) ON CONFLICT(world_id,project_id) DO UPDATE SET enabled=excluded.enabled,mode=excluded.mode,interval_hours=excluded.interval_hours,next_run_at=excluded.next_run_at,updated_at=excluded.updated_at",
-                    params![wid,pid,enabled as i64,mode,interval,next,now,now]);
+                let _=db.execute("INSERT INTO ai_project_schedules (world_id,project_id,enabled,mode,interval_hours,next_run_at,last_run_at,created_at,updated_at,use_model,enabled_by) VALUES (?1,?2,?3,?4,?5,?6,0,?7,?8,?9,?10) ON CONFLICT(world_id,project_id) DO UPDATE SET enabled=excluded.enabled,mode=excluded.mode,interval_hours=excluded.interval_hours,next_run_at=excluded.next_run_at,updated_at=excluded.updated_at,use_model=excluded.use_model,enabled_by=excluded.enabled_by",
+                    params![wid,pid,enabled as i64,mode,interval,next,now,now,use_model as i64,actor.user_id]);
                 if run_now {
                     let _=db.execute("UPDATE ai_project_schedules SET last_run_at=?1,updated_at=?2 WHERE project_id=?3 AND world_id=?4",params![now,now,pid,wid]);
                     if mode == "audit" {
-                        let _ = audit(&db, wid, pid);
+                        let _ = findings::start(cfg, &db, wid, pid, use_model, "manual");
                     }
                 }
-                match db.query_row("SELECT enabled,mode,interval_hours,next_run_at,last_run_at FROM ai_project_schedules WHERE project_id=?1 AND world_id=?2",params![pid,wid],|r|Ok(json!({"ok":true,"enabled":r.get::<_,i64>(0)?!=0,"mode":r.get::<_,String>(1)?,"interval_hours":r.get::<_,i64>(2)?,"next_run_at":r.get::<_,i64>(3)?,"last_run_at":r.get::<_,i64>(4)?}))) {
-                    Ok(row)=>reply(StatusCode::OK,&row),
-                    Err(_)=>reply(StatusCode::INTERNAL_SERVER_ERROR,&json!({"ok":false,"detail":"Could not save schedule"}))
+                match schedule_row(&db, wid, pid) {
+                    Some(row)=>reply(StatusCode::OK,&row),
+                    None=>reply(StatusCode::INTERNAL_SERVER_ERROR,&json!({"ok":false,"detail":"Could not save schedule"}))
                 }
             }
         }
@@ -3483,6 +3514,38 @@ fn blocking(
                 return detail(StatusCode::NOT_FOUND, "No such project in this world");
             }
             reply(StatusCode::OK, &audit(&db, wid, pid))
+        }
+        Route::AuditRun(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            match findings::start(cfg, &db, wid, pid, input.get("model").and_then(Value::as_bool) == Some(true), "manual") {
+                Ok(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
+                Err(Some(job_id)) => reply(StatusCode::CONFLICT, &json!({"ok":false,"detail":"An audit is already running or paused for this project","job_id":job_id})),
+                Err(None) => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the audit"),
+            }
+        }
+        Route::Findings(pid) => {
+            if !project_exists(&db, wid, pid) {
+                return detail(StatusCode::NOT_FOUND, "No such project in this world");
+            }
+            reply(StatusCode::OK, &findings::list(&db, wid, pid, &crate::pages::query_param(uri, "status").unwrap_or_default()))
+        }
+        Route::FindingDecide(pid, fid) => {
+            let status = input.get("status").and_then(Value::as_str).unwrap_or("");
+            if !["open", "dismissed", "resolved"].contains(&status) {
+                return detail(StatusCode::BAD_REQUEST, "status is open, dismissed or resolved");
+            }
+            if !project_exists(&db, wid, pid) || !findings::decide(&db, wid, pid, fid, status) {
+                return detail(StatusCode::NOT_FOUND, "No such finding in this project");
+            }
+            reply(StatusCode::OK, &findings::list(&db, wid, pid, "open"))
+        }
+        Route::PauseJob(pid, jid) => {
+            if !findings::pause(&db, wid, pid, jid) {
+                return detail(StatusCode::CONFLICT, "Only a running audit can be paused");
+            }
+            reply(StatusCode::OK, &list_jobs(&db, wid, pid))
         }
         Route::List(pid) => {
             if !project_exists(&db, wid, pid) {
@@ -4133,6 +4196,12 @@ fn blocking(
                     return reply(StatusCode::OK, &list_jobs(&db, wid, pid));
                 }
                 return detail(StatusCode::CONFLICT, "This agent checkpoint cannot be continued");
+            }
+            if playbook_of.as_deref() == Some(findings::PLAYBOOK) {
+                if findings::resume(cfg, &db, wid, pid, jid) {
+                    return reply(StatusCode::OK, &list_jobs(&db, wid, pid));
+                }
+                return detail(StatusCode::CONFLICT, "This audit cannot be continued");
             }
             if playbook_of.as_deref() == Some(longtext::PLAYBOOK) {
                 return match longtext::resume(cfg, &db, wid, pid, jid) {

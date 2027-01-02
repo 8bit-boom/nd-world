@@ -3735,13 +3735,15 @@ fn ai_chat_projects(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Resp
         return None;
     }
     let Some(wid) = world_id_of(&p) else { return Some(crate::idpages::refusal(404)) };
+    crate::world_workbench::findings::ensure_tables(&db);
     let projects = rows_of(&db, "SELECT p.id, p.name, p.notes, COALESCE(p.instructions_json,'{}') AS instructions_json,
         (SELECT COUNT(*) FROM ai_project_changes c WHERE c.world_id=p.world_id AND c.project_id=p.id AND c.status IN ('draft','error')) AS draft_count,
         (SELECT COUNT(*) FROM ai_project_jobs j WHERE j.world_id=p.world_id AND j.project_id=p.id AND
             COALESCE((SELECT c.status FROM chat_jobs c WHERE c.world_id=j.world_id AND
                 c.id=CASE WHEN json_valid(j.result_json) THEN CAST(json_extract(j.result_json,'$.chat_job_id') AS INTEGER) ELSE 0 END), j.status)
             IN ('pending','generating','running','waiting')) AS job_count,
-        (SELECT COUNT(*) FROM ai_asks a WHERE a.world_id=p.world_id AND a.project_id=p.id AND a.status='waiting') AS ask_count
+        (SELECT COUNT(*) FROM ai_asks a WHERE a.world_id=p.world_id AND a.project_id=p.id AND a.status='waiting') AS ask_count,
+        (SELECT COUNT(*) FROM ai_audit_findings f WHERE f.world_id=p.world_id AND f.project_id=p.id AND f.status='open') AS finding_count
         FROM ai_projects p WHERE p.world_id = ?1 ORDER BY p.created_at DESC, p.id DESC", &[&wid])?;
     let chats = rows_of(&db, "SELECT id, title, project_id FROM chat_sessions WHERE world_id = ?1 AND surface = 'chat' AND project_id IS NOT NULL ORDER BY updated_at DESC", &[&wid])?;
     let mut grouped: std::collections::HashMap<i64, Vec<Value>> = std::collections::HashMap::new();
@@ -3761,7 +3763,7 @@ fn ai_chat_projects(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Resp
             let pid = r.get("id").and_then(|v| v.as_i64())?;
             let instructions=r.get("instructions_json").and_then(|v|v.as_str()).and_then(|s|serde_json::from_str::<Value>(s).ok()).unwrap_or(json!({}));
             Some(json!({"id": r.get("id"), "name": r.get("name"), "notes": r.get("notes"), "instructions":instructions,
-                "attention":{"drafts": r.get("draft_count"), "jobs": r.get("job_count"), "asks": r.get("ask_count")},
+                "attention":{"drafts": r.get("draft_count"), "jobs": r.get("job_count"), "asks": r.get("ask_count"), "findings": r.get("finding_count")},
                 "chats": grouped.get(&pid).cloned().unwrap_or_default(),
                 "files": files_of.get(&pid).cloned().unwrap_or_default()}))
         })

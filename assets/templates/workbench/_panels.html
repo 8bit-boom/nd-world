@@ -142,6 +142,21 @@
       <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectDeepAudit()" title="Also reads the first 12 pieces of the world's text for contradictions (timeline, factions, rules). Runs in the background; nothing is changed.">Deep audit (model reads the world)</button>
       <button type="button" class="new-chat-btn" style="margin:.25rem 0" onclick="runProjectFullAudit()" title="Reads the whole world, piece by piece. You see how many pieces and how long before it starts. Runs in the background; nothing is changed.">Full audit (reads everything)…</button>
       <div id="project-audit-list" style="font-size:.76rem;color:var(--text-dim);max-height:160px;overflow:auto"></div>
+      <div class="wb-find">
+        <div class="ai-section-label">Findings to review</div>
+        <div class="wb-find-note">Audits only report. Nothing in your world is changed.</div>
+        <div class="wb-find-bar">
+          <button type="button" class="new-chat-btn" id="wb-find-run" title="Rule checks for stale facts, dangling links, missing sources, unsupported claims and connections that cannot be right. No model time unless you tick the box.">Check for problems now</button>
+          <label class="wb-think-keep"><input type="checkbox" id="wb-find-model"> Also let the model read (uses model time)</label>
+          <label class="wb-find-show">Show <select id="wb-find-status" class="wb-input">
+            <option value="open">Open</option>
+            <option value="dismissed">Dismissed</option>
+            <option value="resolved">Resolved</option>
+          </select></label>
+        </div>
+        <div id="wb-find-msg" role="status" aria-live="polite"></div>
+        <div id="wb-find-list"></div>
+      </div>
     </div>
     <div id="project-schedule-editor" data-wb-section="audit" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Scheduled maintenance</div>
@@ -150,6 +165,7 @@
         <select id="project-schedule-mode" style="background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem"><option value="refresh">Refresh sources</option><option value="audit">Run audit</option></select>
         <input id="project-schedule-hours" type="number" min="1" max="168" value="24" aria-label="Schedule interval hours" style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
       </div>
+      <label class="wb-think-keep" id="project-schedule-model-wrap" title="Each scheduled audit also has the model read the first pieces of your world. This spends model time on every run."><input type="checkbox" id="project-schedule-model"> Also let the model read (uses model time)</label>
       <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="saveProjectSchedule()">Save schedule</button>
     </div>
     <div id="project-media-editor" data-wb-section="media" style="display:none;margin-top:.75rem">

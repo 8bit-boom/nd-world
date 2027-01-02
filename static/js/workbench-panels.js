@@ -18,7 +18,7 @@ const wbPanelData = window.wbData && window.wbData.create({
   plan: loadProjectJobs,
   changes: loadProjectChanges,
   media: loadProjectMedia,
-  audit: loadProjectSchedule,
+  audit: (pid, valid) => Promise.all([loadProjectSchedule(pid, valid), window.wbFindings ? window.wbFindings.load(pid, valid) : true]).then((r) => r.every((x) => x !== false)),
   reports: loadProjectReports,
 }, wbProjectId);
 
@@ -309,9 +309,18 @@ async function loadProjectSchedule(pid, valid) {
     document.getElementById('project-schedule-enabled').checked=!!d.enabled;
     document.getElementById('project-schedule-mode').value=d.mode||'refresh';
     document.getElementById('project-schedule-hours').value=d.interval_hours||24;
+    document.getElementById('project-schedule-model').checked=!!d.use_model;
+    wbScheduleModeSync();
     return true;
   }catch(_){if (valid && !valid()) return false;return false;}
 }
+
+// the model box only means something for an audit
+function wbScheduleModeSync(){
+  const wrap=document.getElementById('project-schedule-model-wrap');
+  if(wrap)wrap.hidden=document.getElementById('project-schedule-mode').value!=='audit';
+}
+document.addEventListener('change',(e)=>{if(e.target&&e.target.id==='project-schedule-mode')wbScheduleModeSync();});
 
 async function saveProjectSchedule(){
   const pid=wbProjectId();
@@ -321,7 +330,8 @@ async function saveProjectSchedule(){
     body:JSON.stringify({
       enabled:document.getElementById('project-schedule-enabled').checked,
       mode:document.getElementById('project-schedule-mode').value,
-      interval_hours:Number(document.getElementById('project-schedule-hours').value)||24
+      interval_hours:Number(document.getElementById('project-schedule-hours').value)||24,
+      use_model:document.getElementById('project-schedule-model').checked
     })
   });
   await loadProjectSchedule(pid);
@@ -648,7 +658,7 @@ function _jobLine(job) {
   const r = job.result || {};
   if ((job.playbook === 'create_batch' || job.playbook === 'long_text') && window.wbBatch) return [job.playbook === 'long_text' ? 'long text' : 'batch', (r.goal || '').slice(0, 80), window.wbBatch.progressLine(job)].filter(Boolean).join(' · ');
   if (job.playbook === 'fill_thin' && window.wbThin) return [r.goal, window.wbThin.progressLine(job)].filter(Boolean).join(' · ');
-  const bits = [job.waiting_for_chat ? 'waiting for the chat' : job.status, job.playbook === 'agent' ? 'agent' : job.playbook === 'deep_audit' ? 'deep audit' : job.playbook === 'media_read' ? 'media read' : job.playbook];
+  const bits = [job.waiting_for_chat ? 'waiting for the chat' : job.status, job.playbook === 'agent' ? 'agent' : job.playbook === 'deep_audit' ? 'deep audit' : job.playbook === 'media_read' ? 'media read' : job.playbook === 'scheduled_audit' ? 'audit' : job.playbook];
   if (job.result && job.result.think && job.result.think !== 'off') bits.push('🧠 ' + job.result.think);
   if (r.goal) bits.push(r.goal.slice(0, 90));
   if (job.status === 'running' && r.total) bits.push((r.done || 0) + '/' + r.total);
@@ -747,7 +757,7 @@ async function loadProjectJobs(pid, valid) {
     jobs.forEach((j) => {
       const was = window._wbJobStates[j.id];
       if (was && ['pending', 'generating', 'running'].includes(was) && !['pending', 'generating', 'running'].includes(j.status)) {
-        const what = j.playbook === 'entity_step' ? 'The Entities tab step' : j.playbook === 'create_batch' ? 'The batch' : j.playbook === 'long_text' ? 'The long text' : j.playbook === 'agent' ? 'The agent' : j.playbook === 'deep_audit' ? 'The deep audit' : j.playbook === 'media_read' ? 'The media read' : 'The ' + j.playbook.replace(/_/g, ' ') + ' playbook';
+        const what = j.playbook === 'entity_step' ? 'The Entities tab step' : j.playbook === 'create_batch' ? 'The batch' : j.playbook === 'long_text' ? 'The long text' : j.playbook === 'agent' ? 'The agent' : j.playbook === 'deep_audit' ? 'The deep audit' : j.playbook === 'media_read' ? 'The media read' : j.playbook === 'scheduled_audit' ? 'The audit' : 'The ' + j.playbook.replace(/_/g, ' ') + ' playbook';
         wbToast(what + (['failed', 'error'].includes(j.status) ? ' failed.' : j.status === 'cancelled' ? ' was cancelled.' : ' finished.'), ['failed', 'error'].includes(j.status));
       }
       window._wbJobStates[j.id] = j.status;
@@ -779,11 +789,18 @@ async function loadProjectJobs(pid, valid) {
           await loadProjectJobs(pid);
         });
       }
+      if (job.playbook === 'scheduled_audit') {
+        if (job.status === 'running') btn('Pause', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/pause', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
+        if (job.status === 'paused' || job.status === 'interrupted') {
+          btn('Continue', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
+          btn('Cancel', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/cancel', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
+        }
+      }
       if (job.playbook === 'create_batch' || job.playbook === 'long_text') {
         if (window.wbBatch && window.wbBatch.canContinue(job)) btn('Continue', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
       } else if (job.playbook === 'fill_thin') {
         if (window.wbThin && window.wbThin.canContinue(job)) btn('Continue', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
-      } else if ((job.status === 'cancelled' || job.status === 'error') && !['agent', 'deep_audit', 'media_read', 'entity_step'].includes(job.playbook)) {
+      } else if ((job.status === 'cancelled' || job.status === 'error') && !['agent', 'deep_audit', 'media_read', 'entity_step', 'scheduled_audit'].includes(job.playbook)) {
         btn('Restart', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/restart', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
       }
       wrap.appendChild(row);

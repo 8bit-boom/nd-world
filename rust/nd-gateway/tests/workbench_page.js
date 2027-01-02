@@ -51,7 +51,7 @@ test('the project attention summary accepts the server counts safely', async () 
   const { sandbox } = await load('');
   assert.deepEqual(
     JSON.parse(JSON.stringify(sandbox.wbAttention({ attention: { drafts: '2', jobs: 1, asks: 'bad' } }))),
-    { drafts: 2, jobs: 1, asks: 0 }
+    { drafts: 2, jobs: 1, asks: 0, findings: 0 }
   );
 });
 

@@ -39,7 +39,7 @@ window.wbLoadPanel = wbLoadPanel;
 
 function wbAttention(p) {
   const a = (p && p.attention) || {};
-  return { drafts: Number(a.drafts) || 0, jobs: Number(a.jobs) || 0, asks: Number(a.asks) || 0 };
+  return { drafts: Number(a.drafts) || 0, jobs: Number(a.jobs) || 0, asks: Number(a.asks) || 0, findings: Number(a.findings) || 0 };
 }
 function wbButtonCount(button, count, label) {
   if (!button) return;
@@ -80,6 +80,7 @@ function wbRenderAttention(p) {
   wbButtonCount(document.querySelector('#project-workbench-tabs [data-wb-panel="chat"]'), n.asks, 'Chat questions');
   wbButtonCount(document.querySelector('#project-workbench-tabs [data-wb-panel="changes"]'), n.drafts, 'Drafts to review');
   wbButtonCount(_wbEl('wb-more-panels'), n.jobs, 'More panels with active jobs');
+  wbButtonCount(document.querySelector('#project-workbench-tabs [data-wb-panel="audit"]'), n.findings, 'Audit findings to review');
   wbSyncMoreLabel();
 
   const box = _wbEl('wb-continue');
@@ -93,23 +94,24 @@ function wbRenderAttention(p) {
     b.onclick = run || (() => window.showProjectWorkbenchPanel && window.showProjectWorkbenchPanel(panel));
     box.appendChild(b);
   };
-  if (n.asks || n.drafts || n.jobs) {
+  if (n.asks || n.drafts || n.jobs || n.findings) {
     const title = document.createElement('strong');
     title.textContent = 'Continue work';
     box.appendChild(title);
     add('Answer questions', n.asks, 'chat', () => wbOpenPendingAsk(p.id));
     add('Review staged changes', n.drafts, 'changes');
     add('Check active jobs', n.jobs, 'plan');
+    add('Review audit findings', n.findings, 'audit');
   }
-  box.hidden = !(n.asks || n.drafts || n.jobs);
+  box.hidden = !(n.asks || n.drafts || n.jobs || n.findings);
 }
 function wbSetProjectAttention(projectId, key, count) {
   const p = _wbProjects.find((item) => item.id === Number(projectId));
-  if (!p || !['drafts', 'jobs', 'asks'].includes(key)) return;
+  if (!p || !['drafts', 'jobs', 'asks', 'findings'].includes(key)) return;
   p.attention = Object.assign({}, p.attention || {}, { [key]: Math.max(0, Number(count) || 0) });
   const button = document.querySelectorAll('#wb-project-list .wb-proj')[_wbProjects.indexOf(p)];
   const n = wbAttention(p);
-  wbButtonCount(button, n.asks + n.drafts + n.jobs, 'Project work waiting');
+  wbButtonCount(button, n.asks + n.drafts + n.jobs + n.findings, 'Project work waiting');
   if (_wbProject && _wbProject.id === p.id) wbRenderAttention(p);
 }
 window.wbSetProjectAttention = wbSetProjectAttention;
@@ -127,7 +129,7 @@ async function wbLoadProjects(selectId) {
     b.className = 'wb-proj' + (_wbProject && _wbProject.id === p.id ? ' active' : '');
     b.textContent = p.name || ('Project ' + p.id);
     const n = wbAttention(p);
-    wbButtonCount(b, n.asks + n.drafts + n.jobs, 'Project work waiting');
+    wbButtonCount(b, n.asks + n.drafts + n.jobs + n.findings, 'Project work waiting');
     b.onclick = () => wbSelect(p.id);
     side.appendChild(b);
   });

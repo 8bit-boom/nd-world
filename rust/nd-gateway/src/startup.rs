@@ -757,6 +757,7 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
     ).map_err(|e| e.to_string())?;
     crate::world_workbench::ensure_turn_table(db);
     crate::world_workbench::ensure_web_tables(db);
+    crate::world_workbench::findings::ensure_tables(db);
     for (table, column, definition) in [
         (
             "ai_project_sources",
@@ -770,6 +771,9 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
             "retrieved_at",
             "INTEGER NOT NULL DEFAULT 0",
         ),
+        // scheduled audits: the model reads only when the GM ticked it; who turned the schedule on is checked at every run
+        ("ai_project_schedules", "use_model", "INTEGER NOT NULL DEFAULT 0"),
+        ("ai_project_schedules", "enabled_by", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let exists: i64 = db
             .query_row(
@@ -2054,7 +2058,7 @@ pub fn sweep_interrupted(cfg: &Config) {
     }
     // (WB-24) a batch job the restart stopped keeps its finished drafts; Continue makes the rest
     if let Ok(n) = db.execute(
-        "UPDATE ai_project_jobs SET status='interrupted', error='Stopped by a server restart. Continue to make the rest.', updated_at=strftime('%s','now') WHERE status='running' AND playbook IN ('create_batch','long_text','style_guide','fill_thin')",
+        "UPDATE ai_project_jobs SET status='interrupted', error='Stopped by a server restart. Continue to make the rest.', updated_at=strftime('%s','now') WHERE status='running' AND playbook IN ('create_batch','long_text','style_guide','fill_thin','scheduled_audit')",
         [],
     ) {
         if n > 0 {
