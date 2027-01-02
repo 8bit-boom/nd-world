@@ -1462,5 +1462,18 @@
  "Answer its question": "質問に答える",
  "Partly hidden from players": "一部はプレイヤーに非公開",
  "Some players can see it": "一部のプレイヤーに公開",
- "Stopped at its step limit": "ステップ上限で停止"
+ "Stopped at its step limit": "ステップ上限で停止",
+ "Also start when a game session is on": "ゲームセッション中にも開始する",
+ "When a confirmed session is on (from 30 minutes before its start until it ends), opening the Workbench starts this once. Nothing starts without you opening it.": "確定したセッション中（開始30分前から終了まで）にワークベンチを開くと一度だけ開始します。開かない限り何も始まりません。",
+ "Session": "セッション",
+ "Start now for this session": "このセッション用に今すぐ開始",
+ "Audit started for {title}.": "{title} の監査を開始しました。",
+ "Sources refreshed for {title}.": "{title} のソースを更新しました。",
+ "On now and already started: {title}": "開催中・開始済み：{title}",
+ "On now: {title}": "開催中：{title}",
+ "No session is on now.": "現在開催中のセッションはありません。",
+ "Starting at session time is not turned on for this project": "このプロジェクトではセッション時の開始が無効です",
+ "No confirmed session is on now": "現在開催中の確定セッションはありません",
+ "Already started for this session": "このセッションでは開始済みです",
+ "No such session in this world": "このワールドにそのセッションはありません"
 }

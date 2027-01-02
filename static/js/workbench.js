@@ -197,6 +197,8 @@ function wbSelect(id) {
   _wbEl('project-workbench-tabs').style.display = 'flex';
   const hash = (location.hash || '').replace('#', '');
   showProjectWorkbenchPanel(document.querySelector('[data-wb-section="' + hash + '"]') ? hash : 'chat');
+  // a project turned on for session time starts once when the GM opens it while the session is on
+  if (window.wbLive) window.wbLive.check(id);
 }
 
 // ── questions waiting for the GM ────────────────────────────────────────────────────────────────────────────────

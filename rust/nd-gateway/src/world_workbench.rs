@@ -21,6 +21,7 @@ mod agent;
 mod agent_kit;
 mod audit;
 pub(crate) mod findings;
+pub(crate) mod live;
 pub(crate) mod batch;
 pub(crate) mod lore;
 pub(crate) mod tune;
@@ -117,6 +118,8 @@ enum Route {
     FindingDecide(i64, i64),
     PauseJob(i64, i64),
     JobDetail(i64, i64),
+    LiveState(i64),
+    LiveStart(i64),
     DeepAudit(i64),
     AuditEstimate(i64),
     Agent(i64),
@@ -280,6 +283,8 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [pid, "findings"]) => Some(Route::Findings(num(pid)?)),
         ("POST", [pid, "findings", fid]) => Some(Route::FindingDecide(num(pid)?, num(fid)?)),
         ("POST", [pid, "jobs", jid, "pause"]) => Some(Route::PauseJob(num(pid)?, num(jid)?)),
+        ("GET", [pid, "live-start"]) => Some(Route::LiveState(num(pid)?)),
+        ("POST", [pid, "live-start"]) => Some(Route::LiveStart(num(pid)?)),
         ("GET", [pid, "jobs", jid]) => Some(Route::JobDetail(num(pid)?, num(jid)?)),
         ("POST", [pid, "audit", "deep"]) => Some(Route::DeepAudit(num(pid)?)),
         ("POST", [pid, "audit", "deep", "estimate"]) => Some(Route::AuditEstimate(num(pid)?)),
@@ -377,6 +382,31 @@ pub fn handles(method: &Method, path: &str) -> bool {
     parse_route(method, path).is_some()
 }
 
+/// Read the project's included sources again (web pages keep the text they have until refreshed by hand: no network here). Returns how many were read.
+fn refresh_sources(db: &Connection, wid: i64, pid: i64, now: i64) -> usize {
+    let ids: Vec<i64> = db.prepare("SELECT id FROM ai_project_sources WHERE project_id=?1 AND world_id=?2 AND included=1")
+        .and_then(|mut st| st.query_map(params![pid, wid], |r| r.get::<_, i64>(0)).map(|it| it.flatten().collect()))
+        .unwrap_or_default();
+    let mut read = 0;
+    for sid in ids {
+        let Some(row) = source_row(db, wid, pid, sid) else { continue };
+        let kind = row["kind"].as_str().unwrap_or("");
+        let reference = row["ref"].as_str().unwrap_or("");
+        if kind == "web" {
+            continue;
+        }
+        if let Some((title, _resolved_kind, excerpt)) = resolve_source(db, wid, kind, reference) {
+            let snapshot = json!({"kind":kind,"ref":reference,"title":title,"excerpt":excerpt,"captured_at":now});
+            let full = full_text_for(db, wid, kind, reference).unwrap_or_else(|| excerpt.clone());
+            store_source_text(db, wid, pid, sid, &title, &excerpt, &snapshot, &full, now);
+            read += 1;
+        } else {
+            let _ = db.execute("UPDATE ai_project_sources SET status='missing',updated_at=?1 WHERE id=?2 AND project_id=?3 AND world_id=?4", params![now, sid, pid, wid]);
+        }
+    }
+    read
+}
+
 pub fn run_due_schedules(cfg: &Config) {
     let Some(db) = writes::open(cfg) else { return };
     let _ = crate::startup::ensure_world_workbench(&db);
@@ -414,40 +444,7 @@ pub fn run_due_schedules(cfg: &Config) {
             // one already running or paused stands for this run
             let _ = findings::start(cfg, &db, wid, pid, use_model, "schedule");
         } else {
-            let ids = db
-                .prepare(
-                    "SELECT id FROM ai_project_sources
-                 WHERE project_id=?1 AND world_id=?2 AND included=1",
-                )
-                .ok()
-                .and_then(|mut st| {
-                    st.query_map(params![pid, wid], |r| r.get::<_, i64>(0))
-                        .ok()
-                        .map(|it| it.flatten().collect::<Vec<_>>())
-                })
-                .unwrap_or_default();
-            for sid in ids {
-                if let Some(row) = source_row(&db, wid, pid, sid) {
-                    let kind = row["kind"].as_str().unwrap_or("");
-                    let reference = row["ref"].as_str().unwrap_or("");
-                    if kind == "web" {
-                        continue; // the schedule thread has no network access: a web source keeps the text it has until refreshed by hand
-                    }
-                    if let Some((title, _resolved_kind, excerpt)) =
-                        resolve_source(&db, wid, kind, reference)
-                    {
-                        let snapshot = json!({"kind":kind,"ref":reference,"title":title,"excerpt":excerpt,"captured_at":now});
-                        let full = full_text_for(&db, wid, kind, reference).unwrap_or_else(|| excerpt.clone());
-                        store_source_text(&db, wid, pid, sid, &title, &excerpt, &snapshot, &full, now);
-                    } else {
-                        let _ = db.execute(
-                            "UPDATE ai_project_sources SET status='missing',updated_at=?1
-                             WHERE id=?2 AND project_id=?3 AND world_id=?4",
-                            params![now, sid, pid, wid],
-                        );
-                    }
-                }
-            }
+            refresh_sources(&db, wid, pid, now);
         }
         let next = now + interval.clamp(1, 168) * 3600;
         let _ = db.execute(
@@ -459,8 +456,8 @@ pub fn run_due_schedules(cfg: &Config) {
 }
 
 fn schedule_row(db: &Connection, wid: i64, pid: i64) -> Option<Value> {
-    db.query_row("SELECT enabled,mode,interval_hours,next_run_at,last_run_at,use_model FROM ai_project_schedules WHERE project_id=?1 AND world_id=?2", params![pid, wid], |r| {
-        Ok(json!({"ok":true,"enabled":r.get::<_,i64>(0)?!=0,"mode":r.get::<_,String>(1)?,"interval_hours":r.get::<_,i64>(2)?,"next_run_at":r.get::<_,i64>(3)?,"last_run_at":r.get::<_,i64>(4)?,"use_model":r.get::<_,i64>(5)?!=0}))
+    db.query_row("SELECT enabled,mode,interval_hours,next_run_at,last_run_at,use_model,live_start FROM ai_project_schedules WHERE project_id=?1 AND world_id=?2", params![pid, wid], |r| {
+        Ok(json!({"ok":true,"enabled":r.get::<_,i64>(0)?!=0,"mode":r.get::<_,String>(1)?,"interval_hours":r.get::<_,i64>(2)?,"next_run_at":r.get::<_,i64>(3)?,"last_run_at":r.get::<_,i64>(4)?,"use_model":r.get::<_,i64>(5)?!=0,"live_start":r.get::<_,i64>(6)?!=0}))
     }).optional().ok().flatten()
 }
 
@@ -3101,7 +3098,7 @@ fn blocking(
             if method == Method::GET {
                 match schedule_row(&db, wid, pid) {
                     Some(row)=>reply(StatusCode::OK,&row),
-                    None=>reply(StatusCode::OK,&json!({"ok":true,"enabled":false,"mode":"refresh","interval_hours":24,"next_run_at":0,"last_run_at":0,"use_model":false}))
+                    None=>reply(StatusCode::OK,&json!({"ok":true,"enabled":false,"mode":"refresh","interval_hours":24,"next_run_at":0,"last_run_at":0,"use_model":false,"live_start":false}))
                 }
             } else {
                 let enabled = input
@@ -3124,14 +3121,16 @@ fn blocking(
                     .clamp(1, 168);
                 // the model reads only when the GM says so: a request that leaves it out turns it off
                 let use_model = mode == "audit" && input.get("use_model").and_then(Value::as_bool) == Some(true);
+                // starting at session time: also only when said
+                let live_start = input.get("live_start").and_then(Value::as_bool) == Some(true);
                 let now = now_secs();
                 let next = if enabled { now + interval * 3600 } else { 0 };
                 let run_now = input
                     .get("run_now")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let _=db.execute("INSERT INTO ai_project_schedules (world_id,project_id,enabled,mode,interval_hours,next_run_at,last_run_at,created_at,updated_at,use_model,enabled_by) VALUES (?1,?2,?3,?4,?5,?6,0,?7,?8,?9,?10) ON CONFLICT(world_id,project_id) DO UPDATE SET enabled=excluded.enabled,mode=excluded.mode,interval_hours=excluded.interval_hours,next_run_at=excluded.next_run_at,updated_at=excluded.updated_at,use_model=excluded.use_model,enabled_by=excluded.enabled_by",
-                    params![wid,pid,enabled as i64,mode,interval,next,now,now,use_model as i64,actor.user_id]);
+                let _=db.execute("INSERT INTO ai_project_schedules (world_id,project_id,enabled,mode,interval_hours,next_run_at,last_run_at,created_at,updated_at,use_model,enabled_by,live_start) VALUES (?1,?2,?3,?4,?5,?6,0,?7,?8,?9,?10,?11) ON CONFLICT(world_id,project_id) DO UPDATE SET enabled=excluded.enabled,mode=excluded.mode,interval_hours=excluded.interval_hours,next_run_at=excluded.next_run_at,updated_at=excluded.updated_at,use_model=excluded.use_model,enabled_by=excluded.enabled_by,live_start=excluded.live_start",
+                    params![wid,pid,enabled as i64,mode,interval,next,now,now,use_model as i64,actor.user_id,live_start as i64]);
                 if run_now {
                     let _=db.execute("UPDATE ai_project_schedules SET last_run_at=?1,updated_at=?2 WHERE project_id=?3 AND world_id=?4",params![now,now,pid,wid]);
                     if mode == "audit" {
@@ -3558,6 +3557,15 @@ fn blocking(
                 return detail(StatusCode::NOT_FOUND, "No such finding in this project");
             }
             reply(StatusCode::OK, &findings::list(&db, wid, pid, "open"))
+        }
+        Route::LiveState(pid) | Route::LiveStart(pid) if !project_exists(&db, wid, pid) => detail(StatusCode::NOT_FOUND, "No such project in this world"),
+        Route::LiveState(pid) => reply(StatusCode::OK, &live::state(&db, wid, pid, now_secs())),
+        Route::LiveStart(pid) => {
+            let plan = input.get("plan_id").filter(|v| !v.is_null());
+            if plan.is_some_and(|v| v.as_i64().is_none()) {
+                return detail(StatusCode::BAD_REQUEST, "plan_id is a number");
+            }
+            live::start(cfg, &db, wid, pid, actor.user_id, plan.and_then(Value::as_i64))
         }
         Route::JobDetail(pid, jid) => match investigation(&db, wid, pid, jid) {
             Some(view) => reply(StatusCode::OK, &view),

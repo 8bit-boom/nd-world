@@ -758,6 +758,7 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
     crate::world_workbench::ensure_turn_table(db);
     crate::world_workbench::ensure_web_tables(db);
     crate::world_workbench::findings::ensure_tables(db);
+    crate::world_workbench::live::ensure_table(db);
     for (table, column, definition) in [
         (
             "ai_project_sources",
@@ -774,6 +775,7 @@ pub(crate) fn ensure_world_workbench(db: &rusqlite::Connection) -> Result<bool, 
         // scheduled audits: the model reads only when the GM ticked it; who turned the schedule on is checked at every run
         ("ai_project_schedules", "use_model", "INTEGER NOT NULL DEFAULT 0"),
         ("ai_project_schedules", "enabled_by", "INTEGER NOT NULL DEFAULT 0"),
+        ("ai_project_schedules", "live_start", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let exists: i64 = db
             .query_row(

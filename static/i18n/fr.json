@@ -1462,5 +1462,18 @@
  "Answer its question": "Répondre à sa question",
  "Partly hidden from players": "En partie caché aux joueurs",
  "Some players can see it": "Visible par certains joueurs",
- "Stopped at its step limit": "Arrêtée à la limite d'étapes"
+ "Stopped at its step limit": "Arrêtée à la limite d'étapes",
+ "Also start when a game session is on": "Lancer aussi pendant une séance de jeu",
+ "When a confirmed session is on (from 30 minutes before its start until it ends), opening the Workbench starts this once. Nothing starts without you opening it.": "Pendant une séance confirmée (de 30 minutes avant le début jusqu'à la fin), ouvrir l'atelier le lance une fois. Rien ne démarre sans que vous l'ouvriez.",
+ "Session": "Séance",
+ "Start now for this session": "Lancer maintenant pour cette séance",
+ "Audit started for {title}.": "Audit lancé pour {title}.",
+ "Sources refreshed for {title}.": "Sources actualisées pour {title}.",
+ "On now and already started: {title}": "En cours et déjà lancé : {title}",
+ "On now: {title}": "En cours : {title}",
+ "No session is on now.": "Aucune séance en cours.",
+ "Starting at session time is not turned on for this project": "Le lancement en séance n'est pas activé pour ce projet",
+ "No confirmed session is on now": "Aucune séance confirmée en cours",
+ "Already started for this session": "Déjà lancé pour cette séance",
+ "No such session in this world": "Séance introuvable dans ce monde"
 }

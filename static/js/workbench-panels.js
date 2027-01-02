@@ -310,7 +310,9 @@ async function loadProjectSchedule(pid, valid) {
     document.getElementById('project-schedule-mode').value=d.mode||'refresh';
     document.getElementById('project-schedule-hours').value=d.interval_hours||24;
     document.getElementById('project-schedule-model').checked=!!d.use_model;
+    document.getElementById('project-schedule-live').checked=!!d.live_start;
     wbScheduleModeSync();
+    if(window.wbLive)window.wbLive.paint(pid);
     return true;
   }catch(_){if (valid && !valid()) return false;return false;}
 }
@@ -339,10 +341,12 @@ async function saveProjectSchedule(){
       enabled:document.getElementById('project-schedule-enabled').checked,
       mode:document.getElementById('project-schedule-mode').value,
       interval_hours:Number(document.getElementById('project-schedule-hours').value)||24,
-      use_model:document.getElementById('project-schedule-model').checked
+      use_model:document.getElementById('project-schedule-model').checked,
+      live_start:document.getElementById('project-schedule-live').checked
     })
   });
   await loadProjectSchedule(pid);
+  if(window.wbLive)window.wbLive.paint(pid);
 }
 
 async function retrieveProjectEvidence() {

@@ -774,3 +774,9 @@ div.wb-dr-warn{font-size:.76rem;color:var(--text-dim);border:0;margin:.15rem 0}
 .wb-investigate-link{display:inline-block;margin:.35rem 0;font-size:.76rem;color:var(--text);text-decoration:underline;text-decoration-color:var(--neon)}
 .wbi button.new-chat-btn{background:var(--bg3);border:1px solid var(--neon);border-radius:4px;color:var(--text);font:inherit;padding:.35rem .7rem;cursor:pointer}
 @media (max-width:760px){.wbi-cols.has-run .wbi-main{order:-1}}
+/* Start at session time (Audit tab) */
+.wb-live{margin-top:.45rem;font-size:.76rem;color:var(--text-dim)}
+.wb-live[hidden],.wb-live [hidden]{display:none}
+.wb-live-bar{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin-top:.25rem}
+.wb-live-bar select{flex:1 1 12rem;min-width:0;max-width:100%}
+.wb-live-bar button{width:auto;margin:0;min-height:36px}

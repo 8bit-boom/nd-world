@@ -1854,5 +1854,18 @@
  "Answer its question": "Ответить на вопрос",
  "Partly hidden from players": "Частично скрыто от игроков",
  "Some players can see it": "Видно некоторым игрокам",
- "Stopped at its step limit": "Остановлено на пределе шагов"
+ "Stopped at its step limit": "Остановлено на пределе шагов",
+ "Also start when a game session is on": "Также запускать, когда идёт игровая сессия",
+ "When a confirmed session is on (from 30 minutes before its start until it ends), opening the Workbench starts this once. Nothing starts without you opening it.": "Пока идёт подтверждённая сессия (за 30 минут до начала и до конца), открытие мастерской запускает это один раз. Без открытия ничего не запускается.",
+ "Session": "Сессия",
+ "Start now for this session": "Запустить сейчас для этой сессии",
+ "Audit started for {title}.": "Проверка для «{title}» запущена.",
+ "Sources refreshed for {title}.": "Источники для «{title}» обновлены.",
+ "On now and already started: {title}": "Идёт и уже запущено: {title}",
+ "On now: {title}": "Идёт сейчас: {title}",
+ "No session is on now.": "Сейчас нет игровой сессии.",
+ "Starting at session time is not turned on for this project": "Запуск во время сессии не включён для этого проекта",
+ "No confirmed session is on now": "Сейчас нет подтверждённой сессии",
+ "Already started for this session": "Для этой сессии уже запущено",
+ "No such session in this world": "В этом мире нет такой сессии"
 }

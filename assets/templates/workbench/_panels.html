@@ -167,7 +167,15 @@
         <input id="project-schedule-hours" type="number" min="1" max="168" value="24" aria-label="Schedule interval hours" style="box-sizing:border-box;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:.35rem">
       </div>
       <label class="wb-think-keep" id="project-schedule-model-wrap" title="Each scheduled audit also has the model read the first pieces of your world. This spends model time on every run."><input type="checkbox" id="project-schedule-model"> Also let the model read (uses model time)</label>
+      <label class="wb-think-keep" title="When a confirmed session is on (from 30 minutes before its start until it ends), opening the Workbench starts this once. Nothing starts without you opening it."><input type="checkbox" id="project-schedule-live"> Also start when a game session is on</label>
       <button type="button" class="new-chat-btn" style="margin:.35rem 0 0" onclick="saveProjectSchedule()">Save schedule</button>
+      <div class="wb-live" id="wb-live" hidden>
+        <div id="wb-live-now" role="status" aria-live="polite"></div>
+        <div class="wb-live-bar">
+          <select id="wb-live-session" class="wb-input" aria-label="Session"></select>
+          <button type="button" class="new-chat-btn" id="wb-live-start">Start now for this session</button>
+        </div>
+      </div>
     </div>
     <div id="project-media-editor" data-wb-section="media" style="display:none;margin-top:.75rem">
       <div class="ai-section-label">Media artifacts</div>

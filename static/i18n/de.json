@@ -1462,5 +1462,18 @@
  "Answer its question": "Frage beantworten",
  "Partly hidden from players": "Für Spieler teils verborgen",
  "Some players can see it": "Für einige Spieler sichtbar",
- "Stopped at its step limit": "Am Schrittlimit angehalten"
+ "Stopped at its step limit": "Am Schrittlimit angehalten",
+ "Also start when a game session is on": "Auch starten, wenn eine Spielsitzung läuft",
+ "When a confirmed session is on (from 30 minutes before its start until it ends), opening the Workbench starts this once. Nothing starts without you opening it.": "Läuft eine bestätigte Sitzung (ab 30 Minuten vor Beginn bis zum Ende), startet dies beim Öffnen der Werkbank einmal. Ohne dass du sie öffnest, startet nichts.",
+ "Session": "Sitzung",
+ "Start now for this session": "Jetzt für diese Sitzung starten",
+ "Audit started for {title}.": "Prüfung für {title} gestartet.",
+ "Sources refreshed for {title}.": "Quellen für {title} aktualisiert.",
+ "On now and already started: {title}": "Läuft gerade und wurde schon gestartet: {title}",
+ "On now: {title}": "Läuft gerade: {title}",
+ "No session is on now.": "Gerade läuft keine Sitzung.",
+ "Starting at session time is not turned on for this project": "Der Start zur Sitzungszeit ist für dieses Projekt nicht aktiviert",
+ "No confirmed session is on now": "Gerade läuft keine bestätigte Sitzung",
+ "Already started for this session": "Für diese Sitzung bereits gestartet",
+ "No such session in this world": "Keine solche Sitzung in dieser Welt"
 }

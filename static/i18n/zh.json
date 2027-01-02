@@ -1462,5 +1462,18 @@
  "Answer its question": "回答它的问题",
  "Partly hidden from players": "部分对玩家隐藏",
  "Some players can see it": "部分玩家可见",
- "Stopped at its step limit": "达到步数上限后停止"
+ "Stopped at its step limit": "达到步数上限后停止",
+ "Also start when a game session is on": "游戏场次进行时也启动",
+ "When a confirmed session is on (from 30 minutes before its start until it ends), opening the Workbench starts this once. Nothing starts without you opening it.": "当已确认的场次进行时（开始前30分钟至结束），打开工作台会启动一次。不打开就不会启动任何内容。",
+ "Session": "场次",
+ "Start now for this session": "立即为该场次启动",
+ "Audit started for {title}.": "已为 {title} 启动审查。",
+ "Sources refreshed for {title}.": "已为 {title} 刷新来源。",
+ "On now and already started: {title}": "进行中且已启动：{title}",
+ "On now: {title}": "进行中：{title}",
+ "No session is on now.": "当前没有进行中的场次。",
+ "Starting at session time is not turned on for this project": "该项目未启用场次时启动",
+ "No confirmed session is on now": "当前没有进行中的已确认场次",
+ "Already started for this session": "该场次已启动过",
+ "No such session in this world": "该世界中没有这个场次"
 }

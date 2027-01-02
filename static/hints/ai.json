@@ -154,6 +154,7 @@
           {"en": "Plan and Jobs runs ready playbooks; Drafts and Changes holds what waits for your approval.", "ru": "«Plan & Jobs» запускает сценарии; «Drafts & Changes» ждёт вашего решения."},
           {"en": "Reports keeps results, Audit checks continuity without changing anything.", "ru": "«Reports» хранит результаты, «Audit» проверяет связность без изменений."},
           {"en": "Project settings can be saved or duplicated.", "ru": "Настройки проекта можно сохранить или скопировать."},
+          {"en": "\"Also start when a game session is on\" runs the schedule once when you open the Workbench during a confirmed session.", "ru": "«Also start when a game session is on» запускает расписание один раз, когда вы открываете мастерскую во время подтверждённой сессии."},
           {"en": "Audit findings stay until you dismiss or resolve them. A schedule uses the model only if you tick it.", "ru": "Замечания проверки остаются, пока вы их не отклоните или не решите. Расписание тратит модель, только если отмечено."},
           {"warn": true, "en": "Delete project removes it.", "ru": "«Delete project» удаляет проект."}
         ]}

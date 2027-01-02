@@ -490,6 +490,17 @@ Routes (GM only): `POST …/audit/run`, `GET …/findings?status=open|dismissed|
 `POST …/jobs/{id}/pause`, and the job routes that already exist (`cancel`, `restart`). Tests: `tests/workbench_findings.rs`.
 
 
+## Starting at session time (`world_workbench/live.rs`)
+
+Off unless **Also start when a game session is on** is saved with the project's schedule (the interval schedule itself may stay off). A saved schedule that leaves it
+out turns it off. A session is *on* when a plan of this world is confirmed and it is between 30 minutes before its confirmed time and its end (start plus its
+length). Then opening the project in the Workbench starts the schedule's action once: **Refresh sources**, or **Run audit** (the model reads only if that is ticked).
+The GM may also pick a confirmed session (on now, coming up, or ended less than a day ago) and press **Start now for this session**.
+
+Refused: anyone but a signed-in GM (ended sign-ins and former GMs included), a project or session of another world, a session that is not confirmed, and a second
+start for the same session (two tabs or devices start it once). The background scheduler never starts it, and no player page or request does.
+Routes: `GET …/live-start` (reads only), `POST …/live-start {"plan_id"?: n}`. Tests: `tests/workbench_live_start.rs`.
+
 ## Deep investigation (`/workbench/investigate`)
 
 A separate GM-only page for research that takes several steps, so that a long run does not crowd the chat. Open it from the **Agent** tab (the goal typed there goes
