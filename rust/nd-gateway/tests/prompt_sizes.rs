@@ -371,7 +371,8 @@ const CEIL_CHAT: usize = 200;
 const CEIL_CREATE: usize = 600;
 const CEIL_PASTE: usize = 550;
 const CEIL_RU: usize = 640;
-const CEIL_AGENT: usize = 1200;
+// includes the grounding rules of policy.rs (source classes and the run's intent, about 70 tokens)
+const CEIL_AGENT: usize = 1300;
 const CEIL_AGENT_SMALL: usize = 600;
 const CEIL_BATCH: usize = 900;
 const CEIL_OUTLINE: usize = 350;

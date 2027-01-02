@@ -77,7 +77,7 @@ async fn a_goal_about_the_world_is_held_to_its_sources_whatever_creativity_says(
     let r = rig("policy_facts", vec![finish("The harbour is ruled by a council of nine.")]).await;
     let job = r.run(json!({"goal": "Who rules the harbour?", "creativity": "wild", "think": "off"})).await;
     let sys = system(&r.last());
-    assert!(sys.contains("GROUNDING:") && sys.contains("state as fact only what a source says"), "{sys}");
+    assert!(sys.contains("GROUNDING:") && sys.contains("State as fact only what a source says"), "{sys}");
     assert!(!sys.contains("go wild"), "a factual run is not told to invent");
     assert_eq!(job["result"]["options"], json!({"intent": "facts", "creativity": "wild", "think": "off"}), "{job}");
     // the report read nothing, and says so
@@ -90,8 +90,8 @@ async fn a_goal_that_makes_something_follows_the_lore_setting_and_is_not_forbidd
     let job = r.run(json!({"goal": "Create a smuggler for the docks", "creativity": "wild", "think": "off"})).await;
     let sent = r.last();
     let sys = system(&sent);
-    assert!(sys.contains("go wild") && sys.contains("What you invent is new material"), "{sys}");
-    assert!(!sys.contains("state as fact only what a source says"));
+    assert!(sys.contains("go wild") && sys.contains("What you invent is new"), "{sys}");
+    assert!(!sys.contains("State as fact only what a source says"));
     assert!(sent["temperature"].as_f64().unwrap() > 0.7, "the creativity nudge: {sent}");
     assert_eq!(job["result"]["options"]["intent"], "create", "{job}");
     assert!(job["result"].get("evidence_check").is_none(), "{job}");
@@ -107,7 +107,7 @@ async fn what_the_request_leaves_out_is_the_projects_saved_choice_and_the_reques
     assert_eq!(job["result"]["options"]["creativity"], "lore", "{job}");
     // "the world as it is" holds a goal worded like creation to the sources
     let job = r.run(json!({"goal": "Make a list of the factions", "intent": "facts", "think": "off"})).await;
-    assert!(system(&r.last()).contains("state as fact only what a source says"));
+    assert!(system(&r.last()).contains("State as fact only what a source says"));
     assert_eq!(job["result"]["options"]["intent"], "facts", "{job}");
 }
 

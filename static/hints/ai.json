@@ -135,7 +135,7 @@
         {"title": {"en": "Sources and Agent", "ru": "Источники и агент"}, "items": [
           {"en": "Sources chooses what the AI may read; pin or add items and retrieve evidence.", "ru": "«Sources» — что ИИ может читать; закрепляйте и добавляйте источники."},
           {"en": "Agent follows a goal and stages drafts for you to review.", "ru": "«Agent» выполняет цель и готовит черновики на проверку."},
-          {"en": "“Goal is about” decides the rules: the world as it is (only what sources say) or making new material (as free as Creativity allows).", "ru": "«О чём цель» задаёт правила: о мире как есть (только по источникам) или создание нового (настолько свободно, насколько позволяет «Творчество»)."},
+          {"en": "“Goal is about”: the world as it is sticks to your sources; new material follows Creativity.", "ru": "«О чём цель»: о мире как есть — только по источникам; новое — по настройке «Творчество»."},
           {"warn": true, "en": "Auto-apply writes drafts into the world at once; undo stays available.", "ru": "«Auto-apply» сразу пишет черновики в мир; отмена доступна."}
         ]},
         {"title": {"en": "Plan, drafts, reports and audit", "ru": "План, черновики, отчёты и аудит"}, "items": [

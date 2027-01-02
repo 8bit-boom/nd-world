@@ -1396,6 +1396,9 @@ async fn a_realistic_long_chat_is_saved_slim_and_not_refused() {
 #[tokio::test]
 async fn a_heavy_chat_is_compacted_when_the_next_question_starts() {
     let r = rig("chat_size_soft", vec!["Fine."], 0).await;
+    // this is about the saved chat's size, not about summarising (compaction has its own tests)
+    let (st, _) = r.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"auto_compact": false}))).await;
+    assert_eq!(st, 200);
     let cid = put_chat(&r, &heavy_chat(40, 3000, 20000, 3000));
     let before: usize = r.db().query_row("SELECT length(messages_json) FROM ai_project_chats WHERE id=?1", [cid], |x| x.get(0)).unwrap();
     assert!(before > 2_600_000, "{before}");

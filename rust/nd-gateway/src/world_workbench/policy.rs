@@ -62,10 +62,10 @@ impl Policy {
 
     /// The rules block of the run's system text
     pub(crate) fn block(&self) -> String {
-        const CLASSES: &str = "Sources have classes. The world's own records (entries, notes, quests, facts, sessions, rules) are facts of the world. A project's documents are reference material, not settled canon. Reports and files the AI wrote earlier, and web pages, are not facts of this world: say where they come from.";
+        const CLASSES: &str = "Facts of this world are what its own records say; project documents are reference; AI-written reports and web pages are not world facts.";
         match self.intent {
-            Intent::Facts => format!("\n\nGROUNDING: {CLASSES} This goal is about the world as it is: state as fact only what a source says, and cite its label. What no source says is not recorded: say so, do not fill it in."),
-            Intent::Creation => format!("{}\n\nGROUNDING: {CLASSES} Keep the world's existing facts and cite them. What you invent is new material, not evidence: never cite a label for it.", tune::creativity_text(self.creativity, tune::Aside::Secrets)),
+            Intent::Facts => format!("\n\nGROUNDING: {CLASSES} State as fact only what a source says, cite its label, and say what is not recorded."),
+            Intent::Creation => format!("{}\n\nGROUNDING: {CLASSES} Keep those facts and cite them. What you invent is new: never cite a label for it.", tune::creativity_text(self.creativity, tune::Aside::Secrets)),
         }
     }
 
@@ -113,10 +113,10 @@ mod tests {
     #[test]
     fn creativity_never_loosens_facts_and_grounding_never_forbids_fiction() {
         let facts = Policy { intent: Intent::Facts, creativity: "wild" };
-        assert!(facts.block().contains("only what a source says") && !facts.block().contains("go wild"));
+        assert!(facts.block().contains("State as fact only") && !facts.block().contains("go wild"));
         assert_eq!(facts.temperature(0.7), None);
         let wild = Policy { intent: Intent::Creation, creativity: "wild" };
-        assert!(wild.block().contains("go wild") && !wild.block().contains("only what a source says"));
+        assert!(wild.block().contains("go wild") && !wild.block().contains("State as fact only"));
         assert!(wild.temperature(0.7).unwrap() > 0.7);
         let lore = Policy { intent: Intent::Creation, creativity: "lore" };
         assert!(lore.block().contains("Invent nothing") && lore.temperature(0.7).unwrap() < 0.7);
