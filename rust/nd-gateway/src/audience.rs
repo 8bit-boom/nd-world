@@ -89,6 +89,37 @@ pub fn of(is_gm: bool, user_id: i64) -> Viewer {
     }
 }
 
+/// What to store when `viewer`, whose edit form held the filtered copy of `old`, saves `sent`. An untouched field keeps `old` byte for byte.
+/// An edited one gets the hidden blocks back: each empty `[redacted]` pair the form held is the original passage again (in order; one that was
+/// deleted goes to the end), and `[gmonly]` / `[for=]` / `[reveal=]` blocks are added at the end.
+pub fn keep_unshown(old: &str, sent: &str, viewer: Viewer) -> String {
+    if viewer.is_gm() {
+        return sent.to_string();
+    }
+    let plain = |s: &str| s.replace("\r\n", "\n").trim().to_string();
+    if text_for(old, viewer).is_some_and(|shown| plain(&shown) == plain(sent)) {
+        return old.to_string();
+    }
+    static REDACTED: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let redacted = REDACTED.get_or_init(|| regex::Regex::new(r"(?si)\[redacted\].*?\[/redacted\]").expect("a fixed pattern"));
+    // blocks already inside a hidden block come back with that block
+    let outside = crate::world_workbench::drafts::hidden_blocks().replace_all(old, "");
+    let mut passages = redacted.find_iter(&outside).map(|m| m.as_str()).filter(|m| m.len() > "[redacted][/redacted]".len());
+    let mut text = String::new();
+    let mut rest = sent;
+    while let Some(at) = rest.find("[redacted][/redacted]") {
+        let Some(passage) = passages.next() else { break };
+        text.push_str(&rest[..at]);
+        text.push_str(passage);
+        rest = &rest[at + "[redacted][/redacted]".len()..];
+    }
+    text.push_str(rest);
+    for passage in passages {
+        text = format!("{}\n\n{passage}", text.trim_end());
+    }
+    crate::world_workbench::drafts::keep_hidden(old, &text).0
+}
+
 /// [`text_for`] on the named columns of a database row. A text that cannot be filtered safely is emptied, never passed through.
 pub fn clean_row(row: &mut Map<String, Value>, viewer: Viewer, columns: &[&str]) {
     if viewer.is_gm() {

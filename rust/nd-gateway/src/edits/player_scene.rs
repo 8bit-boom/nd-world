@@ -31,6 +31,13 @@ pub fn player_scene(db: &Connection, sc: &Map<String, Value>, viewer: Option<(i6
     if elements.iter().any(|el| el.as_object().is_some_and(|o| o.get("type").is_some_and(|t| t.is_array() || t.is_object()))) {
         return None;
     }
+    // words inside a label or a note follow the same rules as entry text; the GM's own preview keeps them, the TV is the table's
+    let audience = match viewer {
+        Some((_, true)) => crate::audience::Viewer::Gm,
+        Some((uid, false)) => crate::audience::Viewer::Player(uid),
+        None => crate::audience::Viewer::Table,
+    };
+    let visible: Vec<Value> = visible.iter().map(|el| crate::audience::value_text_for(el, audience)).collect();
     // fog_payload
     let fog = clean_fog(sc_load(sc, "fog_json", false)?.as_object()?)?;
     let strict = fog["enabled"] == json!(true) && fog["strict"] == json!(true);

@@ -1629,7 +1629,9 @@ pub(crate) fn queue_whisper_to_gm(db: &Connection, world_id: i64, from_user_id: 
         params![world_id, group, operation_id, from_user_id, nd_render::py_dumps(&payload), hash, now_stamp(), now_stamp()],
     ).ok()?;
     let id = db.last_insert_rowid();
-    insert_audience(db, world_id, id, from_user_id, "sender", true)?;
+    // the words are the script writer's, for the GM: the player whose action sent them sees that it went, not what it says
+    let sender_reads = actor_is_gm(db, from_user_id);
+    insert_audience(db, world_id, id, from_user_id, "sender", sender_reads)?;
     for gm_id in gm_user_ids(db, world_id) {
         if gm_id != from_user_id {
             insert_audience(db, world_id, id, gm_id, "gm", true)?;

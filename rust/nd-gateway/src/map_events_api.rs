@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::audience::{self, Viewer};
 use crate::config::Config;
 use crate::direct_interactions as di;
 use crate::map_events as ev;
@@ -289,8 +290,40 @@ fn rolling(rng: &mut impl Rng) -> impl FnMut(&str) -> Option<i64> + '_ {
     move |notation| writes::roll(notation, rng).map(|r| r.total)
 }
 
-fn node_json(stop: &ev::Stop, notes: &[String], seq: i64, session: Option<&str>) -> Value {
-    let mut out = serde_json::to_value(stop).unwrap_or(json!({}));
+/// A script's words as `viewer` may read them: `[gmonly]`, `[for=]`, `[reveal=]` and `[redacted]` parts removed (a text that cannot be filtered
+/// safely is emptied).
+fn said(text: &str, viewer: Viewer) -> String {
+    audience::text_for(text, viewer).unwrap_or_default().trim().to_string()
+}
+
+/// The step a player is shown. An option whose whole label is hidden from them is left out (their numbers stay the script's); a line with nothing
+/// left to show reads "…".
+fn stop_for(stop: &ev::Stop, viewer: Viewer) -> ev::Stop {
+    if viewer.is_gm() {
+        return stop.clone();
+    }
+    let shown = |t: &str| {
+        let s = said(t, viewer);
+        if s.is_empty() && !t.trim().is_empty() { "…".to_string() } else { s }
+    };
+    let opt = |t: &Option<String>| t.as_deref().map(|t| said(t, viewer)).filter(|s| !s.is_empty());
+    match stop {
+        ev::Stop::Say { who, text } => ev::Stop::Say { who: opt(who), text: shown(text) },
+        ev::Stop::Choice { prompt, options } => {
+            let mut left: Vec<ev::ChoiceView> = options.iter().map(|o| ev::ChoiceView { index: o.index, label: said(&o.label, viewer) })
+                .filter(|o| !o.label.is_empty()).collect();
+            if left.is_empty() {
+                left = options.iter().map(|o| ev::ChoiceView { index: o.index, label: "…".into() }).collect();
+            }
+            ev::Stop::Choice { prompt: opt(prompt), options: left }
+        }
+        ev::Stop::End => ev::Stop::End,
+    }
+}
+
+fn node_json(stop: &ev::Stop, notes: &[String], seq: i64, session: Option<&str>, viewer: Viewer) -> Value {
+    let mut out = serde_json::to_value(stop_for(stop, viewer)).unwrap_or(json!({}));
+    let notes: Vec<String> = notes.iter().map(|n| if viewer.is_gm() { n.clone() } else { said(n, viewer) }).filter(|n| !n.is_empty()).collect();
     if let Some(o) = out.as_object_mut() {
         o.insert("ok".into(), json!(true));
         o.insert("notes".into(), json!(notes));
@@ -378,9 +411,11 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
                         ev::Cond::Has { .. } | ev::Cond::Money { .. } => true,
                         other => ev::cond_holds(other, &flags, &[], &[]),
                     }));
+                    let label = el.get("label").and_then(Value::as_str).unwrap_or("");
+                    let label = audience::text_for(label, audience::of(gm, actor.user_id)).unwrap_or_default();
                     targets.push(json!({
                         "element_id": element_id, "trigger": trigger, "available": available,
-                        "label": el.get("label").and_then(Value::as_str).unwrap_or(""),
+                        "label": label,
                         "x": el.get("x"), "y": el.get("y"),
                     }));
                 }
@@ -527,7 +562,8 @@ fn begin(db: &Connection, scene: &Scene, actor: &writes::Actor, element_id: &str
         Err(_) => return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the result"),
     };
     let session = format!("s{:032x}", rand::thread_rng().gen::<u128>());
-    let mut answer = node_json(&stop, &notes, 1, if matches!(stop, ev::Stop::End) { None } else { Some(&session) });
+    let viewer = audience::of(di::actor_is_gm(&tx, actor.user_id), actor.user_id);
+    let mut answer = node_json(&stop, &notes, 1, if matches!(stop, ev::Stop::End) { None } else { Some(&session) }, viewer);
     if let (Some(t), Some(o)) = (transition, answer.as_object_mut()) {
         o.insert("transition".into(), t);
     }
@@ -951,13 +987,13 @@ fn advance(db: &Connection, scene: &Scene, actor: &writes::Actor, gm: bool, sess
     let Some(event) = load_event(&tx, scene.id, &element_id) else {
         let _ = tx.execute("DELETE FROM main.map_event_sessions WHERE id = ?1", [session_id]);
         let _ = tx.commit();
-        return reply(StatusCode::OK, &node_json(&ev::Stop::End, &["The scene changed.".to_string()], seq + 1, None));
+        return reply(StatusCode::OK, &node_json(&ev::Stop::End, &["The scene changed.".to_string()], seq + 1, None, Viewer::Gm));
     };
     let ops = event.program.pages.get(page as usize).map(|p| p.ops.as_slice());
     let Some(ops) = ops.filter(|_| event.revision == revision) else {
         let _ = tx.execute("DELETE FROM main.map_event_sessions WHERE id = ?1", [session_id]);
         let _ = tx.commit();
-        return reply(StatusCode::OK, &node_json(&ev::Stop::End, &["The scene changed.".to_string()], seq + 1, None));
+        return reply(StatusCode::OK, &node_json(&ev::Stop::End, &["The scene changed.".to_string()], seq + 1, None, Viewer::Gm));
     };
     let character = match character_id {
         Some(cid) => match character_equipment(&tx, actor.world_id, cid) {
@@ -988,7 +1024,7 @@ fn advance(db: &Connection, scene: &Scene, actor: &writes::Actor, gm: bool, sess
         Err(_) => return detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the result"),
     };
     let ended = matches!(stop, ev::Stop::End);
-    let mut answer = node_json(&stop, &notes, seq + 1, if ended { None } else { Some(session_id) });
+    let mut answer = node_json(&stop, &notes, seq + 1, if ended { None } else { Some(session_id) }, audience::of(gm, actor.user_id));
     if let (Some(t), Some(o)) = (transition, answer.as_object_mut()) {
         o.insert("transition".into(), t);
     }

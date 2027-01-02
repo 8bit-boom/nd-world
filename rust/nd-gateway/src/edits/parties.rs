@@ -65,7 +65,7 @@ pub(super) fn party_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         if level != "member" || c.p.is_gm {
             return new;
         }
-        crate::world_workbench::drafts::keep_hidden(p.get(k).and_then(Value::as_str).unwrap_or(""), &new).0
+        crate::audience::keep_unshown(p.get(k).and_then(Value::as_str).unwrap_or(""), &new, crate::audience::Viewer::Player(c.p.user_id))
     };
     let mut cols: Vec<(&str, Sql)> = vec![("notes", s(&kept("notes"))), ("goals", s(&kept("goals")))];
     match level {

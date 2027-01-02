@@ -52,7 +52,7 @@ pub(super) fn quest_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         Err(r) => return Some(r),
     };
     let old_title = q.get("title")?.as_str()?.to_string();
-    let title = field_or(&f, "title", &old_title, &old_title);
+    let mut title = field_or(&f, "title", &old_title, &old_title);
     let parent = match f.get("parent_id") {
         None | Some("") => None,
         Some(v) => Some(py_int(v)?).filter(|p| *p != id),
@@ -67,8 +67,10 @@ pub(super) fn quest_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         links = keep_unseen_links(c, q.get("world_id")?.as_i64()?, q.get("linked_entities_json"), &links);
         if !c.is_assistant() {
             let old = |k: &str| q.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-            summary = crate::world_workbench::drafts::keep_hidden(&old("summary"), &summary).0;
-            body = crate::world_workbench::drafts::keep_hidden(&old("body"), &body).0;
+            let viewer = crate::audience::Viewer::Player(c.p.user_id);
+            title = crate::audience::keep_unshown(&old_title, &title, viewer);
+            summary = crate::audience::keep_unshown(&old("summary"), &summary, viewer);
+            body = crate::audience::keep_unshown(&old("body"), &body, viewer);
         }
     }
     orm::update(

@@ -189,6 +189,10 @@ pub(super) fn stale_scene_payload(c: &Ctx, sc: &Map<String, Value>, combat: Opti
                 Some(None) => elements = json!(public_elements),
                 None => elements = json!([]),
             }
+            // a player's words follow the entry rules (an assistant edits the map, and may save these back)
+            if !c.is_assistant() {
+                elements = crate::audience::value_text_for(&elements, crate::audience::Viewer::Player(c.p.user_id));
+            }
         }
         if let Value::Array(list) = &walls {
             let public_walls: Vec<Value> = list.iter().filter_map(|wall| {
@@ -2828,7 +2832,13 @@ pub(super) fn sc_patch_token(c: &mut Ctx, key: &str) -> Option<Response<Body>> {
     if let Some(sent) = combat_rev {
         if let Some(ref combat) = cs {
             if sent != combat.get("rev").and_then(|v| v.as_i64()).unwrap_or(0) {
-                return stale_scene_response(&sc, Some(combat), "This encounter changed while you were editing it.");
+                // the whole map and every combatant only for who edits it: a player gets what they can already see
+                if c.p.is_gm || c.is_assistant() {
+                    return stale_scene_response(&sc, Some(combat), "This encounter changed while you were editing it.");
+                }
+                let mut current = stale_scene_payload(c, &sc, Some(combat));
+                current.insert("detail".into(), json!("This encounter changed while you were editing it."));
+                return Some(stale_conflict_response(&current));
             }
         }
     }

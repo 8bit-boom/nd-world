@@ -1649,6 +1649,10 @@ pub fn combat_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
 /// ownership (a player edits only the tables they made)
 pub(crate) fn can_edit_table_row(db: &rusqlite::Connection, p: &crate::layout::PageCtx, t: &serde_json::Map<String, serde_json::Value>) -> Option<bool> {
     let is_assistant = p.role.as_deref() == Some("assistant");
+    // a player's edit form would show, and save back, the whole table: one that holds words not meant for them is the GM's to edit
+    if !p.is_gm && !is_assistant && holds_unseen_text(t, crate::audience::of(false, p.user_id)) {
+        return Some(false);
+    }
     Some(match t.get("world_id").and_then(|v| v.as_i64()) {
         None => p.is_gm || is_assistant,
         Some(tw) => {
@@ -1665,6 +1669,14 @@ pub(crate) fn can_edit_table_row(db: &rusqlite::Connection, p: &crate::layout::P
             edit && (p.is_gm || is_assistant || t.get("created_by_user_id").and_then(|v| v.as_i64()) == Some(p.user_id))
         }
     })
+}
+
+/// Whether a random table has text `viewer` would not be shown as written.
+fn holds_unseen_text(t: &serde_json::Map<String, serde_json::Value>, viewer: crate::audience::Viewer) -> bool {
+    use serde_json::Value;
+    let changed = |v: &Value| crate::audience::value_text_for(v, viewer) != *v;
+    ["name", "category", "description"].iter().any(|k| t.get(*k).is_some_and(changed))
+        || t.get("entries_json").and_then(Value::as_str).is_some_and(|raw| serde_json::from_str::<Value>(raw).map_or(raw.contains('['), |v| changed(&v)))
 }
 
 /// `_party_visible_member_count`: characters plus companions, a non-GM counting only companions they may see (once each)

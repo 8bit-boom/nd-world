@@ -38,3 +38,8 @@ All of it is worked out on the server (`rust/nd-gateway/src/table_view.rs`):
 `worlds.table_views_json` holds `{"<kind>": settings}`; `POST /api/table-settings/{kind}/save` with `{"settings": {...}}` (or `null` to reset) writes it,
 GM only. It is a column of the world's row, so whole-server and per-world backups and restores carry it. The world JSON export carries it as
 `world.table_views`, and importing that file replaces the settings of the kinds it names. Archive bundles (.zip) do not carry it.
+
+## Random tables a player made
+
+A player edits and deletes their own random table. Once it holds text they may not see (a `[gmonly]` or `[for=]` part the GM added), only the GM
+and assistants can: the player's edit form would show the whole table and save it back.

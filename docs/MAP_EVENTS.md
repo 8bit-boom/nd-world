@@ -97,6 +97,13 @@ an id that clashes with one, and removes a pin and its event when you delete the
 in the studio and sync again; an event you edit in the nd-world editor is replaced by the studio's version on the next sync.
 `POST /api/cartographer/events-sync` (GM) is the route behind both buttons.
 
+## Hidden parts of the words
+
+Everything a run sends to anyone but the GM follows the entry rules: `[gmonly]`, `[for=ID]`, `[reveal=DATE]` and `[redacted]` parts are
+removed from speakers, lines, choice prompts, option labels, notes and element labels (also on the players' map and the TV). An option whose
+whole label is hidden from a player is not offered to them; a line with nothing left reads "…". The text of `tell_gm` reaches the GM only: the
+player's own list of private messages shows that one was sent, not its words.
+
 ## Triggers
 
 Each event starts **when a player clicks the gold !** (the default) or **when a player walks up** (a secret trigger,

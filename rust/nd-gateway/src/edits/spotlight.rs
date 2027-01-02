@@ -27,7 +27,10 @@ pub(super) fn spotlight_send(c: &mut Ctx, _: &[i64]) -> Option<Response<Body>> {
     let Some((url, name)) = crate::gallery::resolve_sendable_image(&c.db, wid, &url, &entries)? else {
         return Some(crate::ai_more::detail(StatusCode::NOT_FOUND, "Image not found"));
     };
-    let known = take_chars(&name, 256);
+    // a picture known only by the name of an entry the players cannot see goes without a caption
+    let hidden = c.db.query_row("SELECT 1 FROM entities WHERE world_id = ?1 AND COALESCE(visible_to_players, 0) = 0 AND ?2 IN (name, name || ' (media)', name || ' (note)') LIMIT 1",
+        rusqlite::params![wid, name], |_| Ok(())).is_ok();
+    let known = if hidden { String::new() } else { take_chars(&name, 256) };
     // what the GM typed to go with the picture is what the players read under it; else the name the gallery knows it by
     let typed = match b.get("label") {
         None | Some(Value::Null) => String::new(),
