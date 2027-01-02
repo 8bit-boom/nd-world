@@ -160,3 +160,33 @@ Use a restored copy of a world, never the live one.
 | F3 | Russian entry with no language chosen: the new text is Russian, names unchanged | | | |
 | F4 | Name fix: the new summary names the entry and keeps its meaning | | | |
 | F5 | "Write it now" with a person not yet in the world: the name is offered under Connections | | | |
+
+## Finishing plan (sources, player evidence, remembered choices, agent rules, compaction, audits, investigation, session start)
+
+Everything here was built against a scripted fake Studio and a headless browser. **None of it has been seen with a real model or on a real phone.** Restored copy
+only. Run each row on the desktop browser **and** on a phone (same server, the phone's own browser), with the model you normally use and, if you can, a small one.
+
+Before you start: restore a backup into a new data folder, start the server on it, point it at Studio, make a project, include a handful of entries you know well
+(at least one GM-only, one with a `[gmonly]` block, one a player may see), and sign in a second browser as a player.
+
+Do not weaken a permission or grounding test to make a row pass. Write each model-specific failure down as its own follow-up.
+
+| # | Do this | Look for | Desktop | Phone |
+|---|---------|----------|---|---|
+| R1 | Chat: ask about two of your entries | Answer cites `[S…]`/`[E…]`; the source list under it names only what was read, with working links; no warning on a supported answer | | |
+| R2 | Chat: ask something your world does not say | It says so, or the warning line appears; no invented citation | | |
+| R3 | As the player, ask the Chronicler about the GM-only entry and the hidden block | Nothing of either, in the answer or in its numbered sources | | |
+| R4 | Set Think, options and "Goal is about", reload, ask again without touching them | "Used: …" shows your saved choices; Web stays off | | |
+| R5 | Agent tab: a goal about the world, then a goal that makes something new | The first reports only what sources say and warns otherwise; the second invents as far as Creativity allows; drafts are staged, GM-only, not applied | | |
+| R6 | Open deep investigation with a goal that needs 4 or more lookups | Steps appear live; the report cites; the sources-read list matches the steps; nothing ran before **Start** | | |
+| R7 | Same page: a goal that forces a choice, so the model asks | The card is readable and answerable; the run goes on from your answer | | |
+| R8 | Same page: cancel one run; restart the server during another, then **Continue** | Cancel stops the model; the continued run repeats no draft | | |
+| R9 | Long chat past the compaction threshold | Summary keeps the latest request and unfinished items; **Undo last compaction** restores; the next answer still knows earlier facts | | |
+| R10 | Interrupt a chat answer (restart the server), reopen, **Resume saved answer** | Partial text kept, one continuation, no duplicate | | |
+| R11 | Audit tab: **Check for problems now** without the model | No request reaches Studio; findings are true; links open; dismiss stays dismissed | | |
+| R12 | Same with **Also let the model read**; **Pause**, then **Continue** in Plan & Jobs | Progress is kept; model findings are marked as such and quote real text (count the false ones: ___) | | |
+| R13 | Scheduled audit: mode Run audit, model ticked, shortest interval (1 h); leave the server running | One run per interval, findings added, no second report when nothing is new | | |
+| R14 | Make a session plan confirmed for now; turn on **Also start when a game session is on**; open the Workbench on both devices | Starts once, not twice; nothing starts from a player's pages | | |
+| R15 | Switch the language to one you read and repeat R6 and R11 | New buttons and messages are translated and read naturally (finding titles from the rules stay English) | | |
+
+Record for each failure: model and quantisation, Think level, window, device, the exact prompt and what happened. Time for R12 (pieces × seconds): ______ .

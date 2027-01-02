@@ -166,13 +166,16 @@ list is dominated by invalid/test-only probes and the explicit exceptions above,
 - [x] Structured project instructions (role, goal, scope and write policy) in the AI Chat project editor.
 - [x] Staged entity/quest/fact creates and updates, operation-id replay, apply/undo and field-drift conflict checks.
 - [x] Playbook jobs, cancellation/restart, image and media artifacts, and verified video-job status polling.
-- [ ] Player-facing evidence/rAG integration, full source-ledger citations, scheduled audits and a separate browser-deep Workbench shell remain for later phases.
+- [x] Player evidence and source-ledger citations (see "World Workbench plan" above).
+- [x] Plan 6, scheduled audits (docs/WORKBENCH_TOOLS.md "Audit findings"): rule checks write findings the GM dismisses or resolves, with links; a job with pause, continue and cancel; the model reads only when ticked. Audits change nothing in the world. Choices: a run stopped by a restart waits for **Continue**; the model's reading is the quick one (first 12 pieces); "unsupported claim" and "stale fact" are fixed rules, not judgements. Tests: `tests/workbench_findings.rs`, `wb_findings.test.js`. Not tried with a real model or phone.
+- [x] Plan 7, deep investigation page `/workbench/investigate` (GM only): the agent run step by step with its question card, report, drafts and source ledger. Also fixed: agent-job questions had no card anywhere, and entries an agent read by id shared one source id without a link. Tests: `tests/workbench_investigate.rs`, `wb_investigate.test.js`. Not tried with a real model or phone.
 - [x] Bounded Workbench tool registry metadata, opt-in all-source refresh and player-visible visibility-directive audit findings.
 - [x] Approval-gated agent plans, bounded plan execution with no silent writes, and purpose-specific playbook artifacts.
 - [x] MCP stage-world-change/stage-media-artifact tools reuse the same project tables and operation-id replay rules.
 - [x] Persisted opt-in source-refresh/audit schedules and mobile Workbench schedule controls.
 - [x] Plan audit: project evidence, staged writes, playbooks, MCP staging, media artifacts, cross-page entry points and mobile controls implemented.
-- [ ] Live schedule startup activation remains permission-gated.
+- [x] Plan 8, start at session time (off unless turned on per project): the GM opening the Workbench during a confirmed session (or picking one) starts the saved refresh or audit once; no background or player trigger. Tests: `tests/workbench_live_start.rs`, `wb_live.test.js`. Not tried on a real phone.
+- [ ] Plan 9, owner: real-model checks of plans 1 to 8 (`WORKBENCH_REAL_MODEL_CHECKLIST.md`, "Finishing plan").
 - [x] GM player-evidence preview strips player-hidden lore and directives before citation.
 - [x] Approved plan execution gathers evidence and audits in parallel in the browser and saves a cited artifact.
 - [x] Video generation remains gated until `UNSLOTH_VIDEO_CONTRACT=verified`; existing Studio image/video job execution is covered separately.
