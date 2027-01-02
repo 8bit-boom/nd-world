@@ -32,7 +32,7 @@ Two derived forms (`rust/nd-render/src/plain.rs`, mirrored for the page in `stat
 ## Feature: text styles and effects
 
 **The Text styles tool** (`static/js/nd-text-styles.js`): the `𝔄 Text styles` button under names, summaries and Markdown fields of the editors, and on its own
-page `/text-styles` (menu entry, any signed-in person). It works on the selection (or the whole field), shows a live preview, applies with undo, and copies.
+page `/text-styles` (menu entry, any signed-in person). It works on the selection (or the whole field), shows a live preview, applies (an Undo button then sits by the field until it is typed in again), and copies.
 
 * **Presets**, each with a strength slider and re-roll:
 

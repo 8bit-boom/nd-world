@@ -212,6 +212,24 @@
   const own = (e) => { e.setAttribute("data-i18n-skip", ""); return e; };
   const FX = ["glitch", "whisper", "flicker", "bleed", "runic", "redacted", "static", "holo", "fae", "eldritch", "spill"];
 
+  // The dialog closes on Apply, so the way back sits by the field, until the field is typed in again.
+  function offerUndo(field, before, after) {
+    const old = field.ndUndo;
+    if (old) old();
+    const btn = el("button", { type: "button", class: "nd-ts-button nd-ts-undo", text: "↶ Undo" });
+    const drop = () => { btn.remove(); field.removeEventListener("input", typed); field.ndUndo = null; };
+    const typed = () => { if (field.value !== after) drop(); };
+    btn.addEventListener("click", () => {
+      drop();
+      field.value = before;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.focus();
+    });
+    field.addEventListener("input", typed);
+    field.ndUndo = drop;
+    (field.closest(".form-group") || field.parentNode).appendChild(btn);
+  }
+
   // field: the input or textarea the tool writes into (null: standalone); host: where to build it in the page (null: a dialog)
   function open(field, host) {
     const markdown = !!field && (field.tagName === "TEXTAREA" || field.name === "summary");
@@ -220,7 +238,7 @@
     // the selection, else the whole field
     const from = field && end > start ? start : 0, to = field ? (end > start ? end : field.value.length) : 0;
     const selected = field ? field.value.slice(from, to) : "";
-    let seed = 1 + Math.floor(Math.random() * 1e9), tab = "Presets", chosen = "eldritch", style = "Fraktur", script = "Runes", undo = null;
+    let seed = 1 + Math.floor(Math.random() * 1e9), tab = "Presets", chosen = "eldritch", style = "Fraktur", script = "Runes";
 
     const input = own(el("textarea", { class: "nd-ts-in", rows: "3", "aria-label": "Your text", placeholder: "Type or paste text here" }));
     input.value = selected;
@@ -266,13 +284,13 @@
 
     function write(text) {
       if (!field) return;
-      undo = field.value;
+      const before = field.value;
       field.focus();
       field.setSelectionRange(from, to);
       // the browser's own undo keeps working where this is accepted
-      if (!document.execCommand("insertText", false, text) || field.value === undo) field.setRangeText(text, from, to, "select");
+      if (!document.execCommand("insertText", false, text) || field.value === before) field.setRangeText(text, from, to, "select");
       field.dispatchEvent(new Event("input", { bubbles: true }));
-      undoBtn.hidden = false;
+      offerUndo(field, before, field.value);
     }
     function apply() {
       let text = output.value;
@@ -290,11 +308,6 @@
       note.textContent = known != null ? "Your original text is back." : "Marks, styled letters and effect tags removed. Swapped letters and symbols stay.";
     }
 
-    const undoBtn = el("button", { type: "button", class: "nd-ts-btn", text: "↶ Undo", onclick: () => {
-      if (!field || undo == null) return;
-      field.value = undo; field.dispatchEvent(new Event("input", { bubbles: true })); undoBtn.hidden = true;
-    } });
-    undoBtn.hidden = true;
     const copy = el("button", { type: "button", class: "nd-ts-btn", text: "📋 Copy", onclick: () => {
       remember(output.value, input.value);
       const done = () => { note.textContent = "Copied. Letters and marks travel anywhere; effects show only inside nd-world."; };
@@ -365,7 +378,7 @@
     const tabs = el("div", { class: "nd-ts-tabs", role: "tablist" }, ...names.map((n) => el("button", { type: "button", role: "tab", "data-tab": n, text: n, onclick: () => { tab = n; draw(); } })));
     const actions = el("div", { class: "nd-ts-row nd-ts-actions" },
       field ? el("button", { type: "button", class: "nd-ts-btn primary", text: "Apply", onclick: apply }) : null,
-      copy, el("button", { type: "button", class: "nd-ts-btn", text: "Clean up to plain text", onclick: clean }), undoBtn);
+      copy, el("button", { type: "button", class: "nd-ts-btn", text: "Clean up to plain text", onclick: clean }));
     const box = el("div", { class: "nd-ts", role: host ? "region" : "dialog", "aria-modal": host ? false : "true", "aria-label": "Text styles" },
       el("div", { class: "nd-ts-head" }, el("h2", { text: "Text styles" }), host ? null : el("button", { type: "button", class: "nd-ts-btn", "aria-label": "Close", text: "✕", onclick: () => close() })),
       tabs, el("label", {}, el("span", { text: "Your text" }), input), panel,

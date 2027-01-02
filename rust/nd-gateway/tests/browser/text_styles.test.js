@@ -106,6 +106,16 @@ for (const look of [W.LOOKS[0], W.LOOKS[2], W.LOOKS[3]]) {
     assert.ok(box.x >= 0 && box.x + box.width <= look.width + 1, 'fits the screen');
     await tool.getByRole('button', { name: 'Apply', exact: true }).click();
     assert.equal(await body.inputValue(), 'Before. [glitch]' + again + '[/glitch] After.');
+    // undo puts the field back exactly, and applying again works
+    await page.locator('.nd-ts-undo').click();
+    assert.equal(await body.inputValue(), 'Before. ' + SAID + ' After.');
+    assert.equal(await page.locator('.nd-ts-undo').count(), 0);
+    await body.evaluate((e, said) => { const at = e.value.indexOf(said); e.focus(); e.setSelectionRange(at, at + said.length); }, SAID);
+    await button.first().click();
+    await tool.getByRole('button', { name: 'Cyberpunk system glitch' }).click();
+    const second = await tool.locator('.nd-ts-out').inputValue();
+    await tool.getByRole('button', { name: 'Apply', exact: true }).click();
+    assert.equal(await body.inputValue(), 'Before. [glitch]' + second + '[/glitch] After.');
     // open again on what was made: clean up gives the original back exactly
     await body.evaluate((e) => { const a = e.value.indexOf('[glitch]'), b = e.value.indexOf('[/glitch]') + 9; e.focus(); e.setSelectionRange(a, b); });
     await button.first().click();
