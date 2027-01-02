@@ -260,6 +260,19 @@ fn kept(list: &[(&str, bool)]) -> String {
 }
 
 #[tokio::test]
+async fn an_avif_portrait_is_looked_at_like_any_other() {
+    let r = rig("entries_avif", "seeing-entries-27b", Some(true), vec!["One.".into()]).await;
+    let url = r.png("portraits/mara.avif", 64, 48);
+    r.entity(901, 1, "Mara Voss", Some(&url));
+    let (sent, view) = r.read(json!({"primary": [901]})).await;
+    assert_eq!((described(&sent), states(&view)), (1, vec!["looked".to_string()]), "{view}");
+    // without ffmpeg (which the image ships) the file goes as it is
+    if std::process::Command::new("ffmpeg").arg("-version").output().is_ok() {
+        assert_eq!(picture(&sent[0]), Some(("image/png".into(), 64, 48)), "sent in a kind the model reads");
+    }
+}
+
+#[tokio::test]
 async fn a_tagged_portrait_is_looked_at_once_sent_smaller_and_left_as_it_is() {
     let r = rig("entries_portrait", "seeing-entries-27b", Some(true), vec!["One.".into(), "Two.".into(), "Three.".into()]).await;
     let url = r.png("portraits/mara.png", 3000, 1500);

@@ -1,18 +1,44 @@
 name: tests
 
+# The Rust suite, its RAR feature and the Node tests, as independent jobs. On main they run through docker-publish.yml, which publishes the image only when
+# they pass; scripts/cloud-test.ps1 starts them from a PC.
 on:
   push:
-    branches: ["**"]
+    branches-ignore: [main]
     paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
     paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Browser-side logic (Node tests)
+        run: node --test rust/nd-gateway/tests/*.js
+
+  # what a feature branch needs; main, pull requests and manual runs always need everything (scripts/ci-scope.sh)
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.scope.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: scope
+        run: sh scripts/ci-scope.sh "$GITHUB_EVENT_NAME" "$GITHUB_REF" >> "$GITHUB_OUTPUT"
+
+  # cargo-nextest was tried here (2027-01): the same 1970 tests, no faster (37 min against 32) and a timing-sensitive one failed under it
   rust:
+    needs: scope
+    if: needs.scope.outputs.rust == 'true'
     runs-on: ubuntu-latest
     env:
       # one test binary per file in rust/*/tests: with full debug info they fill the runner's disk (the linker then dies with a bus error)
@@ -30,9 +56,30 @@ jobs:
           echo "$RUNNER_TEMP/backup-tools" >> "$GITHUB_PATH"
       - name: Rust tests
         working-directory: rust
-        run: cargo test --locked
+        shell: bash
+        run: |
+          start=$(date +%s)
+          status=0
+          cargo test --locked 2>&1 | tee "$RUNNER_TEMP/rust.log" || status=$?
+          sh ../scripts/ci-report.sh "cargo test --locked" "$start" "$RUNNER_TEMP/rust.log"
+          exit $status
+
+  rar:
+    needs: scope
+    if: needs.scope.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      ND_REQUIRE_BACKUP_TOOLS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: restic and rclone (the pinned, checksum-verified versions of the image)
+        run: |
+          sh docker/fetch-backup-tools.sh "$RUNNER_TEMP/backup-tools"
+          echo "$RUNNER_TEMP/backup-tools" >> "$GITHUB_PATH"
       - name: Rust tests, RAR reading (the feature the image is built with)
         working-directory: rust
         run: cargo test --locked -p nd-gateway --features rar --lib archive_import::rar_read && cargo test --locked -p nd-gateway --features rar --test archive_import_rar --test archive_import
-      - name: Browser-side logic (Node tests)
-        run: node --test rust/nd-gateway/tests/*.js
