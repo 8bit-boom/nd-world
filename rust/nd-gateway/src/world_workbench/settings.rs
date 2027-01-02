@@ -211,10 +211,11 @@ pub(crate) fn remembered(db: &Connection, wid: i64, pid: i64, input: &Map<String
     let run = project_run(db, wid, pid);
     let instructions: Value = db.query_row("SELECT COALESCE(instructions_json,'{}') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get::<_, String>(0))
         .ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-    let keys: [(&str, Option<&Value>); 8] = [
+    // the Web switch is not among them: going on the internet is asked for by the request itself
+    let keys: [(&str, Option<&Value>); 7] = [
         ("think", run.get("think").or_else(|| instructions.get("think").filter(|v| v.as_str().is_some_and(|s| !s.is_empty())))),
         ("preserve", run.get("preserve")), ("deep", run.get("deep")), ("extra_passes", run.get("extra_passes")),
-        ("creativity", composer.get("creativity")), ("paste_format", composer.get("format")), ("length_words", composer.get("length_words")), ("web", composer.get("web")),
+        ("creativity", composer.get("creativity")), ("paste_format", composer.get("format")), ("length_words", composer.get("length_words")),
     ];
     for (key, saved) in keys {
         if out.get(key).is_none_or(Value::is_null) {

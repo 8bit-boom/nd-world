@@ -434,7 +434,7 @@ A button the GM turned on stays on until turned off; the automatic detection of 
 ## Remembered choices
 
 A new answer takes what its request leaves out from the project's saved choices: the Think level and `preserve`, `deep`, `extra_passes`
-(`wb-settings` key `run`), `creativity`, layout, length, `web`, `light`, `ask_first` (key `composer`), then the project's default Think level. What a
-request says is never replaced. A "continue" keeps the continued answer's options; answering questions and resuming keep the stored request. Agent
+(`wb-settings` key `run`), `creativity`, layout, length, `light`, `ask_first` (key `composer`), then the project's default Think level. What a
+request says is never replaced. The Web switch is not filled in: the internet is used only when the request itself asks. A "continue" keeps the continued answer's options; answering questions and resuming keep the stored request. Agent
 runs and audits read `run` too; the Entities tab's prompts now carry the remembered preference lines. The effective options are stored in the turn's
 request and shown under the question ("Used: …"), including the ask mode the server chose (`assume` when ✨ Create answers at once).

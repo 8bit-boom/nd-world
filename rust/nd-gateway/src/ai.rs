@@ -509,7 +509,7 @@ fn plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Option<Pla
     let key: CacheKey = (wid, p.user_id, question.to_lowercase(), model.clone(), think);
     if let Some((at, answer)) = cache().lock().ok()?.get(&key) {
         if at.elapsed() < CACHE_TTL {
-            return Some(Plan::Cached(answer.clone(), SOURCES.lock().ok()?.get(&key).cloned().unwrap_or_else(|| json!([]))));
+            return Some(Plan::Cached(answer.clone(), SOURCES.lock().ok()?.get(&key).map_or_else(|| json!([]), |(_, s)| s.clone())));
         }
     }
     if !p.is_gm {
@@ -558,12 +558,17 @@ fn plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Option<Pla
     }
     let extra = if think { backend.thinking_predict() } else { Map::new() };
     let sources = Value::Array(sources);
-    SOURCES.lock().ok()?.insert(key.clone(), sources.clone());
+    {
+        // kept as long as the answer could be: the model's own time, then the cache's
+        let mut kept = SOURCES.lock().ok()?;
+        kept.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(1800));
+        kept.insert(key.clone(), (Instant::now(), sources.clone()));
+    }
     Some(Plan::Fresh(Job { backend, requested: model, system: lines.join("\n"), messages: vec![json!({"role": "user", "content": question})], think, extra, cache: Some(key), on_done: None, detached: false }, sources))
 }
 
 /// The sources of the cached answers, by the answer's own key
-static SOURCES: std::sync::LazyLock<Mutex<HashMap<CacheKey, Value>>> = std::sync::LazyLock::new(Default::default);
+static SOURCES: std::sync::LazyLock<Mutex<HashMap<CacheKey, (Instant, Value)>>> = std::sync::LazyLock::new(Default::default);
 
 /// What a question was answered from, for the asker: facts `F1..` and entries `S1..`, each with a stable id, a link they may follow and
 /// an excerpt of the text as they may read it. Only the GM is told who else may read a source.

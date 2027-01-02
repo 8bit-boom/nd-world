@@ -180,7 +180,7 @@ struct Req {
 impl Req {
     /// The options a "continue" of this answer keeps, under the names the request uses
     fn choices(&self) -> Map<String, Value> {
-        let v = json!({"think": self.level, "preserve": self.preserve, "deep": self.deep, "extra_passes": self.extra_passes, "web": self.web,
+        let v = json!({"think": self.level, "preserve": self.preserve, "deep": self.deep, "extra_passes": self.extra_passes,
             "creativity": self.creativity, "paste_format": self.paste_format, "length_words": self.length_words, "light": self.light});
         v.as_object().cloned().unwrap_or_default()
     }
