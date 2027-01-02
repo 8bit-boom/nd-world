@@ -218,6 +218,16 @@ html[data-wb-mode="desktop"][data-wb-layout="compact"] #project-chat-editor{marg
   html[data-wb-layout="reader"] .wb-chat-compose.wb-typing>button{display:inline-block}
   html[data-wb-layout="reader"] .wb-chat-compose.wb-typing>#wb-chat-send{flex:1 1 6rem}
   html[data-wb-layout="reader"] #wb-nav{left:0;right:0;width:100%;animation-name:wb-in-up}
+  /* Reader while a question waits in the conversation: only the question. Everything that points at it or is about the answer comes back once it is answered */
+  html[data-wb-layout="reader"][data-wb-at="chat"] .wb-main:has(#wb-chat-log form.wb-ask:not(.wb-ask-done)) :is(#wb-continue,#wb-ask-strip,#wb-chat-note,#wb-modes,#wb-tags){display:none!important}
+  /* read out by a screen reader as before, just not shown: the card says it */
+  html[data-wb-layout="reader"][data-wb-at="chat"] .wb-main:has(#wb-chat-log form.wb-ask:not(.wb-ask-done)) #wb-chat-ask{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  html[data-wb-layout="reader"] .wb-msg:has(form.wb-ask:not(.wb-ask-done))>:is(.wb-msg-meta,.wb-evidence-check,.wb-msg-actions){display:none}
+  html[data-wb-layout="reader"] .wb-ask-opt{flex-wrap:wrap;row-gap:.15rem}
+  html[data-wb-layout="reader"] .wb-ask-desc{flex:1 0 100%;padding-left:1.8rem;line-height:1.45}
+  html[data-wb-layout="reader"] .wb-ask-actions{position:static;background:transparent;flex-wrap:wrap}
+  html[data-wb-layout="reader"] .wb-ask-actions .wb-ask-send{flex:1 0 100%}
+  html[data-wb-layout="reader"] .wb-ask-actions :is(.wb-ask-skip,.wb-ask-dismiss){border-color:transparent;color:var(--text-dim);text-decoration:underline}
   html[data-wb-layout="reader"] #wb-nav .wb-drawer-body{font-size:1.05rem}
 }
 /* Phone layouts where the conversation fills the window have no page end to stand on: the floating buttons take the right of the top line, and scroll away

@@ -128,6 +128,23 @@
     if (root.wbLoadAnswerSettings) root.wbLoadAnswerSettings();
   }
 
+  // Reader shows a new question from its first line, not from the buttons under it: the conversation has just scrolled to its end
+  function readQuestions() {
+    const log = $("wb-chat-log");
+    if (!log || !root.MutationObserver) return;
+    const seen = new WeakSet();
+    new root.MutationObserver(() => {
+      if (mode() !== "phone" || chosen.phone !== "reader") return;
+      const form = [...log.querySelectorAll("form.wb-ask:not(.wb-ask-done)")].pop();
+      if (!form || seen.has(form)) return;
+      seen.add(form);
+      // the opened-up composer folds to its one line unless something is being written in it
+      const compose = $("wb-chat-compose");
+      if (compose && !$("wb-chat-input").value) compose.classList.remove("wb-typing");
+      setTimeout(() => { if (form.isConnected) log.scrollTop += form.getBoundingClientRect().top - log.getBoundingClientRect().top - 8; }, 150);
+    }).observe(log, { childList: true, subtree: true });
+  }
+
   // ── what is switched on ──────────────────────────────────────────────────────────────────────────────────────────
   const pressed = (id) => { const e = $(id); return !!e && e.getAttribute("aria-pressed") === "true"; };
   function modes() {
@@ -297,6 +314,7 @@
   if (root.ResizeObserver && $("wb-chat-log")) new root.ResizeObserver(measure).observe($("wb-chat-log"));
   root.addEventListener("resize", measure);
   if (media.addEventListener) media.addEventListener("change", apply);
+  readQuestions();
   apply();
   // the dictionary, the bottom navigation and the fonts arrive after this script
   document.addEventListener("DOMContentLoaded", () => { apply(); });
