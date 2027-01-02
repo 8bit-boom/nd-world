@@ -73,7 +73,7 @@ const QWEN38_27B_PRESETS: &[Preset] = &[pre("Qwen3.8 27B \u{2014} quality", "UD-
     pre("Qwen3.8 27B \u{2014} pictures", "UD-IQ3_XXS", 10.93, 65_536, true)];
 
 /// Only the `Q2_0` file: the publisher's `PTQ1_0` and `PQ2_0` files need their own llama.cpp fork
-const BONSAI27_PRESETS: &[Preset] = &[pre("Ternary Bonsai 2.5 27B \u{2014} balanced", "Q2_0", 7.67, 65_536, true), pre("Ternary Bonsai 2.5 27B \u{2014} long", "Q2_0", 7.67, 131_072, true)];
+const BONSAI27_PRESETS: &[Preset] = &[pre("Ternary Bonsai 2.5 27B \u{2014} balanced", "Q2_0", 7.67, 65_536, true), pre("Ternary Bonsai 2.5 27B \u{2014} long", "Q2_0", 7.67, 147_456, true)];
 
 /// What a fit estimate for a dense model needs, from the model's own config
 #[derive(Clone, Copy, Debug)]

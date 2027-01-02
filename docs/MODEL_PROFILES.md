@@ -97,7 +97,7 @@ any spill). An older Studio has no such cache. Auto placement may give less cont
 | Qwen3.8 27B, long | UD-IQ3_S | 65,536 | off |
 | Qwen3.8 27B, pictures | UD-IQ3_XXS | 65,536 | on |
 | Ternary Bonsai 2.5 27B, balanced | Q2_0 | 65,536 | on |
-| Ternary Bonsai 2.5 27B, long | Q2_0 | 131,072 | on |
+| Ternary Bonsai 2.5 27B, long | Q2_0 | 147,456 | on |
 
 The estimate is file size + context cache (from the layout; unknown for Inkling and then not counted) + vision part against the card less 2 GB for buffers and the
 display. The 9B and the 3.5 / 3.6 27B have no preset.
