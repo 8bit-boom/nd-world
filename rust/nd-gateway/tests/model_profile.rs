@@ -153,6 +153,16 @@ async fn the_experimental_no_thinking_switch_is_off_by_default_and_kept_by_the_f
 }
 
 #[tokio::test]
+async fn ternary_bonsai_gets_its_profile_and_presets_from_the_route() {
+    let (t, _) = rig("mp_bonsai", json!({})).await;
+    let (st, v) = call(&t, "GET", "/api/ai/unsloth/profile?model=prism-ml%2FTernary-Bonsai-2.5-27B-GGUF%3AQ2_0", None).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!((v["profile"]["id"].as_str(), v["profile"]["effort_levels"].clone()), (Some("ternary-bonsai-2.5-27b"), json!(["medium", "xhigh"])), "{v}");
+    assert_eq!(v["presets"].as_array().unwrap().len(), 2, "{v}");
+    assert_eq!((v["preset"]["gguf_variant"].as_str(), v["preset"]["settings"]["max_seq_length"].as_i64(), v["preset"]["settings"]["speculative_type"].as_str()), (Some("Q2_0"), Some(65_536), Some("off")), "{v}");
+}
+
+#[tokio::test]
 async fn the_qwen_preset_is_a_valid_load_with_an_honest_dense_estimate() {
     let (t, seen) = rig("mp_qwen", json!({})).await;
     let (st, v) = call(&t, "GET", &format!("/api/ai/unsloth/profile?model={QWEN}%3AUD-Q4_K_XL"), None).await;

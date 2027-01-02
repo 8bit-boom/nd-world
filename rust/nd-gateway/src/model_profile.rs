@@ -72,6 +72,9 @@ const QWEN4_35B_PRESETS: &[Preset] = &[pre("Qwen4 35B \u{2014} balanced", "UD-Q3
 const QWEN38_27B_PRESETS: &[Preset] = &[pre("Qwen3.8 27B \u{2014} quality", "UD-Q3_K_XL", 13.15, 32_768, false), pre("Qwen3.8 27B \u{2014} long", "UD-IQ3_S", 12.04, 65_536, false),
     pre("Qwen3.8 27B \u{2014} pictures", "UD-IQ3_XXS", 10.93, 65_536, true)];
 
+/// Only the `Q2_0` file: the publisher's `PTQ1_0` and `PQ2_0` files need their own llama.cpp fork
+const BONSAI27_PRESETS: &[Preset] = &[pre("Ternary Bonsai 2.5 27B \u{2014} balanced", "Q2_0", 7.67, 65_536, true), pre("Ternary Bonsai 2.5 27B \u{2014} long", "Q2_0", 7.67, 131_072, true)];
+
 /// What a fit estimate for a dense model needs, from the model's own config
 #[derive(Clone, Copy, Debug)]
 pub struct DenseAdvice {
@@ -195,6 +198,11 @@ pub fn base_name(model: &str) -> String {
 fn is_inkling_mini(n: &str) -> bool {
     // inkling-2-mini, Inkling_2_Mini, inkling2mini ... but not inkling-2-small, inkling-2, mini-inkling
     squash(n).contains("inkling2mini")
+}
+
+fn is_ternary_bonsai_27b(n: &str) -> bool {
+    // "2.5" only: Ternary-Bonsai-2-27B and the 1-bit Bonsai-27B are other models
+    squash(n).contains("ternarybonsai2527b")
 }
 
 fn is_qwen35(n: &str) -> bool {
@@ -441,6 +449,39 @@ pub const PROFILES: &[Profile] = &[
         compact_below: "iq3_s",
         low_quant: None,
     },
+    Profile {
+        id: "ternary-bonsai-2.5-27b",
+        name: "Ternary Bonsai 2.5 27B",
+        matches: is_ternary_bonsai_27b,
+        sampling_think: qwen(1.0, 0.95, 0.0),
+        sampling_plain: qwen(0.7, 0.8, 1.5),
+        effort_only: false,
+        none_supported: false,
+        thinking_switch: true,
+        think_open_in_prompt: true,
+        // the card lists xhigh (default) and medium; low is accepted by the base template but behaves like xhigh, so it is not offered
+        effort_levels: &["medium", "xhigh"],
+        effort_aliases: &[],
+        native_context: 262_144,
+        reasoning_field: "reasoning_content",
+        load: None,
+        presets: BONSAI27_PRESETS,
+        quirks: &[
+            "PrismML's ternary (very low bit) version of Qwen3.8 27B: dense, 64 layers, 262,144 tokens native context. Apache 2.0.",
+            "Files: Q2_0 (7.67 GB) runs on stock llama.cpp from build b11556; the publisher warns that older builds load it without any warning and produce garbage. PTQ1_0 (5.99 GB) and PQ2_0 (7.25 GB) need PrismML's llama.cpp fork, so the presets use Q2_0. If answers are nonsense, update Studio's llama.cpp first.",
+            "Thinking is ON by default and is switched with enable_thinking. Effort is xhigh (default) or medium; the publisher says low is not supported.",
+            "Sampling (model card): thinking 1.0 / 0.95 / top_k 20 / min_p 0, presence 0; non-thinking 0.7 / 0.8 / 20 / 0, presence 1.5. llama.cpp's own min_p is 0.05, which is why 0 is sent.",
+            "Because the file is so compressed, nd-world treats it as Compact (shorter instructions, less of your world read at once). Set Small model to Off in the Workbench to give it the full instructions.",
+            "Pictures need the vision file (mmproj, 0.63 or 0.93 GB) beside the model. The drafter comes as a separate -mtp file and is left off.",
+        ],
+        sources: &[
+            "Hugging Face prism-ml/Ternary-Bonsai-2.5-27B-GGUF model card and file list (read)",
+            "Hugging Face Qwen/Qwen3.8-27B config.json and chat_template.jinja, the base model (read; the GGUF's own embedded template was not read)",
+        ],
+        layout: Some(LAYOUT_27B),
+        compact_below: "iq3_s",
+        low_quant: None,
+    },
 ];
 
 /// The profile for a model name as Studio / the settings spell it, if any. The file's own name is read first, then the whole id (a download folder such as
@@ -544,7 +585,7 @@ pub fn is_off(per_model: &Map<String, Value>, model: &str) -> bool {
 
 /// (LM-20) Does the model's template keep the reasoning of earlier messages? Qwen3.6, 3.8 and 4 do (their guides); the 3.5 family and Inkling are sent none.
 pub(crate) fn keeps_reasoning(per_model: &Map<String, Value>, model: &str) -> bool {
-    active(per_model, model).is_some_and(|p| ["qwen3.6", "qwen3.8", "qwen4"].iter().any(|f| p.id.starts_with(f)))
+    active(per_model, model).is_some_and(|p| ["qwen3.6", "qwen3.8", "qwen4", "ternary-bonsai"].iter().any(|f| p.id.starts_with(f)))
 }
 
 /// The profile in force for a model (None when none matches or the user switched it off)
@@ -773,7 +814,7 @@ pub fn presets(p: &Profile, vram_gb: f64) -> Vec<Value> {
                 format!("Studio places the model (auto). With {} ({} GB) some experts may stay in system memory; a recent Studio then keeps a cache of the busiest ones on the GPU, which manual placement would switch off.", x.file_quant, x.file_gb)
             },
             format!("Context {}, KV cache q8_0, one slot. Auto placement may lower the context to fit the card; the panel says so after loading.", x.context),
-            if dense { "Drafter off: it needs 1-2 GB that this file does not leave free.".to_string() } else { "Drafter: Studio's choice (auto).".to_string() },
+            if p.id.starts_with("ternary-bonsai") { "Drafter off: this model's drafter comes as a separate -mtp file.".to_string() } else if dense { "Drafter off: it needs 1-2 GB that this file does not leave free.".to_string() } else { "Drafter: Studio's choice (auto).".to_string() },
             if x.vision { "Vision on: you can send pictures.".to_string() } else { "Text only: vision is off to free its memory.".to_string() },
             "Settings you saved for this model (in Studio, or the context window in nd-world's settings) replace the preset's. Nothing loads until you press Load.".to_string(),
         ];
@@ -887,6 +928,23 @@ pub fn runtime_notes(p: &Profile, status: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ternary_bonsai_2_5_27b_has_its_own_profile_and_q2_presets() {
+        for name in ["prism-ml/Ternary-Bonsai-2.5-27B-GGUF", "prism-ml/Ternary-Bonsai-2.5-27B-GGUF:Q2_0", "C:\\models\\Ternary-Bonsai-2.5-27B-PTQ1_0.gguf", "ternary_bonsai_2.5_27b"] {
+            assert_eq!(for_model(name).map(|p| p.id), Some("ternary-bonsai-2.5-27b"), "{name}");
+        }
+        for other in ["prism-ml/Ternary-Bonsai-2-27B-gguf", "prism-ml/Bonsai-27B-gguf", "Ternary-Bonsai-2.5-8B", "unsloth/Qwen3.8-27B-GGUF"] {
+            assert_ne!(for_model(other).map(|p| p.id), Some("ternary-bonsai-2.5-27b"), "{other}");
+        }
+        let p = by_id("ternary-bonsai-2.5-27b").unwrap();
+        assert_eq!((p.sampling(true).temperature, p.sampling(false).presence_penalty), (Some(1.0), Some(1.5)));
+        assert!(p.accepts_effort("medium") && p.accepts_effort("xhigh") && !p.accepts_effort("low") && !p.accepts_effort("none"));
+        for preset in presets(p, 16.0) {
+            assert_eq!(preset["gguf_variant"], "Q2_0", "{preset}");
+            assert_eq!(preset["estimate"]["fits_whole"], true, "{preset}");
+        }
+    }
 
     #[test]
     fn names_match_through_folders_quants_and_spellings() {

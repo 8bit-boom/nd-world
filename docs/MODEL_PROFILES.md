@@ -5,7 +5,7 @@ fits a 16 GB card, quirks. It lives in `rust/nd-gateway/src/model_profile.rs`. A
 
 Profiles today: **Inkling 2 Mini** (full: sampling, effort-only reasoning, MoE load preset), **Qwen3.8 27B** (sampling, thinking switch + effort levels, dense load preset),
 **Qwen3.5** (9B and the sizes without their own profile), **Qwen3.5 27B and 35B-A3B**, **Qwen3.6 27B and 35B-A3B** (sampling, thinking switch, no levels, no preset) and
-**Qwen4 35B-A3B** (sampling, thinking switch + low / high / xhigh, no preset). See "Qwen sizes and tiers" below.
+**Qwen4 35B-A3B** (sampling, thinking switch + low / high / xhigh, no preset) and **Ternary Bonsai 2.5 27B** (sampling, thinking switch + medium / xhigh, two load presets). See "Qwen sizes and tiers" below.
 The facts were re-read from the primary Hugging Face and Unsloth pages on 2026-12-12 (see "Sources and what is verified").
 
 ## How a profile is used
@@ -96,6 +96,8 @@ any spill). An older Studio has no such cache. Auto placement may give less cont
 | Qwen3.8 27B, quality | UD-Q3_K_XL | 32,768 | off |
 | Qwen3.8 27B, long | UD-IQ3_S | 65,536 | off |
 | Qwen3.8 27B, pictures | UD-IQ3_XXS | 65,536 | on |
+| Ternary Bonsai 2.5 27B, balanced | Q2_0 | 65,536 | on |
+| Ternary Bonsai 2.5 27B, long | Q2_0 | 131,072 | on |
 
 The estimate is file size + context cache (from the layout; unknown for Inkling and then not counted) + vision part against the card less 2 GB for buffers and the
 display. The 9B and the 3.5 / 3.6 27B have no preset.
@@ -139,6 +141,16 @@ counts (16 of 64 full-attention layers on a 27B, 10 of 40 on a 35B-A3B, so 64 an
 * **Computed, not stated:** the 35B's expert share (0.92 = 256 experts x 3 x 2048 x 512 x 40 over 35 B), used only for later estimates.
 * **Not verified:** that Studio reports these levels and `gguf_variant` as its source says; that Qwen4's template leaves `<think>` open (treated like the other Qwens);
   Inkling's context cache size; the compact-below boundaries except Qwen4's (from Unsloth's accuracy table). No model was run.
+
+## Ternary Bonsai 2.5 27B
+
+Read on 2027-01-02: the model card and file list of https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF, and `config.json` and `chat_template.jinja` of the base
+model https://huggingface.co/Qwen/Qwen3.8-27B. In Studio, download that repository's **Q2_0** file (7.67 GB).
+
+* **Verified from those pages:** file sizes, the sampling sets, effort `xhigh` / `medium` (`low` unsupported), 262,144 context, Apache 2.0, that `Q2_0` needs llama.cpp
+  **b11556 or newer** (older builds give garbage without an error) and that `PTQ1_0` / `PQ2_0` need PrismML's fork.
+* **Not verified:** that Studio's llama.cpp is new enough or lists this file; that the GGUF's embedded template equals the base model's; how much it uses on a card (the
+  preset figures are computed); its quality. No model was run. PrismML's documentation site could not be read.
 
 ## Sources and what is verified
 
