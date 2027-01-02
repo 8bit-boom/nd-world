@@ -330,7 +330,7 @@ fn fit_history(msgs: &[Value], budget: i64) -> (Vec<Value>, String, usize) {
 }
 
 /// where a cited source lives, for the chip's link (`urlFor`)
-fn url_for(kind: &str, reference: &str) -> String {
+pub(crate) fn url_for(kind: &str, reference: &str) -> String {
     let id = !reference.is_empty() && reference.chars().all(|c| c.is_ascii_digit());
     match kind {
         "entity" if id => format!("/entity/{reference}"),

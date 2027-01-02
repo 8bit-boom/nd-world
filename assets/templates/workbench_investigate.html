@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Deep investigation — {{ world.name if world else 'N&D World' }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/css/workbench.css?v={{ asset_v('css/workbench.css') }}">
+<div class="wbi" id="wbi">
+  <header class="wbi-head">
+    <h1>Deep investigation</h1>
+    <a class="new-chat-btn wbi-back" id="wbi-back" href="/workbench">Back to the Workbench</a>
+  </header>
+  <p class="wbi-note">For research that takes several steps. The agent reads your sources, cites them and stages drafts for you to review. Nothing starts until you press the button.</p>
+  <div class="wbi-cols" id="wbi-cols">
+    <section class="wbi-side" aria-label="Start an investigation">
+      <label>Project <select id="wbi-project" class="wb-input"></select></label>
+      <label>Question or goal <textarea id="wbi-goal" class="wb-input" rows="4" maxlength="1000" placeholder="What should be found out?"></textarea></label>
+      <label>Goal is about <select id="wbi-intent" class="wb-input">
+        <option value="facts">The world as it is</option>
+        <option value="create">New material</option>
+      </select></label>
+      <label>Steps <select id="wbi-steps" class="wb-input">
+        <option value="">Automatic</option>
+        <option value="6">6</option>
+        <option value="10">10</option>
+        <option value="14">14</option>
+      </select></label>
+      <label class="wb-think-keep" id="wbi-web-wrap" hidden><input type="checkbox" id="wbi-web"> Also search the web (your search words leave the server)</label>
+      <button type="button" class="new-chat-btn" id="wbi-start">Start investigation</button>
+      <div id="wbi-msg" role="status" aria-live="polite"></div>
+      <h2>Investigations</h2>
+      <div id="wbi-runs"></div>
+    </section>
+    <section class="wbi-main" aria-label="The investigation">
+      <div id="wbi-empty">Choose an investigation, or start one.</div>
+      <div id="wbi-run" hidden>
+        <div class="wbi-status" id="wbi-status" role="status" aria-live="polite"></div>
+        <div id="wbi-goal-shown" class="wbi-goal" data-i18n-skip></div>
+        <div class="wbi-actions" id="wbi-actions"></div>
+        <div id="wbi-ask"></div>
+        <h2>Steps</h2>
+        <ol id="wbi-log" data-i18n-skip></ol>
+        <div id="wbi-report-wrap" hidden>
+          <h2>Report</h2>
+          <div id="wbi-checks"></div>
+          <div id="wbi-report" data-i18n-skip></div>
+        </div>
+        <div id="wbi-drafts"></div>
+        <div id="wbi-ledger-wrap" hidden>
+          <h2>Sources read</h2>
+          <ul id="wbi-ledger" data-i18n-skip></ul>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+<script src="/static/js/workbench-ask.js?v={{ asset_v('js/workbench-ask.js') }}"></script>
+<script src="/static/js/workbench-investigate.js?v={{ asset_v('js/workbench-investigate.js') }}"></script>
+{% endblock %}

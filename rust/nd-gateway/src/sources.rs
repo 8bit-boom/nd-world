@@ -57,6 +57,11 @@ pub fn annotate(db: &Connection, wid: i64, cites: &mut [Value]) {
         if o.contains_key("source") {
             continue;
         }
+        // an entry read by the agent or looked at is named by its id only: without this every such entry would share one source id
+        if let Some(id) = o.get("entity_id").and_then(Value::as_i64).filter(|_| !o.contains_key("kind")) {
+            o.insert("kind".into(), json!("entity"));
+            o.insert("ref".into(), json!(id.to_string()));
+        }
         let g = |o: &Map<String, Value>, k: &str| o.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let (kind, reference) = (g(o, "kind"), g(o, "ref"));
         let source_id = o.get("source_id").and_then(Value::as_i64);
@@ -85,7 +90,7 @@ pub fn ledger(cites: &[Value]) -> Vec<Value> {
             }
             continue;
         }
-        out.push(json!({"source": key, "ids": if label.is_empty() { json!([]) } else { json!([label]) }, "title": g("title"), "kind": g("kind"), "url": g("url"), "visibility": g("visibility"), "origin": g("origin")}));
+        out.push(json!({"source": key, "ids": if label.is_empty() { json!([]) } else { json!([label]) }, "title": g("title"), "kind": g("kind"), "url": match g("url") { "" => crate::world_workbench::url_for(g("kind"), g("ref")), u => u.to_string() }, "visibility": g("visibility"), "origin": g("origin")}));
     }
     out
 }
@@ -189,6 +194,15 @@ mod tests {
 
     fn cite(id: &str, title: &str, reference: &str) -> Value {
         json!({"id": id, "title": format!("{title} (organization)"), "kind": "entity", "ref": reference, "url": format!("/entity/{reference}")})
+    }
+
+    #[test]
+    fn entries_named_by_id_only_stay_apart_and_keep_their_links() {
+        let db = Connection::open_in_memory().unwrap();
+        let mut cites = vec![json!({"id": "E1", "entity_id": 1, "title": "A"}), json!({"id": "E2", "entity_id": 2, "title": "B"})];
+        annotate(&db, 1, &mut cites);
+        let l = ledger(&cites);
+        assert_eq!(l.iter().map(|r| (r["source"].as_str().unwrap(), r["url"].as_str().unwrap())).collect::<Vec<_>>(), [("entity:1", "/entity/1"), ("entity:2", "/entity/2")]);
     }
 
     #[test]

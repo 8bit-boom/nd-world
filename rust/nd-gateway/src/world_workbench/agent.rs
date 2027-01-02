@@ -394,7 +394,13 @@ fn relabel_sources(result: &mut Value, source_labels: &mut Vec<String>, labels: 
                 item["id"] = json!(label);
             }
             if key == "citations" {
-                labels.add(label.clone(), json!({"id":label,"source_id":sid,"title":item["title"],"excerpt":item["excerpt"]}));
+                let mut cite = json!({"id":label,"source_id":sid,"title":item["title"],"excerpt":item["excerpt"]});
+                for k in ["kind", "ref"] {
+                    if let Some(v) = item.get(k).filter(|v| v.as_str().is_some_and(|s| !s.is_empty())) {
+                        cite[k] = v.clone();
+                    }
+                }
+                labels.add(label.clone(), cite);
             }
         }
     }

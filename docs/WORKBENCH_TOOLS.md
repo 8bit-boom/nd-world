@@ -489,3 +489,15 @@ project is gone, the schedule turns itself off.
 Routes (GM only): `POST …/audit/run`, `GET …/findings?status=open|dismissed|resolved|gone`, `POST …/findings/{id} {"status": "open|dismissed|resolved"}`,
 `POST …/jobs/{id}/pause`, and the job routes that already exist (`cancel`, `restart`). Tests: `tests/workbench_findings.rs`.
 
+
+## Deep investigation (`/workbench/investigate`)
+
+A separate GM-only page for research that takes several steps, so that a long run does not crowd the chat. Open it from the **Agent** tab (the goal typed there goes
+along), from a job in *Plan & Jobs* (**Open investigation**), or from the badge of a question an agent job asked. Opening it starts nothing; **Start
+investigation** does.
+
+It is the agent run of the Agent tab, shown in full: same routes, same permission (GM, and the AI section), same source ledger, same recovery after a reload or a
+server restart (**Continue**), same **Cancel**. It shows the steps as they happen, the card of a question the run stopped on, the report with the evidence
+warnings, the drafts waiting for review, and every source read with its stable id, a link and who may see it. Read route:
+`GET /api/ai/projects/{id}/jobs/{job}` (agent jobs only). The address keeps project and job, so a reload or another device finds the run.
+Tests: `tests/workbench_investigate.rs`, `tests/browser/wb_investigate.test.js`.

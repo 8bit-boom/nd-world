@@ -2373,6 +2373,18 @@ pub fn workbench_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMa
     render_with(pages, "workbench.html", p.ctx, headers)
 }
 
+/// `GET /workbench/investigate`: the deep investigation shell for multi-step research. The same gate as the Workbench; it runs nothing by itself.
+pub fn workbench_investigate_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Response<Body>> {
+    let db = crate::writes::open(cfg)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let p = crate::layout::build(&db, cfg, "GET", uri, headers, now)?;
+    let world = p.world.clone();
+    if !p.is_gm || !section_ok(&p, world.as_ref(), "ai")? {
+        return Some(crate::idpages::refusal(403));
+    }
+    render_with(pages, "workbench_investigate.html", p.ctx, headers)
+}
+
 /// `GET /ai` (app/main.py `ai_chat_page`): the GM's AI chat, its system prompt built from the world's entity counts and the
 /// GM-authored instructions
 pub fn ai_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Response<Body>> {

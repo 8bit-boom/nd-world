@@ -61,6 +61,7 @@ pub(crate) mod media;
 pub(crate) mod rank;
 pub(crate) mod settings;
 mod turn;
+pub(crate) use turn::url_for;
 
 /// (notes.rs) the chat turn whose `nd-note` block is being read
 fn turn_note(db: &Connection, tid: i64) -> Option<notes::Turn> {
@@ -115,6 +116,7 @@ enum Route {
     Findings(i64),
     FindingDecide(i64, i64),
     PauseJob(i64, i64),
+    JobDetail(i64, i64),
     DeepAudit(i64),
     AuditEstimate(i64),
     Agent(i64),
@@ -278,6 +280,7 @@ fn parse_route(method: &Method, path: &str) -> Option<Route> {
         ("GET", [pid, "findings"]) => Some(Route::Findings(num(pid)?)),
         ("POST", [pid, "findings", fid]) => Some(Route::FindingDecide(num(pid)?, num(fid)?)),
         ("POST", [pid, "jobs", jid, "pause"]) => Some(Route::PauseJob(num(pid)?, num(jid)?)),
+        ("GET", [pid, "jobs", jid]) => Some(Route::JobDetail(num(pid)?, num(jid)?)),
         ("POST", [pid, "audit", "deep"]) => Some(Route::DeepAudit(num(pid)?)),
         ("POST", [pid, "audit", "deep", "estimate"]) => Some(Route::AuditEstimate(num(pid)?)),
         ("POST", [pid, "agent"]) => Some(Route::Agent(num(pid)?)),
@@ -2364,6 +2367,21 @@ fn list_chats(db: &Connection, wid: i64, pid: i64) -> Value {
     json!({"ok": true, "chats": out})
 }
 
+/// One agent run as the investigation shell shows it: its steps and report, the question it waits on, and the ledger of what it read
+fn investigation(db: &Connection, wid: i64, pid: i64, jid: i64) -> Option<Value> {
+    let mut job = db.query_row(
+        "SELECT status, result_json, COALESCE(error,''), created_at, updated_at FROM ai_project_jobs WHERE id=?1 AND project_id=?2 AND world_id=?3 AND playbook='agent'",
+        params![jid, pid, wid],
+        |r| Ok(json!({"id": jid, "status": r.get::<_, String>(0)?, "result": serde_json::from_str::<Value>(&r.get::<_, String>(1)?).unwrap_or(json!({})), "error": r.get::<_, String>(2)?, "created_at": r.get::<_, i64>(3)?, "updated_at": r.get::<_, i64>(4)?})),
+    ).ok()?;
+    // the saved conversation is the server's own
+    job["result"].as_object_mut()?.remove("state");
+    let cites = job["result"]["citations"].as_array().cloned().unwrap_or_default();
+    let report = job["result"]["artifact_id"].as_i64().and_then(|id| db.query_row("SELECT body FROM ai_project_artifacts WHERE id=?1 AND project_id=?2 AND world_id=?3", params![id, pid, wid], |r| r.get::<_, String>(0)).ok());
+    let asked = (job["status"] == "waiting").then(|| job["result"]["ask_id"].as_i64().and_then(|id| ask::saved(db, id))).flatten();
+    Some(json!({"ok": true, "ledger": crate::sources::ledger(&cites), "report": report, "ask": asked, "job": job}))
+}
+
 fn list_jobs(db: &Connection, wid: i64, pid: i64) -> Value {
     let mut out = Vec::new();
     let active_jobs = db
@@ -2920,7 +2938,7 @@ fn pending_asks(db: &Connection, wid: i64) -> Value {
     let rows = st.query_map(params![wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?, r.get::<_, i64>(6)?, r.get::<_, i64>(7)?, r.get::<_, String>(8)?, r.get::<_, i64>(9)?))).map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default();
     let ask_url = |origin: &str, pid: i64, cid: i64, jid: i64, rid: i64, eid: i64| match origin {
         "stats" | "stats_bulk" => format!("/entity/{eid}#ai-stats={rid}"),
-        "job" => format!("/workbench?project={pid}&job={jid}#agent"),
+        "job" => format!("/workbench/investigate?project={pid}&job={jid}"),
         _ => format!("/workbench?project={pid}&chat={cid}#chat"),
     };
     let asks = rows.into_iter().map(|(id, origin, pid, cid, tid, jid, rid, eid, blob, created)| {
@@ -3541,6 +3559,10 @@ fn blocking(
             }
             reply(StatusCode::OK, &findings::list(&db, wid, pid, "open"))
         }
+        Route::JobDetail(pid, jid) => match investigation(&db, wid, pid, jid) {
+            Some(view) => reply(StatusCode::OK, &view),
+            None => detail(StatusCode::NOT_FOUND, "No such investigation in this project"),
+        },
         Route::PauseJob(pid, jid) => {
             if !findings::pause(&db, wid, pid, jid) {
                 return detail(StatusCode::CONFLICT, "Only a running audit can be paused");

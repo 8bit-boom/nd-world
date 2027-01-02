@@ -60,6 +60,18 @@
       ]
     },
     {
+      "id": "workbench-investigate",
+      "paths": ["/workbench/investigate"],
+      "templates": ["workbench_investigate.html"],
+      "title": {"en": "Deep investigation", "ru": "Глубокое исследование"},
+      "about": {"en": "Research that takes several steps. Nothing starts until you press Start.", "ru": "Исследование в несколько шагов. Ничего не запускается без кнопки запуска."},
+      "items": [
+        {"en": "Pick the project, write what to find out, and start. The steps and the sources read appear as it works.", "ru": "Выберите проект, напишите, что узнать, и запустите. Шаги и источники появляются по ходу."},
+        {"en": "If it asks a question, answer on the card. You can cancel, and continue a run a restart stopped.", "ru": "Если возник вопрос, ответьте в карточке. Запуск можно отменить или продолжить после перезапуска."},
+        {"warn": true, "en": "Reports can be wrong: open the sources. Drafts wait in Review drafts unless the project writes them at once.", "ru": "Отчёт может ошибаться: откройте источники. Черновики ждут проверки, если проект не пишет их сразу."}
+      ]
+    },
+    {
       "id": "workbench",
       "paths": ["/workbench"],
       "templates": ["workbench.html"],

@@ -315,6 +315,14 @@ async function loadProjectSchedule(pid, valid) {
   }catch(_){if (valid && !valid()) return false;return false;}
 }
 
+// the deep investigation opens on the chosen project and takes the goal typed here with it (kept in this tab, not in the address)
+document.addEventListener('click',(e)=>{
+  const a=e.target&&e.target.closest&&e.target.closest('#wb-investigate-link');
+  if(!a)return;
+  const pid=wbProjectId(),goal=(document.getElementById('project-agent-goal')||{}).value||'';
+  a.href='/workbench/investigate'+(pid?'?project='+pid:'');
+  try{if(goal.trim())sessionStorage.setItem('nd-wb-investigate-goal',goal);}catch(_){}
+});
 // the model box only means something for an audit
 function wbScheduleModeSync(){
   const wrap=document.getElementById('project-schedule-model-wrap');
@@ -789,6 +797,7 @@ async function loadProjectJobs(pid, valid) {
           await loadProjectJobs(pid);
         });
       }
+      if (job.playbook === 'agent') btn(job.status === 'waiting' ? 'Answer its question' : 'Open investigation', () => { location.href = '/workbench/investigate?project=' + pid + '&job=' + job.id; });
       if (job.playbook === 'scheduled_audit') {
         if (job.status === 'running') btn('Pause', async () => { await fetch('/api/ai/projects/' + pid + '/jobs/' + job.id + '/pause', { method: 'POST', credentials: 'same-origin' }); await loadProjectJobs(pid); });
         if (job.status === 'paused' || job.status === 'interrupted') {

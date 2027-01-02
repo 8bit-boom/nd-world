@@ -66,7 +66,6 @@
     (d.findings || []).forEach((f) => list.appendChild(card(pid, f)));
     if (!(d.findings || []).length) list.textContent = t(status === 'open' ? 'Nothing to review.' : 'Nothing here.');
     if (root.wbSetProjectAttention && d.counts) root.wbSetProjectAttention(pid, 'findings', d.counts.open);
-    if (window.ndI18n) window.ndI18n.pass(list);
     return true;
   }
   async function run() {
