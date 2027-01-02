@@ -507,6 +507,8 @@ fn put_message(db: &Connection, cid: i64, tid: i64, msg: Option<Value>) -> bool 
 // ── progress ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 struct Progress {
+    /// older messages were condensed while this answer was written: the page reloads the chat
+    compacted: bool,
     tid: i64,
     /// the project's chosen model profile ("" = automatic), carried on every streamed request
     profile: String,
@@ -599,6 +601,9 @@ impl Progress {
 
     fn message(&self, state: &str, error: &str) -> Value {
         let mut m = json!({"role": "assistant", "content": self.text, "citations": slim_cites(&self.cites, EXCERPT_KEEP), "think": self.level, "turn": self.tid, "state": state});
+        if self.compacted {
+            m["compacted"] = json!(true);
+        }
         if let Some(a) = &self.ask {
             m["ask"] = a.clone();
             m["ask_id"] = a.get("id").cloned().unwrap_or(json!(0));
@@ -830,7 +835,7 @@ async fn collect_once(cfg: &Config, db: &Db, body: &Map<String, Value>, p: &mut 
 async fn run_turn(cfg: Config, wid: i64, pid: i64, tid: i64, cid: i64, req: Req) {
     let Some(conn) = crate::writes::open(&cfg) else { return };
     let db = Db(Mutex::new(conn));
-    let mut p = Progress { tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, web: Value::Null, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), image: None, style: String::new(), primary: Default::default(), pictures: vec![], tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None, lang: req.out_lang.clone().unwrap_or_else(|| super::language::resolve("auto", None, &req.question, "en", &[])), names: vec![], watch: false, drift: Value::Null };
+    let mut p = Progress { compacted: false, tid, cid, profile: super::settings::project_profile(&db.c(), wid, pid), level: req.level.clone(), sampling_line: req.sampling_line.clone(), sampling: req.sampling.clone(), started: Instant::now(), text: String::new(), notes: String::new(), note: String::new(), phase: "sources".into(), cites: vec![], dirty: true, cites_dirty: false, web: Value::Null, last_row: Instant::now(), last_chat: None, ask: None, variants: vec![], variant_at: 1, variants_dirty: false, silent: req.regen_slot > 0, diag: vec![], tier_note: String::new(), image: None, style: String::new(), primary: Default::default(), pictures: vec![], tier: "", answer_only: req.length_cap, speed: None, rules: String::new(), two_step: false, take_draft: None, lang: req.out_lang.clone().unwrap_or_else(|| super::language::resolve("auto", None, &req.question, "en", &[])), names: vec![], watch: false, drift: Value::Null };
     p.names = super::language::known_names(&db.c(), wid);
     let result = turn_body(&cfg, &db, wid, pid, &req, &mut p).await;
     match result {
@@ -940,17 +945,20 @@ async fn stream_answer(cfg: &Config, db: &Db, mut body: Map<String, Value>, p: &
 /// (WB-46) The auto-summary layer. When the history would not fit its share of the window, the oldest part is summarised (a model call through the answer
 /// ladder; a plain digest if that fails), the chat is saved with the summary in place of those messages, and the turn goes on with the shorter history.
 /// Ok(None): nothing to do.
-async fn auto_compact(db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress, pl: &Plan) -> Result<Option<Vec<Value>>, String> {
+async fn auto_compact(db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress) -> Result<Option<Vec<Value>>, String> {
     use super::compact as c;
-    if !pl.dynamic || req.regen_slot > 0 || p.cid == 0 { return Ok(None); }
-    let (ccfg, staged) = { let g = db.c(); (super::settings::project_compact(&g, wid, pid), c::staged_turns(&g, pid)) };
-    let Some(idxs) = c::plan(&req.messages, pl.history_tokens, &ccfg, &staged, false) else { return Ok(None) };
+    if req.regen_slot > 0 || p.cid == 0 { return Ok(None); }
+    let (ccfg, staged, backend) = { let g = db.c(); (super::settings::project_compact(&g, wid, pid), c::staged_turns(&g, pid), super::settings::backend_for(&g, wid, pid)) };
+    let (window, from) = c::window_of(req.window, c::served_window(backend.as_ref()));
+    let budget = c::history_budget(window);
+    let Some(idxs) = c::plan(&req.messages, budget, &ccfg, &staged, false) else { return Ok(None) };
     p.note = "Compacting earlier messages…".into();
     p.phase = "compacting".into();
     if !p.flush(&db.c(), true) { return Err("gone".into()); }
-    let backend = super::settings::backend_for(&db.c(), wid, pid);
-    let target = (pl.history_tokens * c::SUMMARY_SHARE_PCT / 100).clamp(300, 3000);
-    let made = c::write_summary(backend, req.messages.clone(), idxs.clone(), pl.window, pl.history_tokens).await;
+    let target = (budget * c::SUMMARY_SHARE_PCT / 100).clamp(300, 3000);
+    let made = c::write_summary(backend, req.messages.clone(), idxs.clone(), window, budget).await;
+    // stopped while the summary was being written: the chat stays as it was
+    if !p.flush(&db.c(), true) { return Err("gone".into()); }
     let (text, fallback) = match made {
         Ok(t) => (t, false),
         Err(e) => {
@@ -959,17 +967,19 @@ async fn auto_compact(db: &Db, wid: i64, pid: i64, req: &Req, p: &mut Progress, 
         }
     };
     let now = now_secs();
+    let reason = c::why(&req.messages, &idxs, &ccfg, &staged, (window, from), false);
     let mut msgs = req.messages.clone();
-    c::apply(&mut msgs, &idxs, &text, fallback, now);
+    let id = c::apply(&mut msgs, &idxs, &text, fallback, now);
+    c::explain(&mut msgs, &id, &reason);
     {
         let g = db.c();
         if let Some(mut stored) = chat_messages(&g, wid, pid, p.cid) {
-            // the saved chat starts with the same messages (nobody edited it meanwhile): the same change is saved
-            let same = idxs.iter().all(|&i| stored.get(i).zip(req.messages.get(i)).is_some_and(|(a, b)| a.get("role") == b.get("role") && c::text_of(a) == c::text_of(b)));
-            if same {
-                c::apply(&mut stored, &idxs, &text, fallback, now);
-                store_chat(&g, p.cid, &stored);
-            }
+            // the saved chat starts with the same messages and the GM has not starred one of them meanwhile: the same change is saved
+            let same = idxs.iter().all(|&i| stored.get(i).zip(req.messages.get(i)).is_some_and(|(a, b)| a.get("role") == b.get("role") && c::text_of(a) == c::text_of(b) && !c::is_protected(a, &staged)));
+            if !same { return Ok(None); }
+            let id = c::apply(&mut stored, &idxs, &text, fallback, now);
+            c::explain(&mut stored, &id, &reason);
+            store_chat(&g, p.cid, &stored);
         }
     }
     p.note = format!("Compacted {} earlier messages.", idxs.len());
@@ -981,7 +991,8 @@ async fn turn_body(cfg: &Config, db: &Db, wid: i64, pid: i64, req: &Req, p: &mut
     let sync = |p: &mut Progress, force: bool| -> Result<(), String> { if p.flush(&db.c(), force) { Ok(()) } else { Err("gone".into()) } };
     let pl = plan(req.window, &req.tier);
     // (WB-46) a history that would not fit its share of the window is summarised first (the oldest part, never starred or waiting messages)
-    let compacted = auto_compact(db, wid, pid, req, p, &pl).await?;
+    let compacted = auto_compact(db, wid, pid, req, p).await?;
+    p.compacted = compacted.is_some();
     let owned: Req;
     let req = match compacted {
         Some(m) => { owned = Req { messages: m, ..req.clone() }; &owned }

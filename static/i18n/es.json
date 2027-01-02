@@ -1390,5 +1390,16 @@
  "new material allowed": "se permite material nuevo",
  "facts only": "solo hechos",
  "Cites text the AI wrote earlier, which is not your world's own: {list}.": "Cita texto escrito antes por la IA, que no es de tu mundo: {list}.",
- "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "El mundo tal como es: el agente solo afirma lo que dicen tus fuentes. Material nuevo: puede inventar hasta donde permita el ajuste de creatividad. Automático decide según el objetivo."
+ "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "El mundo tal como es: el agente solo afirma lo que dicen tus fuentes. Material nuevo: puede inventar hasta donde permita el ajuste de creatividad. Automático decide según el objetivo.",
+ "Why: you pressed Compact now.": "Motivo: pulsaste «Compactar ahora».",
+ "Why: the history (about {n} tokens) passed {at}% of its room ({budget} tokens of a {window}-token window).": "Motivo: el historial (unos {n} tokens) superó el {at} % de su espacio ({budget} tokens de una ventana de {window}).",
+ "The model's window is not known, so {window} tokens were assumed.": "No se conoce la ventana del modelo; se supusieron {window} tokens.",
+ "newest messages: {n}": "mensajes más recientes: {n}",
+ "starred: {n}": "destacados: {n}",
+ "open questions: {n}": "preguntas abiertas: {n}",
+ "answers with drafts to review: {n}": "respuestas con borradores por revisar: {n}",
+ "unfinished: {n}": "sin terminar: {n}",
+ "Kept word for word": "Conservado tal cual",
+ "Sources read in the summarised part": "Fuentes leídas en la parte resumida",
+ "This chat has changed: open it again": "Este chat ha cambiado: ábrelo de nuevo"
 }

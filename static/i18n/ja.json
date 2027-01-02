@@ -1390,5 +1390,16 @@
  "new material allowed": "新規の内容を許可",
  "facts only": "事実のみ",
  "Cites text the AI wrote earlier, which is not your world's own: {list}.": "AIが以前書いた文章を引用しています（あなたの世界のものではありません）: {list}。",
- "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "現状の世界：エージェントは情報源にあることだけを述べます。新規作成：創造性の設定の範囲で創作できます。自動は目標から判断します。"
+ "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "現状の世界：エージェントは情報源にあることだけを述べます。新規作成：創造性の設定の範囲で創作できます。自動は目標から判断します。",
+ "Why: you pressed Compact now.": "理由: 「今すぐ圧縮」を押しました。",
+ "Why: the history (about {n} tokens) passed {at}% of its room ({budget} tokens of a {window}-token window).": "理由: 履歴（約{n}トークン）が割り当て（{window}トークンのうち{budget}）の{at}%を超えました。",
+ "The model's window is not known, so {window} tokens were assumed.": "モデルのウィンドウが不明なため、{window}トークンと仮定しました。",
+ "newest messages: {n}": "最新のメッセージ: {n}",
+ "starred: {n}": "スター付き: {n}",
+ "open questions: {n}": "未回答の質問: {n}",
+ "answers with drafts to review: {n}": "確認待ちの下書きがある回答: {n}",
+ "unfinished: {n}": "未完了: {n}",
+ "Kept word for word": "そのまま保持",
+ "Sources read in the summarised part": "要約部分で読んだ情報源",
+ "This chat has changed: open it again": "チャットが変更されました。開き直してください"
 }

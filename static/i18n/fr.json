@@ -1390,5 +1390,16 @@
  "new material allowed": "nouveauté autorisée",
  "facts only": "faits seulement",
  "Cites text the AI wrote earlier, which is not your world's own: {list}.": "Cite un texte écrit auparavant par l'IA, qui ne vient pas de votre monde : {list}.",
- "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "Le monde tel qu'il est : l'agent n'affirme que ce que disent vos sources. Nouveau : il peut inventer autant que le réglage Créativité le permet. Automatique décide d'après le but."
+ "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "Le monde tel qu'il est : l'agent n'affirme que ce que disent vos sources. Nouveau : il peut inventer autant que le réglage Créativité le permet. Automatique décide d'après le but.",
+ "Why: you pressed Compact now.": "Raison : vous avez appuyé sur « Compacter maintenant ».",
+ "Why: the history (about {n} tokens) passed {at}% of its room ({budget} tokens of a {window}-token window).": "Raison : l'historique (environ {n} jetons) a dépassé {at} % de sa place ({budget} jetons d'une fenêtre de {window}).",
+ "The model's window is not known, so {window} tokens were assumed.": "La fenêtre du modèle est inconnue : {window} jetons ont été supposés.",
+ "newest messages: {n}": "messages les plus récents : {n}",
+ "starred: {n}": "favoris : {n}",
+ "open questions: {n}": "questions ouvertes : {n}",
+ "answers with drafts to review: {n}": "réponses avec brouillons à vérifier : {n}",
+ "unfinished: {n}": "inachevés : {n}",
+ "Kept word for word": "Conservé mot pour mot",
+ "Sources read in the summarised part": "Sources lues dans la partie résumée",
+ "This chat has changed: open it again": "Cette discussion a changé : rouvrez-la"
 }

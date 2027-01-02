@@ -854,6 +854,8 @@
     const h = document.createElement("div"); h.className = "wb-summary-title"; h.textContent = "🗜 " + root.wbCompact.summaryTitle(m); wrap.appendChild(h);
     const body = document.createElement("div"); body.className = "wb-msg-body wb-summary-text"; body.textContent = m.content; wrap.appendChild(body);
     const note = document.createElement("p"); note.className = "wb-sub wb-summary-note"; note.textContent = root.wbCompact.summaryNote(m); wrap.appendChild(note);
+    const t = (s) => (root.ndI18n ? root.ndI18n.t(s) : s);
+    root.wbCompact.whyLines(m, t).forEach((line) => { const p = document.createElement("p"); p.className = "wb-sub wb-summary-why"; p.setAttribute("data-i18n-skip", ""); p.textContent = line; wrap.appendChild(p); });
     const bar = document.createElement("div"); bar.className = "wb-msg-actions"; wrap.appendChild(bar);
     const edit = document.createElement("button"); edit.type = "button"; edit.textContent = "Edit summary"; bar.appendChild(edit);
     edit.onclick = () => {
@@ -896,7 +898,7 @@
     sync();
     b.onclick = async () => {
       const on = !m.starred; b.disabled = true;
-      const r = await json("POST", API(pid, "/chats/" + chatId + "/star"), { index: chatMeta.start + i, on });
+      const r = await json("POST", API(pid, "/chats/" + chatId + "/star"), { index: chatMeta.start + i, on, role: m.role, content: m.content });
       b.disabled = false;
       if (r.ok) { m.starred = on || undefined; sync(); }
     };
@@ -1044,6 +1046,8 @@
     setBusy(false);
     say("");
     render();
+    // the server condensed older messages while this answer was written: show the chat as it now is
+    if (cid && m && m.compacted) open(cid);
     if (d.status === "done" && typeof wbNotify === "function") wbNotify("Your answer is ready.");
     if (d.status === "waiting" && m && m.ask) {
       const n = (m.ask.questions || []).length;

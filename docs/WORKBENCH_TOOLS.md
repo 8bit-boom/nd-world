@@ -451,3 +451,15 @@ request and shown under the question ("Used: …"), including the ask mode the s
 * The Think level, the intent and the creativity are kept in the job (`result.options`) and shown in **Plan & Jobs**; a run that is answered, resumed
   after a restart or continued keeps them. Chat turns already keep their own request, which the script follow-up pass uses.
 
+## Long chats (`compact.rs`)
+
+* Auto-compaction starts when the history passes the set share of its room (a quarter of the context window). The window is the request's, else the one the
+  AI server reports, else an assumed default, so an unknown model summarises old messages instead of silently leaving them out.
+* Never summarised: the newest messages, the latest request, starred ones, waiting question cards, answers with drafts to review, and a cut-off answer (with
+  its question) that no finished answer has followed. A turn stopped while the summary is being written leaves the chat unchanged, as does a message starred
+  meanwhile.
+* The summary records why it was made (`why`: trigger, sizes, window and its source, what was kept) and the titles of the sources read (`sources`); the model
+  is given those titles, and labels like `[S1]` are left out of the transcript. **Undo** puts every message back in its old place.
+* Drafts and background jobs are stored outside the chat, so compaction does not touch them.
+* The star route takes the message's `role` and `content` besides `index`: after a compaction a stale page gets the right message or a 409, never another one.
+

@@ -1390,5 +1390,16 @@
  "new material allowed": "允许新内容",
  "facts only": "仅限事实",
  "Cites text the AI wrote earlier, which is not your world's own: {list}.": "引用了 AI 之前写的文字，并非你世界本身的内容：{list}。",
- "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "世界现状：代理只陈述来源中的内容。创作新内容：可在创造力设置允许的范围内发挥。自动则根据目标判断。"
+ "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "世界现状：代理只陈述来源中的内容。创作新内容：可在创造力设置允许的范围内发挥。自动则根据目标判断。",
+ "Why: you pressed Compact now.": "原因：你点击了“立即压缩”。",
+ "Why: the history (about {n} tokens) passed {at}% of its room ({budget} tokens of a {window}-token window).": "原因：历史记录（约 {n} 个词元）超过了其空间（{window} 窗口中的 {budget}）的 {at}%。",
+ "The model's window is not known, so {window} tokens were assumed.": "模型窗口未知，因此假定为 {window} 个词元。",
+ "newest messages: {n}": "最新消息：{n}",
+ "starred: {n}": "加星标：{n}",
+ "open questions: {n}": "待回答问题：{n}",
+ "answers with drafts to review: {n}": "有待审草稿的回答：{n}",
+ "unfinished: {n}": "未完成：{n}",
+ "Kept word for word": "原样保留",
+ "Sources read in the summarised part": "已总结部分读取的来源",
+ "This chat has changed: open it again": "该对话已更改：请重新打开"
 }

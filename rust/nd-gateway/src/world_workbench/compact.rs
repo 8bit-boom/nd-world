@@ -40,6 +40,8 @@ pub(crate) const CHAT_PAGE_MAX: usize = 300;
 pub(crate) const CHAT_MESSAGES_KEPT: usize = 2000;
 /// the text of a summary, at most (an edit too)
 pub(crate) const SUMMARY_MAX_CHARS: usize = 12_000;
+/// how many source titles a summary keeps
+pub(crate) const SOURCES_KEPT: usize = 40;
 /// how many characters of the oldest messages the plain fallback keeps
 pub(crate) const FALLBACK_MSG_CHARS: usize = 240;
 
@@ -86,10 +88,75 @@ pub(crate) fn is_protected(m: &Value, staged: &HashSet<i64>) -> bool {
     m.get("turn").and_then(Value::as_i64).is_some_and(|t| staged.contains(&t))
 }
 
+fn role(m: &Value) -> &str { m.get("role").and_then(Value::as_str).unwrap_or("") }
+
+/// An answer that was cut off and that no finished answer has followed, with the question it answers: unfinished business, and "Resume" needs it
+fn unresolved(msgs: &[Value]) -> HashSet<usize> {
+    let done = msgs.iter().rposition(|m| role(m) == "assistant" && !is_summary(m) && !matches!(m.get("state").and_then(Value::as_str), Some("interrupted" | "error" | "running" | "waiting")));
+    let mut out = HashSet::new();
+    for (i, m) in msgs.iter().enumerate().skip(done.map_or(0, |d| d + 1)) {
+        if m.get("state").and_then(Value::as_str) == Some("interrupted") {
+            out.insert(i);
+            if i > 0 && role(&msgs[i - 1]) == "user" { out.insert(i - 1); }
+        }
+    }
+    // the latest request, however many messages came after it
+    if let Some(u) = msgs.iter().rposition(|m| role(m) == "user") { out.insert(u); }
+    out
+}
+
 /// The messages that may be summarised: everything before the newest `keep`, minus the protected ones
 pub(crate) fn candidates(msgs: &[Value], keep: usize, staged: &HashSet<i64>) -> Vec<usize> {
     let end = msgs.len().saturating_sub(keep);
-    (0..end).filter(|&i| !is_protected(&msgs[i], staged)).collect()
+    let open = unresolved(msgs);
+    (0..end).filter(|&i| !is_protected(&msgs[i], staged) && !open.contains(&i)).collect()
+}
+
+/// The window auto-compaction measures against, and where the number came from: the request's own, else the one the server reports for the loaded
+/// model, else the same cautious default the rest of the app assumes. An unknown model therefore still compacts instead of silently dropping messages.
+pub(crate) fn window_of(requested: i64, served: i64) -> (i64, &'static str) {
+    if requested >= 2048 { (requested, "request") }
+    else if served >= 2048 { (served, "server") }
+    else { (crate::ai_stats::context::window_for(0), "assumed") }
+}
+
+/// The history's share of a window (the same quarter `turn::plan` gives it)
+pub(crate) fn history_budget(window: i64) -> i64 { window / 4 }
+
+/// Why a compaction happened and what it left alone, for the summary message
+pub(crate) fn why(msgs: &[Value], idxs: &[usize], cfg: &CompactCfg, staged: &HashSet<i64>, window: (i64, &str), asked: bool) -> Value {
+    let set: HashSet<usize> = idxs.iter().copied().collect();
+    let open = unresolved(msgs);
+    let older = &msgs[..msgs.len().saturating_sub(cfg.keep)];
+    let (mut starred, mut questions, mut drafts, mut unfinished) = (0, 0, 0, 0);
+    for (i, m) in older.iter().enumerate().filter(|(i, _)| !set.contains(i)) {
+        if m.get("starred").and_then(Value::as_bool) == Some(true) || m.get("pinned").and_then(Value::as_bool) == Some(true) { starred += 1; }
+        else if m.get("state").and_then(Value::as_str) == Some("waiting") || m.get("ask").and_then(|a| a.get("status")).and_then(Value::as_str) == Some("waiting") { questions += 1; }
+        else if m.get("turn").and_then(Value::as_i64).is_some_and(|t| staged.contains(&t)) { drafts += 1; }
+        else if open.contains(&i) { unfinished += 1; }
+    }
+    // the choices the GM was using in the part that was condensed
+    let used = msgs.iter().rev().filter(|m| role(m) == "user").find_map(|m| m.get("used")).cloned().unwrap_or(Value::Null);
+    json!({"trigger": if asked { "asked" } else { "auto" }, "history_tokens": history_cost(msgs), "budget_tokens": history_budget(window.0), "at": cfg.at,
+        "window": window.0, "window_source": window.1, "newest": cfg.keep.min(msgs.len()), "starred": starred, "questions": questions, "drafts": drafts, "unfinished": unfinished, "used": used})
+}
+
+/// The sources the messages were answered from, once each, by title (their `[S1]` labels belong to one answer and are not kept)
+fn sources_of(msgs: &[Value]) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    let mut out = vec![];
+    for m in msgs {
+        let own = m.get("sources").and_then(Value::as_array).filter(|_| is_summary(m));
+        let cites = own.or_else(|| m.get("citations").and_then(Value::as_array));
+        for c in cites.into_iter().flatten() {
+            let g = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
+            let key = format!("{}:{}:{}", g("kind"), g("ref"), g("title"));
+            if !g("title").is_empty() && seen.insert(key) && out.len() < SOURCES_KEPT {
+                out.push(json!({"title": g("title"), "kind": g("kind"), "ref": g("ref")}));
+            }
+        }
+    }
+    out
 }
 
 /// The tokens the whole history would take
@@ -131,11 +198,15 @@ pub(crate) fn apply(msgs: &mut Vec<Value>, idxs: &[usize], text: &str, fallback:
     let set: HashSet<usize> = idxs.iter().copied().collect();
     let archive: Vec<Value> = idxs.iter().filter_map(|&i| msgs.get(i)).map(archived).collect();
     let id = format!("s{now}-{}", idxs.iter().copied().min().unwrap_or(0));
+    let first = idxs.iter().copied().min().unwrap_or(0);
+    let last = idxs.iter().copied().max().unwrap_or(0);
+    // which places of the range were archived ('a') and which stayed ('k'), so that undo restores the order
+    let shape: String = (first..=last).map(|i| if set.contains(&i) { 'a' } else { 'k' }).collect();
+    let sources = sources_of(&idxs.iter().filter_map(|&i| msgs.get(i)).cloned().collect::<Vec<_>>());
     let summary = json!({
         "role": "assistant", "content": clean(text, SUMMARY_MAX_CHARS), "auto_summary": true, "id": id, "summarised": summarised_count(&archive),
-        "compacted_at": now, "fallback": fallback, "archive": archive,
+        "compacted_at": now, "fallback": fallback, "shape": shape, "sources": sources, "archive": archive,
     });
-    let first = idxs.iter().copied().min().unwrap_or(0);
     let old = std::mem::take(msgs);
     for (i, m) in old.into_iter().enumerate() {
         if i == first { msgs.push(summary.clone()); }
@@ -144,12 +215,31 @@ pub(crate) fn apply(msgs: &mut Vec<Value>, idxs: &[usize], text: &str, fallback:
     id
 }
 
+/// Put the reason on the summary `id`
+pub(crate) fn explain(msgs: &mut [Value], id: &str, why: &Value) {
+    if let Some(m) = msgs.iter_mut().find(|m| m.get("id").and_then(Value::as_str) == Some(id)) { m["why"] = why.clone(); }
+}
+
+/// The context window the AI server reports for the model in use, 0 when unknown
+pub(crate) fn served_window(b: Option<&crate::ai::Backend>) -> i64 {
+    match crate::long_io::known_window() { w if w > 0 => w, _ => b.map_or(0, |b| b.context_tokens) }
+}
+
 /// Undo the most recent compaction: its summary is replaced by the messages it archived. Returns how many messages came back.
 pub(crate) fn undo_last(msgs: &mut Vec<Value>) -> Option<usize> {
     let at = msgs.iter().enumerate().filter(|(_, m)| is_summary(m)).max_by_key(|(_, m)| m.get("compacted_at").and_then(Value::as_i64).unwrap_or(0))?.0;
     let back: Vec<Value> = msgs[at].get("archive").and_then(Value::as_array).cloned().unwrap_or_default();
     let n = back.len();
-    msgs.splice(at..=at, back);
+    let shape: Vec<char> = msgs[at].get("shape").and_then(Value::as_str).unwrap_or("").chars().collect();
+    let kept = shape.iter().filter(|c| **c == 'k').count();
+    if shape.len() == n + kept && at + kept < msgs.len() {
+        let mut archived = back.into_iter();
+        let mut stayed = msgs.drain(at..=at + kept).skip(1).collect::<Vec<_>>().into_iter();
+        let range: Vec<Value> = shape.iter().filter_map(|c| if *c == 'a' { archived.next() } else { stayed.next() }).collect();
+        msgs.splice(at..at, range);
+    } else {
+        msgs.splice(at..=at, back);
+    }
     Some(n)
 }
 
@@ -169,10 +259,17 @@ pub(crate) fn light(m: &Value) -> Value {
         let n = flatten_archive(&m).len();
         if let Some(o) = m.as_object_mut() {
             o.remove("archive");
+            o.remove("shape");
             o.insert("archive_count".into(), json!(n));
         }
     }
     m
+}
+
+/// `[S1]`, `[E2, S3]`: a label means something only inside the answer it was written in
+fn without_labels(t: &str) -> String {
+    static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    R.get_or_init(|| regex::Regex::new(r" ?\[(?:[SEWF]\d{1,4})(?:\s*,\s*[SEWF]\d{1,4})*\]").unwrap()).replace_all(t, "").into_owned()
 }
 
 /// The text of one message as the transcript for the summariser shows it
@@ -187,6 +284,7 @@ pub(crate) fn transcript_line(m: &Value) -> String {
     if let Some(a) = m.get("ask").and_then(super::ask::Ask::from_value) { body = super::ask::history_text(&body, &a); }
     if is_summary(m) { return format!("EARLIER SUMMARY: {}", body.trim()); }
     let body: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let body = without_labels(&body);
     let cut = if body.chars().count() > TRANSCRIPT_MSG_CHARS { format!("{}…", body.chars().take(TRANSCRIPT_MSG_CHARS).collect::<String>()) } else { body };
     format!("{}: {}", if user { "GM" } else { "ASSISTANT" }, cut)
 }
@@ -260,7 +358,9 @@ async fn write_summary_inner(b: Option<&crate::ai::Backend>, msgs: &[Value], idx
 pub(crate) fn system_block(msgs: &[Value]) -> String {
     let parts: Vec<&str> = msgs.iter().filter(|m| is_summary(m)).map(text_of).filter(|t| !t.trim().is_empty()).collect();
     if parts.is_empty() { return String::new(); }
-    format!("\n\nSUMMARY OF THE EARLIER CONVERSATION (older messages were condensed into this; the GM may have edited it; the newest turns follow in full):\n{}", parts.join("\n\n"))
+    let titles: Vec<String> = sources_of(&msgs.iter().filter(|m| is_summary(m)).cloned().collect::<Vec<_>>()).iter().filter_map(|s| s["title"].as_str().map(str::to_string)).collect();
+    let read = if titles.is_empty() { String::new() } else { format!("\nSources read in that part (not part of the evidence now unless listed in it): {}.", titles.join("; ")) };
+    format!("\n\nSUMMARY OF THE EARLIER CONVERSATION (older messages were condensed into this; the GM may have edited it; the newest turns follow in full):\n{}{read}", parts.join("\n\n"))
 }
 
 // ── the routes (all GM-only: the Workbench router refuses everyone else before it gets here) ────────────────────────────────
@@ -308,20 +408,24 @@ pub(crate) fn summarise_route(db: &Connection, wid: i64, pid: i64, cid: i64, inp
     if busy(db, cid) { return super::detail(StatusCode::CONFLICT, "An answer is being written in this chat: wait for it, or stop it first"); }
     let mut cfg = super::settings::project_compact(db, wid, pid);
     if let Some(k) = input.get("keep").and_then(Value::as_i64).filter(|k| (KEEP_RECENT_RANGE.0..=KEEP_RECENT_RANGE.1).contains(k)) { cfg.keep = k as usize; }
-    let window = input.get("window").and_then(Value::as_i64).filter(|w| *w >= 2048).unwrap_or_else(|| crate::ai_stats::context::window_for(0));
-    let budget = window / 4;
-    let Some(idxs) = plan(&msgs, budget, &cfg, &staged_turns(db, pid), true) else {
+    let backend = super::settings::backend_for(db, wid, pid);
+    let (window, from) = window_of(input.get("window").and_then(Value::as_i64).unwrap_or(0), served_window(backend.as_ref()));
+    let budget = history_budget(window);
+    let staged = staged_turns(db, pid);
+    let Some(idxs) = plan(&msgs, budget, &cfg, &staged, true) else {
         return super::reply(StatusCode::OK, &json!({"ok": true, "compacted": 0, "note": "There is nothing to compact yet: the newest messages, starred ones and open questions stay as they are."}));
     };
     let Ok(handle) = tokio::runtime::Handle::try_current() else { return super::detail(StatusCode::INTERNAL_SERVER_ERROR, "The server could not start the request") };
-    let made = handle.block_on(write_summary(super::settings::backend_for(db, wid, pid), msgs.clone(), idxs.clone(), window, budget));
-    let (text, fallback, why) = match made {
+    let made = handle.block_on(write_summary(backend, msgs.clone(), idxs.clone(), window, budget));
+    let (text, fallback, failed) = match made {
         Ok(t) => (t, false, String::new()),
         Err(e) => (fallback_text(&msgs, &idxs, (budget * SUMMARY_SHARE_PCT / 100).clamp(300, 3000)), true, clean(&e, 300)),
     };
+    let reason = why(&msgs, &idxs, &cfg, &staged, (window, from), true);
     let id = apply(&mut msgs, &idxs, &text, fallback, super::now_secs());
+    explain(&mut msgs, &id, &reason);
     if !store(db, cid, &msgs) { return super::detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not save the chat"); }
-    super::reply(StatusCode::OK, &json!({"ok": true, "compacted": idxs.len(), "id": id, "fallback": fallback, "why": why}))
+    super::reply(StatusCode::OK, &json!({"ok": true, "compacted": idxs.len(), "id": id, "fallback": fallback, "why": failed}))
 }
 
 /// `POST …/chats/{cid}/compact/undo`
@@ -352,7 +456,24 @@ pub(crate) fn edit_route(db: &Connection, wid: i64, pid: i64, cid: i64, input: &
 /// `POST …/chats/{cid}/star` `{index, on}`: a starred message is never summarised
 pub(crate) fn star_route(db: &Connection, wid: i64, pid: i64, cid: i64, input: &serde_json::Map<String, Value>) -> Response<Body> {
     let Some(mut msgs) = load(db, wid, pid, cid) else { return super::detail(StatusCode::NOT_FOUND, "No such chat") };
-    let Some(i) = input.get("index").and_then(Value::as_u64).map(|i| i as usize).filter(|i| *i < msgs.len()) else { return super::detail(StatusCode::BAD_REQUEST, "index is not a message of this chat") };
+    let at = input.get("index").and_then(Value::as_u64).map(|i| i as usize);
+    // the page says which message it means: a compaction since it loaded moves the places, and must not move the star onto another one
+    let named = input.get("role").and_then(Value::as_str).zip(input.get("content").and_then(Value::as_str));
+    let found = match named {
+        Some((r, text)) => {
+            let is = |m: &Value| role(m) == r && text_of(m) == text;
+            match at.filter(|i| msgs.get(*i).is_some_and(is)) {
+                Some(i) => Some(i),
+                None => {
+                    let all: Vec<usize> = (0..msgs.len()).filter(|&i| is(&msgs[i])).collect();
+                    if all.len() != 1 { return super::detail(StatusCode::CONFLICT, "This chat has changed: open it again"); }
+                    Some(all[0])
+                }
+            }
+        }
+        None => at.filter(|i| *i < msgs.len()),
+    };
+    let Some(i) = found else { return super::detail(StatusCode::BAD_REQUEST, "index is not a message of this chat") };
     let on = input.get("on").and_then(Value::as_bool).unwrap_or(true);
     if is_summary(&msgs[i]) { return super::detail(StatusCode::BAD_REQUEST, "A summary cannot be starred"); }
     if on { msgs[i]["starred"] = json!(true); } else if let Some(o) = msgs[i].as_object_mut() { o.remove("starred"); }
@@ -453,5 +574,72 @@ mod tests {
         let t = fallback_text(&msgs, &idxs, 400);
         assert!(t.contains("could not write a summary") && estimate(&t) < 600, "{}", estimate(&t));
         assert!(t.contains("GM: ") || t.contains("AI: "));
+    }
+
+    #[test]
+    fn the_threshold_is_passed_only_above_it_and_four_candidates_are_the_least() {
+        let cfg = CompactCfg { enabled: true, at: 100, keep: 4 };
+        let msgs = chat(12, 30);
+        let cost = history_cost(&msgs);
+        assert!(plan(&msgs, cost, &cfg, &HashSet::new(), false).is_none(), "exactly the budget fits");
+        assert!(plan(&msgs, cost - 1, &cfg, &HashSet::new(), false).is_some(), "one token over");
+        assert!(plan(&msgs, 0, &cfg, &HashSet::new(), false).is_none());
+        assert!(plan(&chat(7, 300), 10, &cfg, &HashSet::new(), false).is_none(), "three candidates are not worth a call");
+        assert!(plan(&chat(8, 300), 10, &cfg, &HashSet::new(), false).is_some());
+    }
+
+    #[test]
+    fn an_unknown_window_is_taken_from_the_server_or_assumed_never_ignored() {
+        assert_eq!(window_of(32_000, 8_000), (32_000, "request"));
+        assert_eq!(window_of(4_096, 0), (4_096, "request"), "a small window compacts too");
+        assert_eq!(window_of(0, 65_536), (65_536, "server"));
+        let (w, from) = window_of(0, 0);
+        assert!(w >= 2048 && from == "assumed");
+        assert_eq!(history_budget(16_384), 4_096);
+    }
+
+    #[test]
+    fn the_latest_request_and_an_unfinished_answer_stay_a_resolved_one_does_not() {
+        let mut msgs = chat(12, 30);
+        msgs[3]["state"] = json!("interrupted");
+        // an answer finished later: the cut-off one is history
+        assert!(candidates(&msgs, 4, &HashSet::new()).contains(&3));
+        for m in msgs.iter_mut().skip(5).step_by(2) { m["state"] = json!("interrupted"); }
+        msgs[1]["state"] = json!("done");
+        msgs[3]["state"] = json!("interrupted");
+        let c = candidates(&msgs, 4, &HashSet::new());
+        assert_eq!(c, vec![0, 1], "everything since the last finished answer is unfinished business: {c:?}");
+        // a long run of answers after the request does not push the request into the summary
+        let mut msgs = chat(2, 30);
+        msgs.extend((0..9).map(|i| json!({"role": "assistant", "content": format!("part {i}")})));
+        assert!(!candidates(&msgs, 4, &HashSet::new()).contains(&0));
+    }
+
+    #[test]
+    fn undo_restores_the_order_and_the_reason_and_sources_are_kept() {
+        let mut msgs = chat(14, 20);
+        msgs[1]["starred"] = json!(true);
+        msgs[3]["state"] = json!("waiting");
+        msgs[0]["used"] = json!({"think": "low"});
+        msgs[5]["content"] = json!("The gate is shut [S1].");
+        msgs[5]["citations"] = json!([{"id": "S1", "title": "Harbour", "kind": "entity", "ref": "3"}]);
+        let before: Vec<String> = msgs.iter().map(|m| text_of(m).to_string()).collect();
+        let cfg = CompactCfg { enabled: true, at: 85, keep: 4 };
+        let idxs = plan(&msgs, 100, &cfg, &HashSet::new(), false).unwrap();
+        let reason = why(&msgs, &idxs, &cfg, &HashSet::new(), (16_384, "assumed"), false);
+        assert_eq!((reason["starred"].as_i64(), reason["questions"].as_i64(), reason["trigger"].as_str(), reason["window_source"].as_str()), (Some(1), Some(1), Some("auto"), Some("assumed")), "{reason}");
+        assert!(!transcript_line(&msgs[5]).contains("[S1]"));
+        let id = apply(&mut msgs, &idxs, "S", false, 9);
+        explain(&mut msgs, &id, &reason);
+        let summary = msgs.iter().find(|m| is_summary(m)).unwrap();
+        assert_eq!(summary["sources"], json!([{"title": "Harbour", "kind": "entity", "ref": "3"}]));
+        assert!(light(summary)["why"].is_object() && light(summary).get("shape").is_none());
+        assert!(system_block(&msgs).contains("Harbour"));
+        // a newer message arrives, then the compaction is undone
+        msgs.push(json!({"role": "user", "content": "newer"}));
+        assert!(undo_last(&mut msgs).is_some());
+        let after: Vec<String> = msgs.iter().map(|m| text_of(m).to_string()).collect();
+        assert_eq!(after[..before.len()], before[..], "the same order");
+        assert_eq!(after.last().unwrap(), "newer");
     }
 }

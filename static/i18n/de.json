@@ -1390,5 +1390,16 @@
  "new material allowed": "neues Material erlaubt",
  "facts only": "nur Fakten",
  "Cites text the AI wrote earlier, which is not your world's own: {list}.": "Zitiert früher von der KI geschriebenen Text, der nicht aus deiner Welt stammt: {list}.",
- "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "Die Welt, wie sie ist: Der Agent behauptet nur, was deine Quellen sagen. Neues Material: Er darf erfinden, soweit die Kreativitätseinstellung es erlaubt. Automatisch entscheidet nach dem Ziel."
+ "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "Die Welt, wie sie ist: Der Agent behauptet nur, was deine Quellen sagen. Neues Material: Er darf erfinden, soweit die Kreativitätseinstellung es erlaubt. Automatisch entscheidet nach dem Ziel.",
+ "Why: you pressed Compact now.": "Grund: Du hast „Jetzt komprimieren“ gedrückt.",
+ "Why: the history (about {n} tokens) passed {at}% of its room ({budget} tokens of a {window}-token window).": "Grund: Der Verlauf (etwa {n} Token) überschritt {at} % seines Platzes ({budget} Token eines Fensters von {window}).",
+ "The model's window is not known, so {window} tokens were assumed.": "Das Fenster des Modells ist unbekannt, daher wurden {window} Token angenommen.",
+ "newest messages: {n}": "neueste Nachrichten: {n}",
+ "starred: {n}": "markierte: {n}",
+ "open questions: {n}": "offene Fragen: {n}",
+ "answers with drafts to review: {n}": "Antworten mit zu prüfenden Entwürfen: {n}",
+ "unfinished: {n}": "unvollendet: {n}",
+ "Kept word for word": "Wörtlich behalten",
+ "Sources read in the summarised part": "Quellen im zusammengefassten Teil",
+ "This chat has changed: open it again": "Dieser Chat hat sich geändert: öffne ihn erneut"
 }

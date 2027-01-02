@@ -46,6 +46,26 @@
     return "Written by the AI. The AI reads this text instead of the earlier messages; you can edit it.";
   }
 
+  // why it happened and what was left alone (the server records it); `t` translates a fixed phrase
+  function whyLines(m, t) {
+    const w = m && m.why, say = (s, v) => Object.keys(v || {}).reduce((out, k) => out.split("{" + k + "}").join(v[k]), t ? t(s) : s);
+    const lines = [];
+    if (w) {
+      if (w.trigger === "asked") lines.push(say("Why: you pressed Compact now."));
+      else lines.push(say("Why: the history (about {n} tokens) passed {at}% of its room ({budget} tokens of a {window}-token window).", { n: w.history_tokens, at: w.at, budget: w.budget_tokens, window: w.window }));
+      if (w.window_source === "assumed") lines.push(say("The model's window is not known, so {window} tokens were assumed.", { window: w.window }));
+      const kept = [say("newest messages: {n}", { n: w.newest })];
+      if (w.starred) kept.push(say("starred: {n}", { n: w.starred }));
+      if (w.questions) kept.push(say("open questions: {n}", { n: w.questions }));
+      if (w.drafts) kept.push(say("answers with drafts to review: {n}", { n: w.drafts }));
+      if (w.unfinished) kept.push(say("unfinished: {n}", { n: w.unfinished }));
+      lines.push(say("Kept word for word") + ": " + kept.join(", "));
+    }
+    const src = (m && m.sources) || [];
+    if (src.length) lines.push(say("Sources read in the summarised part") + ": " + src.map((s) => s.title).join("; "));
+    return lines;
+  }
+
   function foldLabel(m, open) {
     const n = m.archive_count || m.summarised || 0;
     return (open ? "Hide" : "Show") + " the " + n + " message" + (n === 1 ? "" : "s") + " this replaces";
@@ -72,7 +92,7 @@
     return on ? "Auto-compact is on: from " + (s.compact_at || 85) + " % of the history budget, the newest " + (s.compact_keep || 8) + " messages stay whole." : "Auto-compact is off: only the newest messages that fit are sent.";
   }
 
-  const api = { PAGE, isSummary, pageQuery, fresh, loadEarlierLabel, prepend, shownLine, summaryTitle, summaryNote, foldLabel, compactResult, isCompacting, undoText, settingsLine };
+  const api = { PAGE, isSummary, pageQuery, fresh, loadEarlierLabel, prepend, shownLine, summaryTitle, summaryNote, whyLines, foldLabel, compactResult, isCompacting, undoText, settingsLine };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.wbCompact = api;
 })(typeof window !== "undefined" ? window : globalThis);

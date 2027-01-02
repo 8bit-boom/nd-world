@@ -1783,5 +1783,16 @@
  "new material allowed": "можно придумывать новое",
  "facts only": "только факты",
  "Cites text the AI wrote earlier, which is not your world's own: {list}.": "Ссылается на текст, написанный ИИ раньше, а не на ваш мир: {list}.",
- "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "О мире, как он есть: агент утверждает только то, что есть в ваших источниках. Создание нового: может придумывать в пределах настройки «Творчество». Автоматически — по тексту цели."
+ "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "О мире, как он есть: агент утверждает только то, что есть в ваших источниках. Создание нового: может придумывать в пределах настройки «Творчество». Автоматически — по тексту цели.",
+ "Why: you pressed Compact now.": "Почему: вы нажали «Сжать сейчас».",
+ "Why: the history (about {n} tokens) passed {at}% of its room ({budget} tokens of a {window}-token window).": "Почему: история (около {n} токенов) превысила {at}% отведённого места ({budget} токенов из окна в {window}).",
+ "The model's window is not known, so {window} tokens were assumed.": "Окно модели неизвестно, поэтому принято {window} токенов.",
+ "newest messages: {n}": "новейшие сообщения: {n}",
+ "starred: {n}": "отмеченные: {n}",
+ "open questions: {n}": "открытые вопросы: {n}",
+ "answers with drafts to review: {n}": "ответы с черновиками на проверку: {n}",
+ "unfinished: {n}": "незавершённые: {n}",
+ "Kept word for word": "Оставлено дословно",
+ "Sources read in the summarised part": "Источники из сжатой части",
+ "This chat has changed: open it again": "Чат изменился: откройте его заново"
 }

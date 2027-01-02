@@ -46,6 +46,7 @@ fn studio_router(s: Studio) -> axum::Router {
             } else if common::prompt_of(&v).contains("THINKING phase") && s.queue.lock().unwrap().front().is_some_and(|(p, _)| p.first().is_some_and(|t| t.starts_with("THINK:"))) { s.queue.lock().unwrap().pop_front().unwrap() } else if common::prompt_of(&v).contains("THINKING phase") { (vec!["1. The Iron Guild rules the gate [S1].".to_string()], 0) } else { let next = s.queue.lock().unwrap().pop_front(); next.unwrap_or_else(|| s.pieces.lock().unwrap().clone()) };
             // a request that did not ask for a stream (the answer ladder's: the chat summary) gets one JSON answer
             if !v["stream"].as_bool().unwrap_or(false) {
+                if wait < 10_000 { tokio::time::sleep(Duration::from_millis(wait)).await; }
                 return json_reply(200, json!({"choices": [{"message": {"content": pieces.concat()}, "finish_reason": "stop"}]}));
             }
             let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(1);
@@ -754,6 +755,7 @@ async fn a_long_chat_is_summarised_before_the_turn_and_the_summary_reaches_the_m
     assert!(msgs[0].get("archive").is_none(), "the page never gets the archive with the chat");
     // the newest messages stay whole; the question and the answer are at the end
     assert!(msgs[msgs.len() - 1]["content"].as_str().unwrap().contains("The tax stays."));
+    assert_eq!(msgs[msgs.len() - 1]["compacted"], true, "the page is told to show the chat again");
     assert_eq!(msgs[msgs.len() - 2]["content"], "And the dock fees?");
     assert!(msgs.len() < 31, "{} messages", msgs.len());
     // the model was asked to summarise (a transcript), then answered with the summary in its system prompt
@@ -783,11 +785,7 @@ async fn auto_compaction_can_be_switched_off_and_a_short_window_chat_is_left_alo
     let (_, v) = r.ask(json!({"chat_id": cid, "text": "Next?", "window": 8192})).await;
     r.finished(v["turn_id"].as_i64().unwrap()).await;
     assert!(r.chat(cid).await.iter().all(|m| m.get("auto_summary").is_none()));
-    // on again, but the window is unknown: nothing to measure against
     r.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"auto_compact": true}))).await;
-    let (_, v) = r.ask(json!({"chat_id": cid, "text": "Next?", "window": 0})).await;
-    r.finished(v["turn_id"].as_i64().unwrap()).await;
-    assert!(r.chat(cid).await.iter().all(|m| m.get("auto_summary").is_none()));
     let (_, s) = r.call("GET", "/api/ai/projects/11/wb-settings", None).await;
     assert_eq!((s["settings"]["auto_compact"].clone(), s["settings"]["compact_at"].clone(), s["settings"]["compact_keep"].clone()), (json!(true), json!(85), json!(8)));
     for bad in [json!({"auto_compact": "yes"}), json!({"compact_at": 10}), json!({"compact_keep": 2})] {
@@ -1125,3 +1123,87 @@ async fn a_looping_batch_item_is_asked_again() {
     let t = |i: usize| seen[i]["temperature"].as_f64().unwrap();
     assert!((t(1) - t(0) - 0.2).abs() < 0.001, "{} then {}", t(0), t(1));
 }
+
+#[tokio::test]
+async fn an_unknown_window_still_compacts_and_says_what_it_assumed_and_kept() {
+    let r = rig("compact_unknown", vec!["Ok."], 0).await;
+    let cid = seed_chat(&r, 30, 40);
+    r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/star"), Some(json!({"index": 4, "on": true}))).await;
+    r.s.queue.lock().unwrap().push_back((vec!["They settled the tax.".into()], 0));
+    let (_, v) = r.ask(json!({"chat_id": cid, "text": "Next?", "window": 0})).await;
+    r.finished(v["turn_id"].as_i64().unwrap()).await;
+    let msgs = r.chat(cid).await;
+    let s = msgs.iter().find(|m| m["auto_summary"] == true).expect("a summary");
+    let why = &s["why"];
+    assert_eq!((why["trigger"].as_str(), why["newest"].as_i64(), why["starred"].as_i64(), why["at"].as_i64()), (Some("auto"), Some(8), Some(1), Some(85)), "{why}");
+    assert!(why["window"].as_i64().unwrap() >= 2048 && ["assumed", "server"].contains(&why["window_source"].as_str().unwrap()), "{why}");
+    assert!(why["history_tokens"].as_i64().unwrap() * 100 > why["budget_tokens"].as_i64().unwrap() * 85);
+    assert_eq!(msgs[msgs.len() - 2]["content"], "Next?", "the latest request stays");
+}
+
+#[tokio::test]
+async fn a_star_meant_for_one_message_never_lands_on_another_after_a_compaction() {
+    let r = rig("compact_star", vec!["x"], 0).await;
+    let cid = seed_chat(&r, 20, 5);
+    // the page loaded the chat, then it was compacted: its places moved
+    let before = r.chat(cid).await;
+    r.s.queue.lock().unwrap().push_back((vec!["Summary.".into()], 0));
+    let (st, c) = r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/summarise"), Some(json!({}))).await;
+    assert_eq!((st, c["compacted"].as_i64()), (200, Some(12)), "{c}");
+    let m = &before[15];
+    let (st, v) = r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/star"), Some(json!({"index": 15, "on": true, "role": m["role"], "content": m["content"]}))).await;
+    assert_eq!(st, 200, "{v}");
+    let starred: Vec<Value> = r.chat(cid).await.into_iter().filter(|m| m["starred"] == true).collect();
+    assert_eq!(starred.len(), 1);
+    assert_eq!(starred[0]["content"], m["content"]);
+    // a message that is now inside the summary is refused, not swapped for the one in its old place
+    let gone = &before[2];
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/chats/{cid}/star"), Some(json!({"index": 2, "on": true, "role": gone["role"], "content": gone["content"]}))).await;
+    assert_eq!(st, 409);
+}
+
+#[tokio::test]
+async fn a_turn_stopped_while_it_is_summarising_leaves_the_chat_as_it_was() {
+    let r = rig("compact_stop", vec!["Ok."], 0).await;
+    let cid = seed_chat(&r, 30, 40);
+    r.s.queue.lock().unwrap().push_back((vec!["Late summary.".into()], 1500));
+    let (_, v) = r.ask(json!({"chat_id": cid, "text": "Next?", "window": 8192})).await;
+    let tid = v["turn_id"].as_i64().unwrap();
+    for _ in 0..100 {
+        if !r.s.seen.lock().unwrap().is_empty() { break; }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (st, _) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/cancel"), Some(json!({}))).await;
+    assert_eq!(st, 200);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let msgs = r.chat(cid).await;
+    assert!(msgs.iter().all(|m| m.get("auto_summary").is_none()), "{msgs:?}");
+    assert!(msgs.len() >= 30);
+}
+
+#[tokio::test]
+async fn a_resumed_answer_keeps_its_question_and_partial_text_through_compaction() {
+    let r = rig("compact_resume", vec!["half an answer "], 10_000).await;
+    let cid = seed_chat(&r, 30, 40);
+    r.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"auto_compact": false, "compact_keep": 4}))).await;
+    let (_, v) = r.ask(json!({"chat_id": cid, "text": "And the dock fees?", "window": 8192})).await;
+    let tid = v["turn_id"].as_i64().unwrap();
+    for _ in 0..100 {
+        let (_, p) = r.call("GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await;
+        if p["text"].as_str().is_some_and(|t| t.contains("half")) { break; }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    // the server stops, comes back, and compaction is on again when the GM resumes
+    nd_gateway::startup::sweep_interrupted(&r.t.cfg);
+    r.call("POST", "/api/ai/projects/11/wb-settings", Some(json!({"auto_compact": true}))).await;
+    *r.s.pieces.lock().unwrap() = (vec!["and the rest.".into()], 0);
+    r.s.queue.lock().unwrap().push_back((vec!["Earlier talk.".into()], 0));
+    let (st, resumed) = r.call("POST", &format!("/api/ai/projects/11/turns/{tid}/resume"), Some(json!({"client_key": "resume-compact"}))).await;
+    assert_eq!(st, 200, "{resumed}");
+    r.finished(resumed["turn_id"].as_i64().unwrap()).await;
+    let msgs = r.chat(cid).await;
+    assert!(msgs.iter().any(|m| m["auto_summary"] == true), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m["content"] == "And the dock fees?"), "the question stays");
+    assert!(msgs.iter().any(|m| m["turn"] == tid), "the cut-off answer stays resumable or finished: {msgs:?}");
+}
+

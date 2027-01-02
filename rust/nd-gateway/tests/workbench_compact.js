@@ -42,3 +42,14 @@ test("the compacting status and the settings line", () => {
   assert.match(c.settingsLine({ auto_compact: false }), /off/);
   assert.match(c.settingsLine({}), /on: from 85 %.*newest 8/);
 });
+
+test("a summary says why it was made, what stayed and what was read", () => {
+  const lines = c.whyLines({ auto_summary: true, why: { trigger: "auto", history_tokens: 5000, at: 85, budget_tokens: 4096, window: 16384, window_source: "assumed", newest: 8, starred: 1, questions: 0, drafts: 2, unfinished: 0 }, sources: [{ title: "Harbour" }] });
+  assert.equal(lines.length, 4);
+  assert.match(lines[0], /about 5000 tokens\) passed 85% of its room \(4096 tokens of a 16384-token window/);
+  assert.match(lines[1], /16384 tokens were assumed/);
+  assert.equal(lines[2], "Kept word for word: newest messages: 8, starred: 1, answers with drafts to review: 2");
+  assert.equal(lines[3], "Sources read in the summarised part: Harbour");
+  assert.match(c.whyLines({ why: { trigger: "asked", newest: 8 } })[0], /Compact now/);
+  assert.deepEqual(c.whyLines({ auto_summary: true }), [], "an older summary has no reason recorded");
+});
