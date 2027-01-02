@@ -1867,5 +1867,6 @@
  "Starting at session time is not turned on for this project": "Запуск во время сессии не включён для этого проекта",
  "No confirmed session is on now": "Сейчас нет подтверждённой сессии",
  "Already started for this session": "Для этой сессии уже запущено",
- "No such session in this world": "В этом мире нет такой сессии"
+ "No such session in this world": "В этом мире нет такой сессии",
+ "This audit cannot be continued yet: try again in a moment": "Эту проверку пока нельзя продолжить: попробуйте через мгновение"
 }

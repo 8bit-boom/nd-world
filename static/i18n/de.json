@@ -1475,5 +1475,6 @@
  "Starting at session time is not turned on for this project": "Der Start zur Sitzungszeit ist für dieses Projekt nicht aktiviert",
  "No confirmed session is on now": "Gerade läuft keine bestätigte Sitzung",
  "Already started for this session": "Für diese Sitzung bereits gestartet",
- "No such session in this world": "Keine solche Sitzung in dieser Welt"
+ "No such session in this world": "Keine solche Sitzung in dieser Welt",
+ "This audit cannot be continued yet: try again in a moment": "Diese Prüfung kann noch nicht fortgesetzt werden: versuche es gleich noch einmal"
 }

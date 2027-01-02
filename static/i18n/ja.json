@@ -1475,5 +1475,6 @@
  "Starting at session time is not turned on for this project": "このプロジェクトではセッション時の開始が無効です",
  "No confirmed session is on now": "現在開催中の確定セッションはありません",
  "Already started for this session": "このセッションでは開始済みです",
- "No such session in this world": "このワールドにそのセッションはありません"
+ "No such session in this world": "このワールドにそのセッションはありません",
+ "This audit cannot be continued yet: try again in a moment": "この監査はまだ再開できません。少し待ってからもう一度お試しください"
 }

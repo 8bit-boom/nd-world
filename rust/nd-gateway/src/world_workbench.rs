@@ -4231,7 +4231,7 @@ fn blocking(
                 if findings::resume(cfg, &db, wid, pid, jid) {
                     return reply(StatusCode::OK, &list_jobs(&db, wid, pid));
                 }
-                return detail(StatusCode::CONFLICT, "This audit cannot be continued");
+                return detail(StatusCode::CONFLICT, "This audit cannot be continued yet: try again in a moment");
             }
             if playbook_of.as_deref() == Some(longtext::PLAYBOOK) {
                 return match longtext::resume(cfg, &db, wid, pid, jid) {

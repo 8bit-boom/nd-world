@@ -3,6 +3,7 @@
 //! opt-in phase (`use_model`). GM only: findings quote GM text and are never reachable by a player.
 use super::*;
 use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 
 use super::agent::{insert_artifact, insert_job, job_finish, job_progress, job_status, still_running};
 
@@ -16,6 +17,22 @@ const STEPS: [(&str, &str, &[&str]); 5] = [
     ("facts", "Check for facts older than the entries they name", &["stale_fact"]),
     ("claims", "Check saved answers for claims without a source", &["unsupported_claim"]),
 ];
+/// Jobs whose model reading is still under way here: a paused one needs a moment to end its call, and must not be read twice at once
+static READING: Mutex<Vec<(String, i64)>> = Mutex::new(Vec::new());
+
+struct Reading(String, i64);
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        READING.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| !(r.0 == self.0 && r.1 == self.1));
+    }
+}
+
+fn still_reading(cfg: &Config, jid: i64) -> bool {
+    let db = cfg.db_path.to_string_lossy();
+    READING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|r| r.0 == db && r.1 == jid)
+}
+
 /// How many saved answers the claims check reads
 const ANSWERS_READ: i64 = 60;
 const PER_CHECK: usize = 200;
@@ -445,9 +462,13 @@ fn advance(cfg: &Config, db: &Connection, wid: i64, pid: i64, jid: i64) {
         return;
     };
     let cfg = cfg.clone();
+    let path = cfg.db_path.to_string_lossy().into_owned();
+    READING.lock().unwrap_or_else(|e| e.into_inner()).push((path.clone(), jid));
+    let reading = Reading(path, jid);
     let think = Think::for_project(db, wid, pid, &Map::new());
     let lang = language::of_flow(db, wid, pid, None, "", "en").tail();
     handle.spawn(async move {
+        let _reading = reading;
         crate::ai::call::in_job(still_running(&cfg, jid), model_phase(cfg.clone(), wid, pid, jid, lang, think)).await
     });
 }
@@ -513,7 +534,7 @@ pub(crate) fn pause(db: &Connection, wid: i64, pid: i64, jid: i64) -> bool {
 
 /// Go on with a paused (or restart-stopped) audit job. False: there is nothing to continue.
 pub(crate) fn resume(cfg: &Config, db: &Connection, wid: i64, pid: i64, jid: i64) -> bool {
-    if open_job(db, wid, pid).is_some_and(|other| other != jid) {
+    if still_reading(cfg, jid) || open_job(db, wid, pid).is_some_and(|other| other != jid) {
         return false;
     }
     let claimed = db.execute("UPDATE ai_project_jobs SET status='running',error='',updated_at=?1 WHERE id=?2 AND world_id=?3 AND project_id=?4 AND playbook=?5 AND status IN ('paused','interrupted')",

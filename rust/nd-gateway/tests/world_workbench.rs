@@ -430,7 +430,7 @@ async fn project_list_says_what_needs_attention() {
     let (status, list) = call(&t.app, "GET", "/api/ai/projects", &t.gm, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     let project = list["projects"].as_array().unwrap().iter().find(|p| p["id"] == 11).unwrap();
-    assert_eq!(project["attention"], json!({"drafts": 2, "jobs": 4, "asks": 1}), "{list}");
+    assert_eq!(project["attention"], json!({"drafts": 2, "jobs": 4, "asks": 1, "findings": 0}), "{list}");
     let (status, jobs) = call(&t.app, "GET", "/api/ai/projects/11/jobs", &t.gm, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{jobs}");
     assert_eq!(jobs["active_jobs"], 4, "{jobs}");

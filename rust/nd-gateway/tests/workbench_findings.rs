@@ -91,6 +91,18 @@ impl Rig {
         let cfg = self.t.cfg.clone();
         tokio::task::spawn_blocking(move || nd_gateway::world_workbench::run_due_schedules(&cfg)).await.unwrap();
     }
+    /// Continue, once the stopped call has ended
+    async fn resume(&self, id: i64) {
+        for _ in 0..200 {
+            let (s, b) = self.call("POST", &format!("/api/ai/projects/11/jobs/{id}/restart"), None).await;
+            if s == 200 {
+                return;
+            }
+            assert_eq!(s, 409, "{b}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("job {id} could not be continued");
+    }
     /// One problem of each kind the rules look for
     fn broken_world(&self) {
         self.entity(901, "Harbour Gate", "The [[Sunken Archive]] lies below.", "2026-12-20 10:00:00.000000");
@@ -264,8 +276,7 @@ async fn a_model_reading_can_be_paused_continued_and_cancelled() {
     assert_eq!(r.count("SELECT COUNT(*) FROM ai_project_jobs"), 1);
 
     r.s.delay_ms.store(0, Ordering::SeqCst);
-    let (s, b) = r.call("POST", &format!("/api/ai/projects/11/jobs/{jid}/restart"), None).await;
-    assert_eq!(s, 200, "{b}");
+    r.resume(jid).await;
     r.wait_status(jid, "completed").await;
     let (_, result) = r.job(jid);
     assert_eq!(result["done"], result["total"], "{result}");
@@ -286,7 +297,6 @@ async fn a_model_reading_can_be_paused_continued_and_cancelled() {
     nd_gateway::startup::sweep_interrupted(&r.t.cfg);
     assert_eq!(r.job(jid).0, "interrupted");
     r.s.delay_ms.store(0, Ordering::SeqCst);
-    let (s, b) = r.call("POST", &format!("/api/ai/projects/11/jobs/{jid}/restart"), None).await;
-    assert_eq!(s, 200, "{b}");
+    r.resume(jid).await;
     r.wait_status(jid, "completed").await;
 }

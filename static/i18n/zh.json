@@ -1475,5 +1475,6 @@
  "Starting at session time is not turned on for this project": "该项目未启用场次时启动",
  "No confirmed session is on now": "当前没有进行中的已确认场次",
  "Already started for this session": "该场次已启动过",
- "No such session in this world": "该世界中没有这个场次"
+ "No such session in this world": "该世界中没有这个场次",
+ "This audit cannot be continued yet: try again in a moment": "暂时无法继续该审查：请稍后再试"
 }
