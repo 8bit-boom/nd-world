@@ -128,3 +128,62 @@ async fn the_chronicler_is_given_and_shows_only_what_the_asker_could_open() {
         assert!(again.starts_with("data: ") && again.contains("entity:900"), "{who}: {again}");
     }
 }
+
+#[tokio::test]
+async fn remembered_choices_fill_what_a_request_leaves_out_and_never_replace_what_it_says() {
+    let (url, _) = studio("Done.").await;
+    let t = common::start("sources_remembered.db").await;
+    common::point_ai_at(&t, &url);
+    db(&t).execute_batch(&format!("INSERT INTO ai_projects (id, world_id, name, notes, created_at, updated_at) VALUES (11, 1, 'P', '', {AT}, {AT});")).unwrap();
+    // nothing saved: the shipped defaults
+    let (_, used, req) = turn(&t, json!({})).await;
+    assert_eq!((used["think"].as_str(), used["creativity"].as_str(), used["deep"].as_bool()), (Some("off"), Some("gaps"), Some(false)), "{used}");
+    assert_eq!(req["creativity"], "gaps");
+    // saved choices apply where the request says nothing
+    let (st, v) = call(&t, "POST", "/api/ai/projects/11/wb-settings", Some(json!({"run": {"think": "high", "deep": true}, "composer": {"creativity": "lore", "format": "plain", "length_words": 250}}))).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!((v["settings"]["run"]["think"].as_str(), v["settings"]["run"]["deep"].as_bool()), (Some("high"), Some(true)));
+    let (first, used, req) = turn(&t, json!({})).await;
+    assert_eq!((used["think"].as_str(), used["creativity"].as_str(), used["format"].as_str(), used["words"].as_i64(), used["deep"].as_bool()), (Some("high"), Some("lore"), Some("plain"), Some(250), Some(true)), "{used}");
+    assert_eq!((req["level"].as_str(), req["creativity"].as_str()), (Some("high"), Some("lore")), "the stored request holds them too");
+    // what the request says wins
+    let (_, used, _) = turn(&t, json!({"think": "off", "creativity": "wild", "deep": false, "length_words": 0})).await;
+    assert_eq!((used["think"].as_str(), used["creativity"].as_str(), used["deep"].as_bool(), used["words"].as_i64()), (Some("off"), Some("wild"), Some(false), Some(0)), "{used}");
+    // continuing an answer keeps that answer's options, not the ones saved since
+    let (st, v) = call(&t, "POST", "/api/ai/projects/11/wb-settings", Some(json!({"run": {"think": "low"}, "composer": {"creativity": "inventive"}}))).await;
+    assert_eq!(st, 200, "{v}");
+    let (_, used, _) = turn(&t, json!({"continue_of": first})).await;
+    assert_eq!((used["think"].as_str(), used["creativity"].as_str()), (Some("high"), Some("lore")), "{used}");
+    // a stale or damaged saved value is not applied, and a bad one is refused
+    assert_eq!(call(&t, "POST", "/api/ai/projects/11/wb-settings", Some(json!({"run": {"think": "very high!"}}))).await.0, 422);
+    assert_eq!(call(&t, "POST", "/api/ai/projects/11/wb-settings", Some(json!({"run": {"speed": true}}))).await.0, 422);
+    db(&t).execute("UPDATE ai_projects SET wb_settings_json = '{\"run\": {\"think\": 7}, \"composer\": {\"creativity\": \"gone\", \"length_words\": 9999999}}' WHERE id = 11", []).unwrap();
+    let (_, used, _) = turn(&t, json!({})).await;
+    assert_eq!((used["think"].as_str(), used["creativity"].as_str(), used["words"].as_i64()), (Some("off"), Some("gaps"), Some(10_000)), "{used}");
+}
+
+async fn call(t: &common::TestApp, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+    let (status, _, text) = common::send(&t.app, method, path, &t.gm, body, &[]).await;
+    (status.as_u16(), serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text)))
+}
+
+/// One finished turn: its id, the "used" line of its question and the request it stored
+async fn turn(t: &common::TestApp, extra: Value) -> (i64, Value, Value) {
+    let mut body = json!({"text": "Write the entity text for a salt guild", "paste_ready": true, "window": 0, "system_template": "EVIDENCE:\n{{EVIDENCE}}"});
+    for (k, v) in extra.as_object().unwrap() {
+        body[k] = v.clone();
+    }
+    let (st, v) = call(t, "POST", "/api/ai/projects/11/turns", Some(body)).await;
+    assert_eq!(st, 200, "{v}");
+    let (tid, cid) = (v["turn_id"].as_i64().unwrap(), v["chat_id"].as_i64().unwrap());
+    for _ in 0..300 {
+        if call(t, "GET", &format!("/api/ai/projects/11/turns/{tid}"), None).await.1["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let chat = call(t, "GET", &format!("/api/ai/projects/11/chats/{cid}"), None).await.1;
+    let used = chat["messages"].as_array().unwrap().iter().rev().find(|m| m["role"] == "user").unwrap()["used"].clone();
+    let stored: String = db(t).query_row("SELECT req_json FROM ai_chat_turns WHERE id=?1", [tid], |r| r.get(0)).unwrap();
+    (tid, used, serde_json::from_str::<Value>(&stored).unwrap())
+}

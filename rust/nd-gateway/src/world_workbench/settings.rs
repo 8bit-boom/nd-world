@@ -185,6 +185,54 @@ pub(crate) fn project_composer(db: &Connection, wid: i64, pid: i64) -> Value {
     load_raw(db, wid, pid).get("composer").filter(|c| c.is_object()).cloned().unwrap_or_else(|| json!({}))
 }
 
+/// The choices kept beside the composer's: the Think level and its switches. `think` is a level name as the model lists it.
+fn read_run(v: &Value) -> Result<Map<String, Value>, String> {
+    let Some(o) = v.as_object() else { return Err("run must be an object".into()) };
+    for (k, val) in o {
+        let ok = match k.as_str() {
+            "think" => val.as_str().is_some_and(|t| !t.is_empty() && t.len() <= 24 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')),
+            "preserve" | "deep" | "extra_passes" => val.is_boolean(),
+            _ => return Err(format!("run.{k} is not an option")),
+        };
+        if !ok { return Err(format!("run.{k} has a value that is not one of its choices")); }
+    }
+    Ok(o.clone())
+}
+
+pub(crate) fn project_run(db: &Connection, wid: i64, pid: i64) -> Map<String, Value> {
+    load_raw(db, wid, pid).get("run").and_then(|v| read_run(v).ok()).unwrap_or_default()
+}
+
+/// What a request does not say is what the GM last chose for this project: the request itself first, then `earlier` (the answer it continues),
+/// then the saved choices, then (for the Think level) the project's own default. Nothing a request says is ever replaced.
+pub(crate) fn remembered(db: &Connection, wid: i64, pid: i64, input: &Map<String, Value>, earlier: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = input.clone();
+    let composer = project_composer(db, wid, pid);
+    let run = project_run(db, wid, pid);
+    let instructions: Value = db.query_row("SELECT COALESCE(instructions_json,'{}') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get::<_, String>(0))
+        .ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    let keys: [(&str, Option<&Value>); 8] = [
+        ("think", run.get("think").or_else(|| instructions.get("think").filter(|v| v.as_str().is_some_and(|s| !s.is_empty())))),
+        ("preserve", run.get("preserve")), ("deep", run.get("deep")), ("extra_passes", run.get("extra_passes")),
+        ("creativity", composer.get("creativity")), ("paste_format", composer.get("format")), ("length_words", composer.get("length_words")), ("web", composer.get("web")),
+    ];
+    for (key, saved) in keys {
+        if out.get(key).is_none_or(Value::is_null) {
+            if let Some(v) = earlier.get(key).or(saved) {
+                out.insert(key.to_string(), v.clone());
+            }
+        }
+    }
+    for key in ["light", "ask_first"] {
+        if out.get(key).is_none_or(Value::is_null) {
+            if let Some(v) = composer.get(key) {
+                out.insert(key.to_string(), v.clone());
+            }
+        }
+    }
+    out
+}
+
 /// (ET-11) The Entities tab's own options, apart from the composer's so the two never change each other
 const ENTITY_WORDS: [i64; 4] = [120, 300, 700, 1500];
 
@@ -235,6 +283,15 @@ pub(crate) fn entity_output_language(db: &Connection, wid: i64, pid: i64) -> Str
 fn save_ask_keys(saved: &mut Value, input: &Map<String, Value>) -> Result<(), String> {
     if let Some(v) = input.get("prefs") {
         saved["prefs"] = json!(read_prefs(v)?);
+    }
+    if let Some(v) = input.get("run") {
+        // a partial update, like the composer's; null forgets them
+        if v.is_null() { saved["run"] = json!({}); } else {
+            let new = read_run(v)?;
+            let mut cur = saved.get("run").and_then(Value::as_object).cloned().unwrap_or_default();
+            cur.extend(new);
+            saved["run"] = Value::Object(cur);
+        }
     }
     if let Some(v) = input.get("composer") {
         // a partial update merges into what is saved; null clears everything ("Reset options")
@@ -467,7 +524,7 @@ pub(super) fn serve(cfg: &crate::config::Config, db: &Connection, wid: i64, pid:
     reply(StatusCode::OK, &json!({
         "ok": true, "model": model, "writers": super::world_fit::writers(cfg, db), "kinds": super::entity_draft::kinds(db, wid), "detected": loaded, "automatic": auto.map(|p| p.name), "choice": if chosen.is_empty() { "auto" } else { &chosen },
         "profiles": crate::model_profile::all().into_iter().map(|(id, name)| json!({"id": id, "name": name})).collect::<Vec<_>>(),
-        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline, "auto_compact": compact.enabled, "compact_at": compact.at, "compact_keep": compact.keep, "prefs": project_prefs(db, wid, pid), "composer": project_composer(db, wid, pid), "entity_tab": project_entity_tab(db, wid, pid), "output_language": output_language(db, wid, pid).unwrap_or_else(|| "auto".into()), "entity_output_language": entity_output_language(db, wid, pid), "look_pictures": look_pictures(db, wid, pid)},
+        "settings": {"sampling": project, "script_followup": project_followup(db, wid, pid), "ask_mode": ask.mode, "max_asks": ask.max_asks, "variants": ask.variants, "inline_variants": ask.inline, "auto_compact": compact.enabled, "compact_at": compact.at, "compact_keep": compact.keep, "prefs": project_prefs(db, wid, pid), "composer": project_composer(db, wid, pid), "run": project_run(db, wid, pid), "entity_tab": project_entity_tab(db, wid, pid), "output_language": output_language(db, wid, pid).unwrap_or_else(|| "auto".into()), "entity_output_language": entity_output_language(db, wid, pid), "look_pictures": look_pictures(db, wid, pid)},
         "effective": eff, "line": line(&eff), "notices": b.as_ref().map(|b| notices(b, &model, think, &Map::new(), &project)).unwrap_or_default(),
         "profile": prof.map(|p| json!({"id": p.id, "name": p.name, "off": off})),
         "recommended": prof.map(|p| Value::Object(p.sampling_for(crate::model_profile::loaded_quant(&model).as_deref(), think).to_options())),

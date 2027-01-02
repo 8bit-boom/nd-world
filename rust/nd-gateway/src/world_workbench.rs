@@ -1029,13 +1029,15 @@ impl Think {
         let levels = levels_of(settings::backend_for(db, wid, pid));
         let raw: String = db.query_row("SELECT COALESCE(instructions_json,'{}') FROM ai_projects WHERE id=?1 AND world_id=?2", params![pid, wid], |r| r.get(0)).unwrap_or_default();
         let ins: Value = serde_json::from_str(&raw).unwrap_or(json!({}));
-        let mut t = Think::asked(input.get("think"), &levels).or_else(|| Think::asked(ins.get("think"), &levels)).unwrap_or_default();
+        // what this job says, else what the GM last chose for the project, else the project's default
+        let run = settings::project_run(db, wid, pid);
+        let mut t = Think::asked(input.get("think"), &levels).or_else(|| Think::asked(run.get("think"), &levels)).or_else(|| Think::asked(ins.get("think"), &levels)).unwrap_or_default();
         t.preserve = match input.get("preserve_thinking") {
             Some(Value::Bool(b)) => *b,
-            _ => ins.get("preserve_thinking").and_then(Value::as_bool).unwrap_or(false),
+            _ => run.get("preserve").or_else(|| ins.get("preserve_thinking")).and_then(Value::as_bool).unwrap_or(false),
         };
         t.sampling = settings::explicit(db, wid, pid, input);
-        t.extra_passes = input.get("extra_passes").and_then(Value::as_bool).unwrap_or(false);
+        t.extra_passes = input.get("extra_passes").or_else(|| run.get("extra_passes")).and_then(Value::as_bool).unwrap_or(false);
         t.light = input.get("light").and_then(Value::as_str).map(str::to_string)
             .or_else(|| settings::project_composer(db, wid, pid).get("light").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
         t

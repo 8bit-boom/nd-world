@@ -177,6 +177,26 @@ struct Req {
     author: i64,
 }
 
+impl Req {
+    /// The options a "continue" of this answer keeps, under the names the request uses
+    fn choices(&self) -> Map<String, Value> {
+        let v = json!({"think": self.level, "preserve": self.preserve, "deep": self.deep, "extra_passes": self.extra_passes, "web": self.web,
+            "creativity": self.creativity, "paste_format": self.paste_format, "length_words": self.length_words, "light": self.light});
+        v.as_object().cloned().unwrap_or_default()
+    }
+
+    /// The options this answer is written with, as the chat shows them under the question
+    fn used(&self, prefs: usize) -> Value {
+        let mut v = json!({"think": self.level, "ask_mode": self.ask_mode, "deep": self.deep, "web": self.web, "ask_first": self.ask_first, "remembered": prefs});
+        if self.create || self.paste_ready {
+            v["creativity"] = json!(self.creativity);
+            v["format"] = json!(self.paste_format);
+            v["words"] = json!(self.length_words);
+        }
+        v
+    }
+}
+
 /// (SM-12) The one output format of a turn: only its text is added to the prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Output {
@@ -2268,6 +2288,19 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
         }
     }
     let base = a.req.clone();
+    // a new answer takes what the request leaves out from the project's remembered choices (a continued answer keeps its own options)
+    let filled;
+    let input = if base.is_none() {
+        let earlier = input.get("continue_of").and_then(Value::as_i64)
+            .and_then(|t| db.query_row("SELECT req_json FROM ai_chat_turns WHERE id=?1 AND project_id=?2 AND world_id=?3", params![t, pid, wid], |r| r.get::<_, String>(0)).ok())
+            .and_then(|j| serde_json::from_str::<Req>(&j).ok())
+            .map(|r| r.choices())
+            .unwrap_or_default();
+        filled = super::settings::remembered(db, wid, pid, input, &earlier);
+        &filled
+    } else {
+        input
+    };
     let over = match super::language::override_of(input) { Ok(o) => o, Err(e) => return detail(StatusCode::UNPROCESSABLE_ENTITY, &e) };
     let page = if a.page.is_empty() { "en".to_string() } else { a.page.clone() };
     let level = if let Some(b) = &base { b.level.clone() } else { let l = clean(input.get("think").and_then(Value::as_str).unwrap_or("off"), 24); if l.is_empty() || l.eq_ignore_ascii_case("none") { "off".to_string() } else { l } }; // `none` is Off, never a level
@@ -2524,6 +2557,15 @@ fn begin(cfg: &Config, db: &Connection, wid: i64, pid: i64, input: &Map<String, 
             }
         }
         let _ = db.execute("UPDATE ai_chat_turns SET req_json=?1 WHERE id=?2", params![serde_json::to_string(&req).unwrap_or_default(), tid]);
+        // what this answer is really being written with, shown under the question it belongs to
+        if base.is_none() && !regenerate && !a.no_chat {
+            if let Some(mut saved) = chat_messages(db, wid, pid, cid) {
+                if let Some(question) = saved.iter_mut().rev().find(|m| m["role"] == "user") {
+                    question["used"] = req.used(super::settings::project_prefs(db, wid, pid).len());
+                    store_chat(db, cid, &saved);
+                }
+            }
+        }
         Ok((tid, cid, req))
     })();
     match made {

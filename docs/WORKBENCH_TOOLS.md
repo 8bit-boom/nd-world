@@ -430,3 +430,11 @@ A button the GM turned on stays on until turned off; the automatic detection of 
 - The players' Chronicler numbers what it gives the model (`[F1]` facts, `[S1]` entries), sends them as a `{"sources": [...]}` stream frame before the
   answer, and the page lists the cited ones. Entries follow the entry page's own rule (section level, visibility, grants) and excerpts are the asker's
   text. A fact links to `/facts` only for someone who may open it. Only the GM is told a source's visibility. Code: `sources.rs`, `ai.rs`.
+
+## Remembered choices
+
+A new answer takes what its request leaves out from the project's saved choices: the Think level and `preserve`, `deep`, `extra_passes`
+(`wb-settings` key `run`), `creativity`, layout, length, `web`, `light`, `ask_first` (key `composer`), then the project's default Think level. What a
+request says is never replaced. A "continue" keeps the continued answer's options; answering questions and resuming keep the stored request. Agent
+runs and audits read `run` too; the Entities tab's prompts now carry the remembered preference lines. The effective options are stored in the turn's
+request and shown under the question ("Used: …"), including the ask mode the server chose (`assume` when ✨ Create answers at once).

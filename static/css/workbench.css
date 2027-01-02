@@ -64,6 +64,7 @@
 .wb-cite{display:inline-block;font-size:.72rem;padding:0 .3rem;margin:0 .1rem;border:1px solid var(--neon3,#4a6a78);border-radius:4px;color:var(--neon-text,var(--neon));text-decoration:none;vertical-align:baseline}
 a.wb-cite[href]:hover{background:var(--bg3)}
 .wb-msg-cites{font-size:.74rem;color:var(--text-dim);display:flex;gap:.3rem;flex-wrap:wrap;align-items:center}
+.wb-used{font-size:.72rem;color:var(--text-dim);margin-top:.2rem;overflow-wrap:anywhere}
 .wb-evidence-check{font-size:.76rem;border-left:3px solid var(--neon3,#4a6a78);padding:.1rem .5rem;min-width:0}
 .wb-evidence-check p{margin:.15rem 0}
 .wb-sources{font-size:.74rem;color:var(--text-dim);min-width:0}

@@ -68,7 +68,8 @@ pub(super) fn brief(db: &Connection, wid: i64, pid: i64, kind: &str, query: &str
     } else {
         super::create_ctx::brief_short(db, wid, pid, kind, query, 250)
     };
-    facts + super::style_guide::writing_block(db, wid, !large).as_str()
+    // the remembered choices hold here as in the chat, so they are not asked about again
+    facts + super::style_guide::writing_block(db, wid, !large).as_str() + super::settings::prefs_text(&super::settings::project_prefs(db, wid, pid)).as_str()
 }
 
 /// Text without its hidden blocks (`[gmonly]`, `[for=…]`, `[reveal=…]`)

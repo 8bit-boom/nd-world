@@ -475,7 +475,12 @@ function wbThinkSet(level, remember) {
   document.querySelectorAll('#wb-think-seg [data-think]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.think === level)));
   const h = document.getElementById('wb-think-hint'); if (h) h.textContent = wbThinkHint(level);
   const keep = document.getElementById('wb-think-keep'); if (keep) keep.style.display = level === 'off' ? 'none' : '';
-  if (remember && typeof _wbProject !== 'undefined' && _wbProject) { try { localStorage.setItem('wb_think:' + _wbProject.id, level); } catch (e) { /* ok */ } }
+  if (remember && typeof _wbProject !== 'undefined' && _wbProject) { try { localStorage.setItem('wb_think:' + _wbProject.id, level); } catch (e) { /* ok */ } wbRunSave({ think: level }); }
+}
+// the Think level and its switches are kept with the project as well, so new tasks, agent runs and other devices use them
+function wbRunSave(run) {
+  if (typeof _wbProject === 'undefined' || !_wbProject) return;
+  fetch('/api/ai/projects/' + _wbProject.id + '/wb-settings', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ run }) }).catch(() => {});
 }
 async function wbThinkInit(project) {
   const mine = ++_wbThinkSeq, pid = Number(project.id) || 0;
@@ -484,6 +489,11 @@ async function wbThinkInit(project) {
     const r = await fetch('/api/ai/projects/' + project.id + '/think-levels', { credentials: 'same-origin' });
     d = r.ok ? await r.json() : null;
   } catch (e) { /* the usual four */ }
+  let run = {};
+  try {
+    const r = await fetch('/api/ai/projects/' + project.id + '/wb-settings', { credentials: 'same-origin', cache: 'no-store' });
+    if (r.ok) run = ((await r.json()).settings || {}).run || {};
+  } catch (e) { /* this browser's copy */ }
   if (mine !== _wbThinkSeq || wbProjectId() !== pid) return;
   if (d && Array.isArray(d.levels) && d.levels.length) _wbLevels = window.NdEffort ? window.NdEffort.normalize(d.levels) : d.levels;
   _wbReport = d || {};
@@ -491,23 +501,25 @@ async function wbThinkInit(project) {
   const extra = document.getElementById('wb-extra-passes-wrap'); if (extra) extra.style.display = _wbNative ? '' : 'none';
   let saved = null;
   try { saved = localStorage.getItem('wb_think:' + project.id); } catch (e) { /* ok */ }
-  const want = [saved, project.instructions && project.instructions.think].map((l) => (l ? wbLevelFor(l) : '')).find((l) => l) || 'off';
+  const want = [run.think, saved, project.instructions && project.instructions.think].map((l) => (l ? wbLevelFor(l) : '')).find((l) => l) || 'off';
   wbThinkDraw();
   try { const c = document.getElementById('wb-preserve'); if (c) c.checked = localStorage.getItem('wb_preserve:' + project.id) === '1'; } catch (e) { /* ok */ }
   if (window.wbInputMemory) {
     [['deep', 'wb-deep'], ['extra_passes', 'wb-extra-passes'], ['add_files', 'wb-add-files']].forEach(([name, id]) => {
       const el = document.getElementById(id);
-      if (el) el.checked = window.wbInputMemory.readFlag(localStorage, name, project.id);
+      if (el) el.checked = typeof run[name] === 'boolean' ? run[name] : window.wbInputMemory.readFlag(localStorage, name, project.id);
     });
   }
+  if (typeof run.preserve === 'boolean') { const c = document.getElementById('wb-preserve'); if (c) c.checked = run.preserve; }
   wbThinkSet(want, false);
   const sel = document.getElementById('project-think-input'); if (sel) sel.value = wbLevelFor(project.instructions && project.instructions.think);
 }
-document.addEventListener('change', (e) => { if (e.target && e.target.id === 'wb-preserve') { try { localStorage.setItem('wb_preserve:' + (_wbProject ? _wbProject.id : ''), e.target.checked ? '1' : ''); } catch (x) { /* ok */ } } });
+document.addEventListener('change', (e) => { if (e.target && e.target.id === 'wb-preserve') { try { localStorage.setItem('wb_preserve:' + (_wbProject ? _wbProject.id : ''), e.target.checked ? '1' : ''); } catch (x) { /* ok */ } wbRunSave({ preserve: e.target.checked }); } });
 document.addEventListener('change', (e) => {
   const id = e.target && e.target.id;
   if ((id === 'wb-deep' || id === 'wb-extra-passes' || id === 'wb-add-files') && typeof _wbProject !== 'undefined' && _wbProject && window.wbInputMemory) {
     window.wbInputMemory.saveFlag(localStorage, id === 'wb-deep' ? 'deep' : id === 'wb-add-files' ? 'add_files' : 'extra_passes', _wbProject.id, e.target.checked);
+    if (id !== 'wb-add-files') wbRunSave({ [id === 'wb-deep' ? 'deep' : 'extra_passes']: e.target.checked });
   }
 });
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#wb-think-seg [data-think]'); if (b) wbThinkSet(b.dataset.think, true); });

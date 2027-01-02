@@ -178,6 +178,7 @@
     if (m.role === "assistant" && m.ask && root.wbAsk) wrap.appendChild(askCard(m));
     if (m.role === "assistant" && m._prose && root.wbAsk) wrap.appendChild(proseCard(m));
     if (m.role === "user" && m.attachments && m.attachments.length && typeof ndAiRenderAttachmentChips === "function") wrap.appendChild(ndAiRenderAttachmentChips(m.attachments));
+    if (m.role === "user" && m.used) wrap.appendChild(usedLine(m.used));
     if (m.role === "assistant") {
       if (m.ms) {
         const meta = document.createElement("div"); meta.className = "wb-msg-meta";
@@ -1060,6 +1061,23 @@
     b.disabled = false;
     b.onclick = () => { b.disabled = true; json("POST", API(pid, "/turns/" + tid + "/skip-look"), {}).catch(() => { b.disabled = false; }); };
   }
+  // what this question was answered with (the server records it), so a remembered choice is never applied unseen
+  function usedLine(u) {
+    const t = (s) => (root.ndI18n ? root.ndI18n.t(s) : s);
+    const ASK = { never: "no questions", when_needed: "asks when needed", creation: "asks before creating", assume: "assumes and lists it" };
+    const LORE = { lore: "stick to my lore", gaps: "fill gaps", inventive: "inventive", wild: "wild" };
+    const parts = [t("Think") + ": " + (u.think === "off" ? t("Off") : u.think)];
+    if (ASK[u.ask_mode]) parts.push(t(u.ask_first ? "asks first" : ASK[u.ask_mode]));
+    if (u.creativity) parts.push(t("Lore") + ": " + t(LORE[u.creativity] || u.creativity));
+    if (u.format) parts.push(t("Layout") + ": " + t(u.format));
+    if (u.words) parts.push(u.words + " " + t("words"));
+    if (u.deep) parts.push(t("deep read"));
+    if (u.web) parts.push(t("web"));
+    if (u.remembered) parts.push(t("remembered choices") + ": " + u.remembered);
+    const p = document.createElement("div"); p.className = "wb-used"; p.setAttribute("data-i18n-skip", "");
+    p.textContent = t("Used") + ": " + parts.join(" · ");
+    return p;
+  }
   // what the answer claims without a source, and every source it was given (the server works both out)
   const SEEN_BY = { players: "players see it", some: "named players only", gm: "GM only", mixed: "has hidden parts", web: "web page", project: "project file" };
   function sourceNotes(m) {
@@ -1275,7 +1293,7 @@
       chat_id: requestedChat || undefined, text: regen ? undefined : text, regenerate: regen, attachments: atts.length ? atts : undefined,
       think: wbThink(), tier, native: typeof _wbNative !== "undefined" && !!_wbNative, extra_passes: typeof wbExtraPasses === "function" && wbExtraPasses(),
       preserve: wbPreserve(), deep: !!($("wb-deep") && $("wb-deep").checked), add_files_to_sources: !!($("wb-add-files") && $("wb-add-files").checked), window: tokenWindow, system_template: systemPrompt(null),
-      ask_first: askFirst || undefined,
+      ask_first: !!askFirst,
       primary: root.wbTags ? root.wbTags.ids() : undefined,
       look: (!regen && root.wbPictures && root.wbPictures.once()) || undefined,
       image_mode: imageMode || undefined,
@@ -1285,10 +1303,10 @@
       output_language: opts.output_language || (!regen && root.ndWbLanguage && root.ndWbLanguage.once()) || undefined,
       continue_of: opts.continue_of || undefined,
       create: createOn || undefined,
-      web: (webOn && root.wbWeb && root.wbWeb.enabled()) || undefined, web_lang: (webOn && root.ndI18n && root.ndI18n.lang) || undefined,
+      web: !!(webOn && root.wbWeb && root.wbWeb.enabled()), web_lang: (webOn && root.ndI18n && root.ndI18n.lang) || undefined,
       create_kind: (createOn && $("wb-create-kind") && $("wb-create-kind").value) || undefined,
       // (WB-41/42) how the entity text is laid out, how much the AI may add, and how long it should be
-      paste_format: (pasteReady || createOn) ? copts.format : undefined, paste_kind: (pasteReady && copts.kind) || undefined, light: copts.light !== "auto" ? copts.light : undefined, creativity: (pasteReady || createOn) ? copts.creativity : undefined, length_words: ((pasteReady || createOn) && copts.length_words) || undefined,
+      paste_format: copts.format, paste_kind: (pasteReady && copts.kind) || undefined, light: copts.light, creativity: copts.creativity, length_words: (pasteReady || createOn) ? copts.length_words : undefined,
       variants: takeVariants(opts),
       variant_hints: opts.variant_hints || presetHints(takeVariants(opts)),
     };
