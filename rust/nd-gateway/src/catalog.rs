@@ -137,6 +137,11 @@ fn page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap, kind: &str,
         world_rows = st.query_map(rusqlite::params![wid, entity_kind, p.user_id], |r| crate::layout::row_map(r)).ok()?
             .collect::<Result<Vec<_>, _>>().ok()?;
     }
+    let viewer = crate::audience::of(p.is_gm, p.user_id);
+    for e in world_rows.iter_mut() {
+        crate::audience::clean_row(e, viewer, &["name", "summary", "body"]);
+        crate::audience::clean_json_column(e, viewer, &["custom_fields_json"]);
+    }
     // group_by_tier: the subtype ignoring case and padding, else "unsorted"; each group by name, lower-cased
     let mut groups: Vec<(&str, Vec<Value>)> = TIERS.iter().map(|t| (*t, vec![])).chain([("unsorted", vec![])]).collect();
     for e in &world_rows {

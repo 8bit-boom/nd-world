@@ -310,7 +310,7 @@ pub fn find_relevant_entities(db: &Connection, wid: i64, query: &str, limit: usi
     if !gm {
         // drop_secret_only_matches: an entity whose only match is text this viewer cannot see
         static TAG: OnceLock<Regex> = OnceLock::new();
-        let tag = TAG.get_or_init(|| Regex::new(r"(?i)\[(?:gmonly|for=|reveal=)").unwrap());
+        let tag = TAG.get_or_init(|| Regex::new(r"(?i)\[(?:gmonly|for=|reveal=|redacted)").unwrap());
         let mut keep = vec![];
         for e in ordered {
             let (summary, body) = (text(&e, "summary").unwrap_or_default(), text(&e, "body").unwrap_or_default());

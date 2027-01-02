@@ -114,6 +114,10 @@ pub fn maps_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) ->
             .and_then(|slug| crate::cartographer::workspace_url("schematic", slug));
         schematic.insert("workspace_url".into(), json!(url));
     }
+    if !p.is_gm {
+        let viewer = crate::audience::Viewer::Player(p.user_id);
+        schematics.iter_mut().for_each(|s| crate::audience::clean_row(s, viewer, &["description"]));
+    }
     // a strict map's picture, in any size, is not for someone who does not edit Maps: their card shows none (never the thumbnail)
     if !crate::pages::edit_level(&p, &world, "maps")? {
         let data_dir = cfg.db_path.parent()?;

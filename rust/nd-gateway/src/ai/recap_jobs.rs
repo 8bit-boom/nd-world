@@ -292,11 +292,17 @@ pub(super) async fn run_log_recap_job(id: i64) {
         let audience = audience.unwrap_or_else(|| "players".into());
         let mut st = db.prepare_cached(&format!("SELECT content FROM facts WHERE game_session_id = ?1{} ORDER BY created_at",
             if audience == "gm" { "" } else { " AND visible_to_players IS NOT 0" })).ok()?;
-        let facts: Vec<String> = st.query_map([gsid], |r| r.get::<_, Option<String>>(0)).ok()?.filter_map(Result::ok).map(|f| f.unwrap_or_default()).collect();
+        let mut facts: Vec<String> = st.query_map([gsid], |r| r.get::<_, Option<String>>(0)).ok()?.filter_map(Result::ok).map(|f| f.unwrap_or_default()).collect();
+        if audience != "gm" {
+            facts = facts.iter().map(|f| crate::audience::text_for(f, crate::audience::Viewer::Table)).collect::<Option<Vec<_>>>()?;
+        }
         let world_instr: Option<String> = db.query_row("SELECT recap_instructions FROM worlds WHERE id = ?1", [wid], |r| r.get(0)).ok().flatten();
         let instructions = [crate::edits::py_strip_pub(&world_instr.unwrap_or_default()), crate::edits::py_strip_pub(&extra.unwrap_or_default())]
             .into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n");
-        let loot: Vec<Value> = serde_json::from_str::<Value>(loot.as_deref().filter(|l| !l.is_empty()).unwrap_or("[]")).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        let mut loot: Vec<Value> = serde_json::from_str::<Value>(loot.as_deref().filter(|l| !l.is_empty()).unwrap_or("[]")).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        if audience != "gm" {
+            loot = loot.iter().map(|i| crate::audience::value_text_for(i, crate::audience::Viewer::Table)).collect();
+        }
         let model = model.filter(|m| !m.is_empty()).or_else(|| surface_default(&c, "recap")).unwrap_or_default();
         let Some(backend) = backend(&db) else { return Some(Err("AI unavailable: no Unsloth Studio backend is configured".into())) };
         let model = if model.is_empty() { backend.model.clone() } else { model };
@@ -433,6 +439,15 @@ pub(super) fn world_state_text(db: &rusqlite::Connection, wid: i64, audience: &s
     let quests = rows(format!("SELECT status, title, summary FROM quests WHERE world_id = ?1{vis} ORDER BY updated_at DESC LIMIT 30"))?;
     let facts = rows(format!("SELECT content FROM facts WHERE world_id = ?1{vis} ORDER BY created_at DESC LIMIT 40"))?;
     let sessions = rows("SELECT session_num, title, session_date, summary FROM game_sessions WHERE world_id = ?1 ORDER BY session_num DESC LIMIT 10".into())?;
+    let (mut entities, mut quests, mut facts, mut sessions, mut description) = (entities, quests, facts, sessions, description.unwrap_or_default());
+    if audience != "gm" {
+        // the digest is shared by every reader, so it is written as the table would see it: no [gmonly], [for=], unrevealed or redacted text
+        let table = crate::audience::Viewer::Table;
+        for m in entities.iter_mut().chain(quests.iter_mut()).chain(facts.iter_mut()).chain(sessions.iter_mut()) {
+            crate::audience::clean_row(m, table, &["name", "subtype", "summary", "title", "content"]);
+        }
+        description = crate::audience::text_for(&description, table)?;
+    }
     if entities.is_empty() && quests.is_empty() && facts.is_empty() && sessions.is_empty() {
         return Some(String::new());
     }
@@ -440,7 +455,7 @@ pub(super) fn world_state_text(db: &rusqlite::Connection, wid: i64, audience: &s
         match m.get(k) { Some(Value::String(s)) => s.clone(), Some(Value::Null) | None => String::new(), Some(v) => v.to_string() }
     };
     let some = |m: &Map<String, Value>, k: &str| crate::edits::py_truthy_pub(m.get(k));
-    let mut lines = vec![format!("# {}", name.unwrap_or_else(|| "None".into())), description.unwrap_or_default(), String::new()];
+    let mut lines = vec![format!("# {}", name.unwrap_or_else(|| "None".into())), description, String::new()];
     if !entities.is_empty() {
         lines.push(format!("## Recent entities ({})", entities.len()));
         for e in &entities {

@@ -321,7 +321,10 @@ pub fn search_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
                 sections.push(("Random tables".into(), tables));
             }
             let mut notes = vec![];
-            let vis_n = if is_gm { " AND ?3 IS NOT NULL" } else { " AND entity_notes.visible_to_players = 1 AND ?3 IS NOT NULL" };
+            // a shared note on an entry the person may not know of would name it
+            let vis_n = if is_gm { " AND ?3 IS NOT NULL".to_string() } else {
+                format!(" AND entity_notes.visible_to_players = 1 AND ?3 IS NOT NULL{}", crate::audience::seen_entities_sql("entities.", crate::audience::Viewer::Player(uid)))
+            };
             let note_base = format!(
                 "SELECT entity_notes.content AS content, entities.name AS ent_name, entities.id AS ent_id FROM entity_notes JOIN entities ON entities.id = entity_notes.entity_id \
                  WHERE entities.world_id = ?1 AND lower(entity_notes.content) LIKE lower(?2){vis_n}"

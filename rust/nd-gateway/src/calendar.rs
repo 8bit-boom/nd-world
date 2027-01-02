@@ -397,7 +397,10 @@ pub fn calendar_view(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
         .ok()?;
     let mut events: std::collections::HashMap<i64, Vec<Value>> = Default::default();
     let rows = st.query_map(rusqlite::params![wid, start, end], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
-    for f in rows {
+    let viewer = crate::audience::of(p.is_gm, p.user_id);
+    let seen = crate::audience::seen_entity_ids(&db, wid, viewer);
+    for mut f in rows {
+        as_seen(&mut f, viewer, seen.as_ref());
         let day = f.get("day")?.as_i64()?;
         // Python's joinedload gives None for a link to a row that is gone; the LEFT JOIN does the same
         let session_label = if f.get("gs_id")?.is_null() {
@@ -483,7 +486,8 @@ pub fn calendar_view(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
         r
     };
     let named = |sql: &str| -> Option<Vec<Value>> { rows(sql)?.into_iter().map(|r| Some(json!({"id": r.get("id")?, "name": r.get("name")?}))).collect() };
-    let entities = named("SELECT id, name FROM entities WHERE world_id = ?1 ORDER BY name, id LIMIT ?2")?;
+    let vis = crate::audience::seen_entities_sql("", viewer);
+    let entities = named(&format!("SELECT id, name FROM entities WHERE world_id = ?1{vis} ORDER BY name, id LIMIT ?2"))?;
     let sessions = rows("SELECT id, session_num, title FROM game_sessions WHERE world_id = ?1 ORDER BY session_num DESC, id LIMIT ?2")?
         .into_iter()
         .map(|r| Some(json!({"id": r.get("id")?, "label": format!("#{} {}", py_text(r.get("session_num")?)?, py_text(r.get("title")?)?)})))
@@ -540,6 +544,18 @@ pub fn calendar_view(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
     render_with(pages, "calendar/month.html", p.ctx, headers)
 }
 
+/// A calendar event as this viewer may read it: hidden blocks gone, and nothing of an entry they may not know of (its name or its id).
+fn as_seen(e: &mut Map<String, Value>, viewer: crate::audience::Viewer, seen: Option<&std::collections::HashSet<i64>>) {
+    crate::audience::clean_row(e, viewer, &["title", "notes"]);
+    let hidden = e.get("entity_id").and_then(Value::as_i64).is_some_and(|i| seen.is_some_and(|s| !s.contains(&i)));
+    if hidden {
+        e.insert("entity_id".into(), Value::Null);
+    }
+    if hidden && e.contains_key("entity_label") {
+        e.insert("entity_label".into(), Value::Null);
+    }
+}
+
 /// a value as Python's f-string writes it (None for null); None = a type the gateway leaves to Python
 fn py_text(v: &Value) -> Option<String> {
     Some(match v {
@@ -563,7 +579,7 @@ pub fn calendar_agenda(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderM
     let c = config.as_object()?;
     let mut st = db
         .prepare_cached(
-            "SELECT e.id, e.title, e.notes, e.color, en.name AS entity_label, gs.id AS gs_id, gs.session_num, gs.title AS gs_title, \
+            "SELECT e.id, e.title, e.notes, e.color, e.entity_id, en.name AS entity_label, gs.id AS gs_id, gs.session_num, gs.title AS gs_title, \
              pc.name AS character_label, pa.name AS party_label, e.day FROM calendar_events e LEFT JOIN entities en ON en.id = e.entity_id \
              LEFT JOIN game_sessions gs ON gs.id = e.session_id LEFT JOIN player_characters pc ON pc.id = e.character_id \
              LEFT JOIN parties pa ON pa.id = e.party_id WHERE e.world_id = ?1 ORDER BY e.day, e.id LIMIT 1000",
@@ -573,6 +589,10 @@ pub fn calendar_agenda(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderM
     let mut st = db.prepare_cached("SELECT image_url, label, day FROM calendar_day_icons WHERE world_id = ?1 ORDER BY day, id LIMIT 1000").ok()?;
     let icons = st.query_map([wid], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
     let mut by_day: std::collections::BTreeMap<i64, (Vec<Value>, Vec<Value>)> = Default::default();
+    let viewer = crate::audience::of(p.is_gm, p.user_id);
+    let seen = crate::audience::seen_entity_ids(&db, wid, viewer);
+    let mut events = events;
+    events.iter_mut().for_each(|f| as_seen(f, viewer, seen.as_ref()));
     for f in &events {
         let session_label = if f.get("gs_id")?.is_null() {
             Value::Null
@@ -792,8 +812,9 @@ pub fn search_api(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Respon
     let near = safe_int_param(q("near"), cal.current_day)?.clamp(1, max_day);
     let pattern = format!("%{}%", text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
     let like = |col: &str| format!("lower({col}) LIKE lower(?2) ESCAPE '\\'");
-    let editor = p.is_gm || p.role.as_deref() == Some("assistant");
-    let ent = if editor { like("e.name") } else { format!("e.visible_to_players IS 1 AND {}", like("e.name")) };
+    let viewer = crate::audience::of(p.is_gm, p.user_id);
+    let seen = crate::audience::seen_entity_ids(&db, wid, viewer);
+    let ent = format!("{}{}", like("e.name"), crate::audience::seen_entities_sql("e.", viewer));
     let sql = format!(
         "SELECT ev.* FROM calendar_events ev WHERE ev.world_id = ?1 AND ({} OR {} \
          OR EXISTS (SELECT 1 FROM entities e WHERE e.id = ev.entity_id AND {ent}) \
@@ -803,7 +824,27 @@ pub fn search_api(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Respon
          ORDER BY abs(ev.day - ?3), ev.day, ev.id LIMIT ?4",
         like("ev.title"), like("ev.notes"), like("c.name"), like("pa.name"), like("s.title"));
     let mut st = db.prepare_cached(&sql).ok()?;
-    let rows = st.query_map(rusqlite::params![wid, pattern, near, limit + 1], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    // somebody other than the GM is searched against what they may read: the database matched the words as written, so the matches are
+    // read again with the hidden blocks gone, and counted after that
+    let fetch = if p.is_gm { limit + 1 } else { -1 };
+    let mut rows = st.query_map(rusqlite::params![wid, pattern, near, fetch], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    if !p.is_gm {
+        let needle = text.to_lowercase();
+        let has = |v: Option<&Value>| v.and_then(Value::as_str).is_some_and(|t| t.to_lowercase().contains(&needle));
+        let linked = |table: &str, column: &str, id: Option<&Value>| -> bool {
+            let Some(id) = id.and_then(Value::as_i64) else { return false };
+            db.query_row(&format!("SELECT {column} FROM {table} WHERE id = ?1"), [id], |r| r.get::<_, Option<String>>(0)).ok().flatten().is_some_and(|t| t.to_lowercase().contains(&needle))
+        };
+        rows.retain_mut(|ev| {
+            as_seen(ev, viewer, seen.as_ref());
+            has(ev.get("title")) || has(ev.get("notes"))
+                || (ev.get("entity_id").and_then(Value::as_i64).is_some() && linked("entities", "name", ev.get("entity_id")))
+                || linked("player_characters", "name", ev.get("character_id"))
+                || linked("parties", "name", ev.get("party_id"))
+                || linked("game_sessions", "title", ev.get("session_id"))
+        });
+        rows.truncate((limit + 1) as usize);
+    }
     let c = cal.config.as_object()?;
     let year_days = year_len(&cal.months);
     let mut results = vec![];

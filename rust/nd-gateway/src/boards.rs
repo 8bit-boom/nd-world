@@ -60,10 +60,26 @@ pub fn board_view(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) -
         Err(()) => return Some(crate::idpages::refusal(404)),
     };
     let wid = b.get("world_id")?.as_i64()?;
-    let mut st = db.prepare_cached("SELECT id, name, kind, image_url FROM entities WHERE world_id = ?1 ORDER BY id").ok()?;
+    let viewer = crate::audience::of(p.is_gm, p.user_id);
+    let seen = crate::audience::seen_entities_sql("", viewer);
+    let mut st = db.prepare_cached(&format!("SELECT id, name, kind, image_url FROM entities WHERE world_id = ?1{seen} ORDER BY id")).ok()?;
     let ents = st.query_map([wid], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
-    let (nodes, groups) = nodes_and_groups(&b)?;
-    let edges = loads(&b, "edges_json", "[]")?;
+    let (mut nodes, mut groups) = nodes_and_groups(&b)?;
+    let mut edges = loads(&b, "edges_json", "[]")?;
+    // the board's editor saves what it was given, so somebody who may edit boards gets the cards as written; everybody else reads them filtered
+    let editor = p.is_gm || {
+        let w = p.world.as_ref()?;
+        crate::pages::edit_level(&p, w, "boards")?
+    };
+    let mut b = b;
+    if !editor {
+        nodes = crate::audience::value_text_for(&nodes, viewer);
+        groups = crate::audience::value_text_for(&groups, viewer);
+        edges = crate::audience::value_text_for(&edges, viewer);
+        for k in ["nodes_json", "edges_json", "notes"] {
+            b.remove(k);
+        }
+    }
     let mut payload = Map::new();
     payload.insert("nodes".into(), nodes);
     payload.insert("groups".into(), groups);
@@ -97,6 +113,15 @@ pub fn board_export(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap)
     };
     let (nodes, groups) = nodes_and_groups(&b)?;
     let edges = loads(&b, "edges_json", "[]")?;
+    // a file to hand around: filtered for everybody but the GM
+    let viewer = crate::audience::of(p.is_gm, p.user_id);
+    let (nodes, groups, edges) = (crate::audience::value_text_for(&nodes, viewer), crate::audience::value_text_for(&groups, viewer), crate::audience::value_text_for(&edges, viewer));
+    let mut b = b;
+    if !p.is_gm {
+        for k in ["nodes_json", "edges_json", "notes"] {
+            b.remove(k);
+        }
+    }
     let (Some(node_list), Some(_)) = (nodes.as_array(), groups.as_array().or(Some(&vec![]))) else { return None };
     if has_float(&nodes) || has_float(&groups) || has_float(&edges) || !crate::edits::plain_numbers(nd_render::py_dumps(&nodes).as_bytes()) {
         return None;
@@ -165,9 +190,16 @@ pub fn board_notes(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
         Ok(v) => v,
         Err(()) => return Some(crate::idpages::refusal(404)),
     };
+    let viewer = crate::audience::of(p.is_gm, p.user_id);
     let (nodes, _) = nodes_and_groups(&b)?;
-    let nodes = nodes.as_array()?.clone();
-    let edges = loads(&b, "edges_json", "[]")?;
+    let nodes = crate::audience::value_text_for(&nodes, viewer).as_array()?.clone();
+    let edges = crate::audience::value_text_for(&loads(&b, "edges_json", "[]")?, viewer);
+    let mut b = b;
+    if !p.is_gm {
+        for k in ["nodes_json", "edges_json", "notes"] {
+            b.remove(k);
+        }
+    }
     // names = {id: title or "Untitled"} over every node (each must be a dict there)
     let mut names: Vec<(String, Value)> = vec![];
     for n in &nodes {

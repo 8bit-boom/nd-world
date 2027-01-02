@@ -59,7 +59,15 @@ pub(super) fn party_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     let f = c.form()?;
     let (p, level) = party_for_write(c, ids[0])?;
     let world = p.get("world_id")?.as_i64()?;
-    let mut cols: Vec<(&str, Sql)> = vec![("notes", s(&strip(f.get("notes").unwrap_or("")))), ("goals", s(&strip(f.get("goals").unwrap_or(""))))];
+    // a member's form holds the filtered notes (idpages.rs): what was hidden from them is kept
+    let kept = |k: &str| {
+        let new = strip(f.get(k).unwrap_or(""));
+        if level != "member" || c.p.is_gm {
+            return new;
+        }
+        crate::world_workbench::drafts::keep_hidden(p.get(k).and_then(Value::as_str).unwrap_or(""), &new).0
+    };
+    let mut cols: Vec<(&str, Sql)> = vec![("notes", s(&kept("notes"))), ("goals", s(&kept("goals")))];
     match level {
         "none" => return Some(crate::idpages::refusal(403)), // Python's HTTPException(403): the viewer may not edit this party at all
         "full" => {

@@ -181,6 +181,7 @@ pub(super) fn table_roll(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         }
         x -= w;
     }
-    let label = chosen.get("label").cloned().unwrap_or(json!(""));
+    // an entry's [gmonly] / [for=] / [reveal=] / [redacted] parts are not read out to anyone but the GM
+    let label = crate::audience::value_text_for(&chosen.get("label").cloned().unwrap_or(json!("")), crate::audience::of(c.p.is_gm, c.p.user_id));
     json_response(&json!({"result": label, "roll": roll, "total": total}))
 }

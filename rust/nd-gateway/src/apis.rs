@@ -495,8 +495,15 @@ fn content_pack(cfg: &Config, uri: &Uri, headers: &HeaderMap, wid: i64) -> Optio
     if !exists || !(p.is_gm || member) {
         return Some(crate::idpages::refusal(404));
     }
-    let mut st = db.prepare_cached("SELECT * FROM entities WHERE world_id = ?1 AND kind IN ('race', 'profession', 'feat', 'item') ORDER BY name, id").ok()?;
-    let ents = st.query_map([wid], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    // anyone but the GM gets the entries they can see, without their GM-only parts
+    let viewer = crate::audience::of(p.is_gm, p.user_id);
+    let sql = format!("SELECT * FROM entities WHERE world_id = ?1 AND kind IN ('race', 'profession', 'feat', 'item'){} ORDER BY name, id", crate::audience::seen_entities_sql("", viewer));
+    let mut st = db.prepare_cached(&sql).ok()?;
+    let mut ents = st.query_map([wid], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    for e in ents.iter_mut() {
+        crate::audience::clean_row(e, viewer, &["name", "summary", "body", "tags"]);
+        crate::audience::clean_json_column(e, viewer, &["custom_fields_json"]);
+    }
     let mut pack = json!({"races": [], "professions": [], "feats": [], "items": []});
     static RACE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static PROF: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
@@ -738,6 +745,10 @@ fn entity_preview(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Opti
     };
     let tags: Vec<String> = t("tags").split(',').map(|x| nd_render::text::py_strip(x).to_string()).filter(|x| !x.is_empty()).collect();
     let cf = Some(t("custom_fields_json")).filter(|s| !s.is_empty()).unwrap_or_else(|| "{}".into());
+    let cf = if p.is_gm { cf } else {
+        let fields = serde_json::from_str::<Value>(&cf).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        Value::Object(crate::audience::fields_for(&fields, viewer)).to_string()
+    };
     crate::edits::json_response(&json!({"id": id, "name": e.get("name"), "kind": e.get("kind"), "kind_icon": icons.get(&t("kind")).cloned().unwrap_or(json!("")),
         "subtype": e.get("subtype"), "summary": summary, "image_url": image, "thumb_url": thumb, "tags": tags,
         "body_html": if body_s.is_empty() { String::new() } else { nd_render::md::render_md(&body_s) }, "body": body_s, "custom_fields_json": cf}))
@@ -1367,6 +1378,9 @@ fn cockpit_player_board(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<
     }
     drop(st);
     let truthy = |v: Option<&Value>| matches!(v, Some(Value::String(s)) if !s.is_empty());
+    let mut quests = quests;
+    let viewer = crate::audience::of(p.is_gm, p.user_id);
+    quests.iter_mut().for_each(|q| crate::audience::clean_row(q, viewer, &["title", "summary"]));
     let quests: Vec<Value> = quests.iter().map(|q| {
         let cat = q.get("category").filter(|v| truthy(Some(v))).cloned().unwrap_or_else(|| json!("main"));
         json!({
@@ -1737,6 +1751,8 @@ fn pc_export_foundry(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> O
     if !(p.is_gm || pc.get("owner_user_id").and_then(|v| v.as_i64()) == Some(p.user_id)) {
         return Some(crate::idpages::refusal(403));
     }
+    // a download is a read view: anyone but the GM gets it without the GM's [gmonly] / [for=] / [reveal=] / [redacted] parts
+    let pc = sheet_as_read(pc, crate::audience::of(p.is_gm, p.user_id));
     let doc = pc_foundry_doc(&db, &pc, id)?;
     let fname = export_name(pc.get("name").and_then(|v| v.as_str()))?;
     let body = nd_render::py_dumps_indent_as(&json!([doc]), 2, false);
@@ -2327,6 +2343,15 @@ fn template_export(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Opt
     Some(r)
 }
 
+/// A character row as `viewer` may read it: every text column and JSON column filtered.
+fn sheet_as_read(mut pc: Map<String, Value>, viewer: crate::audience::Viewer) -> Map<String, Value> {
+    let keys: Vec<String> = pc.keys().cloned().collect();
+    let (json_cols, text_cols): (Vec<&str>, Vec<&str>) = keys.iter().map(String::as_str).partition(|k| k.ends_with("_json"));
+    crate::audience::clean_json_column(&mut pc, viewer, &json_cols);
+    crate::audience::clean_row(&mut pc, viewer, &text_cols);
+    pc
+}
+
 /// `GET /characters/<id>/export.pdf` (`character_export_pdf`): the same title, subtitle, sections, backstory and notes as the markdown export, set in
 /// Helvetica on US Letter (minipdf.rs). Python's reportlab bytes are not matched; the content and its order are.
 fn pc_export_pdf(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Option<Response<Body>> {
@@ -2339,6 +2364,8 @@ fn pc_export_pdf(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Optio
     if !(p.is_gm || pc.get("owner_user_id").and_then(|v| v.as_i64()) == Some(p.user_id)) {
         return Some(crate::idpages::refusal(403));
     }
+    // a download is a read view: anyone but the GM gets it without the GM's [gmonly] / [for=] / [reveal=] / [redacted] parts
+    let pc = sheet_as_read(pc, crate::audience::of(p.is_gm, p.user_id));
     let s = |k: &str| pc.get(k).and_then(|v| v.as_str()).unwrap_or("");
     let n = |k: &str| pc.get(k).and_then(|v| v.as_i64());
     let native = crate::edits::pc_maxima(&db, &pc)?.4;
@@ -2398,6 +2425,8 @@ fn pc_export_md(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64) -> Option
     if !(p.is_gm || pc.get("owner_user_id").and_then(|v| v.as_i64()) == Some(p.user_id)) {
         return Some(crate::idpages::refusal(403));
     }
+    // a download is a read view: anyone but the GM gets it without the GM's [gmonly] / [for=] / [reveal=] / [redacted] parts
+    let pc = sheet_as_read(pc, crate::audience::of(p.is_gm, p.user_id));
     let s = |k: &str| pc.get(k).and_then(|v| v.as_str()).unwrap_or("");
     let n = |k: &str| pc.get(k).and_then(|v| v.as_i64());
     let native = crate::edits::pc_maxima(&db, &pc)?.4;
@@ -2540,8 +2569,12 @@ fn session_md_download(cfg: &Config, uri: &Uri, headers: &HeaderMap, id: i64, su
     let gs = db.query_row("SELECT * FROM game_sessions WHERE id = ?1", [id], |r| crate::layout::row_map(r)).ok();
     let Some(gs) = gs else { return Some(crate::idpages::refusal(404)) };
     let wid = gs.get("world_id")?.as_i64()?;
-    let (ok, _) = crate::idpages::row_world_visible_pub(&db, &p, wid, "sessions")?;
+    let (ok, world) = crate::idpages::row_world_visible_pub(&db, &p, wid, "sessions")?;
     if !ok {
+        return Some(crate::idpages::refusal(404));
+    }
+    // the table's raw words are for who may edit the sessions, not for reading along (the same rule as the raw audio)
+    if suffix == "transcript" && !p.is_gm && !crate::pages::edit_level(&p, &world, "sessions")? {
         return Some(crate::idpages::refusal(404));
     }
     let col = if suffix == "summary" { "summary" } else { "live_transcript" };
@@ -4340,7 +4373,10 @@ fn tables_json(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Response<
             Err(_) => vec![],
         };
         let category = if crate::edits::py_truthy_pub(t.get("category")) { t.get("category").cloned().unwrap_or(json!("general")) } else { json!("general") };
-        out.push(json!({"id": t.get("id"), "name": t.get("name"), "slug": t.get("slug"), "category": category, "entries": entries}));
+        let viewer = crate::audience::of(p.is_gm, p.user_id);
+        let seen = |v: Value| crate::audience::value_text_for(&v, viewer);
+        let entries: Vec<Value> = entries.into_iter().map(seen).collect();
+        out.push(json!({"id": t.get("id"), "name": seen(json!(t.get("name"))), "slug": t.get("slug"), "category": seen(category), "entries": entries}));
     }
     crate::edits::json_response(&json!({"tables": out}))
 }
@@ -4472,7 +4508,9 @@ fn tables_export(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Respons
             return None;
         }
         let entries: Value = serde_json::from_str(raw).ok()?;
-        out.push(json!({"name": t.get("name"), "category": t.get("category"), "description": t.get("description"), "entries": entries}));
+        let viewer = crate::audience::of(p.is_gm, p.user_id);
+        let seen = |v: Value| crate::audience::value_text_for(&v, viewer);
+        out.push(json!({"name": seen(json!(t.get("name"))), "category": seen(json!(t.get("category"))), "description": seen(json!(t.get("description"))), "entries": seen(entries)}));
     }
     crate::edits::json_response(&Value::Array(out))
 }

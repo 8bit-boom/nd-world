@@ -66,6 +66,16 @@ pub(super) fn session_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
     let name_of = |table: &str, i: i64| -> Value {
         c.db.query_row(&format!("SELECT name FROM {table} WHERE id = ?1"), [i], |r| r.get::<_, Option<String>>(0)).ok().flatten().map_or(json!(""), |n| json!(n))
     };
+    // picks the person saving may not know of are not on their page: they stay
+    if !c.p.is_gm {
+        let seen = crate::audience::seen_entity_ids(&c.db, gs.get("world_id")?.as_i64()?, crate::audience::Viewer::Player(c.p.user_id)).unwrap_or_default();
+        let old = gs.get("npcs_json").and_then(Value::as_str).and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok()).unwrap_or_default();
+        for n in old.iter().filter(|n| n.get("kind").and_then(Value::as_str) != Some("player_character")) {
+            if let Some(i) = n.get("entity_id").and_then(Value::as_i64).filter(|i| !seen.contains(i) && !ents.contains(i)) {
+                ents.push(i);
+            }
+        }
+    }
     let mut npcs = vec![];
     for i in &ents {
         npcs.push(json!({"entity_id": i, "name": name_of("entities", *i), "kind": "entity"}));

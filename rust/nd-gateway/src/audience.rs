@@ -80,6 +80,77 @@ pub fn text_for(text: &str, viewer: Viewer) -> Option<String> {
     nd_perm::gmonly::strip_gm_only(text, viewer.user_id(), nd_render::now_minute())
 }
 
+/// A signed-in page's viewer.
+pub fn of(is_gm: bool, user_id: i64) -> Viewer {
+    if is_gm {
+        Viewer::Gm
+    } else {
+        Viewer::Player(user_id)
+    }
+}
+
+/// [`text_for`] on the named columns of a database row. A text that cannot be filtered safely is emptied, never passed through.
+pub fn clean_row(row: &mut Map<String, Value>, viewer: Viewer, columns: &[&str]) {
+    if viewer.is_gm() {
+        return;
+    }
+    for k in columns {
+        if let Some(Value::String(s)) = row.get(*k) {
+            let t = text_for(s, viewer).unwrap_or_default();
+            row.insert((*k).to_string(), Value::String(t));
+        }
+    }
+}
+
+/// [`clean_row`] over a list of rows.
+pub fn clean_rows(rows: &mut [Value], viewer: Viewer, columns: &[&str]) {
+    for r in rows.iter_mut() {
+        if let Value::Object(o) = r {
+            clean_row(o, viewer, columns);
+        }
+    }
+}
+
+/// [`clean_row`] for a column holding JSON text (a table's entries, a list of loot): every string inside is filtered.
+pub fn clean_json_column(row: &mut Map<String, Value>, viewer: Viewer, columns: &[&str]) {
+    if viewer.is_gm() {
+        return;
+    }
+    for k in columns {
+        if let Some(Value::String(s)) = row.get(*k) {
+            let t = serde_json::from_str::<Value>(s).map(|v| value_text_for(&v, viewer).to_string()).unwrap_or_default();
+            row.insert((*k).to_string(), Value::String(t));
+        }
+    }
+}
+
+/// `AND ...` for a query over `entities` (`alias` is "entities." or "e." or empty): the ones this viewer may know exist.
+pub fn seen_entities_sql(alias: &str, viewer: Viewer) -> String {
+    match viewer {
+        Viewer::Gm => String::new(),
+        Viewer::Table => format!(" AND {alias}visible_to_players IS NOT 0"),
+        Viewer::Player(uid) => format!(" AND ({alias}visible_to_players IS NOT 0 OR {alias}id IN (SELECT entity_id FROM entity_player_access WHERE user_id = {uid}))"),
+    }
+}
+
+/// The ids of a world's entities this viewer may know exist. `None` for the GM (every one).
+pub fn seen_entity_ids(db: &Connection, world_id: i64, viewer: Viewer) -> Option<std::collections::HashSet<i64>> {
+    if viewer.is_gm() {
+        return None;
+    }
+    let sql = format!("SELECT id FROM entities WHERE world_id = ?1{}", seen_entities_sql("", viewer));
+    let ids = db.prepare_cached(&sql).and_then(|mut st| st.query_map([world_id], |r| r.get::<_, i64>(0))?.collect::<Result<_, _>>());
+    Some(ids.unwrap_or_default())
+}
+
+/// A custom-field value (or a board's nodes, a list of cards ...) with every text inside it filtered.
+pub fn value_text_for(v: &Value, viewer: Viewer) -> Value {
+    if viewer.is_gm() {
+        return v.clone();
+    }
+    value_for(v, viewer).unwrap_or(Value::Null)
+}
+
 /// The notes of an entity this viewer may read, content already filtered. `None` when a note's text could not be filtered.
 pub fn notes_for(db: &Connection, entity_id: i64, viewer: Viewer) -> Option<Vec<Map<String, Value>>> {
     let vis = if viewer.is_gm() { "" } else { " AND visible_to_players IS 1" };

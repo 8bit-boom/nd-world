@@ -532,6 +532,10 @@ fn plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Option<Pla
     if !extra.is_empty() {
         system = format!("{system}\n\n{extra}");
     }
+    // a player's visible facts may still carry [gmonly] / [for=] / [reveal=] / [redacted] parts
+    let facts = if p.is_gm { facts } else {
+        facts.into_iter().map(|f| f.map(|t| crate::retrieval::strip(&t, Some(p.user_id))).map_or(Some(None), |s| s.map(Some))).collect::<Option<Vec<_>>>()?
+    };
     let mut lines = vec![system, String::new(), "## Known facts".to_string()];
     if facts.is_empty() {
         lines.push("(none recorded yet)".into());

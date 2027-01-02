@@ -162,11 +162,14 @@ fn route_blocking(cfg: &Config, route: Route, method: &Method, uri: &Uri, header
                    AND (?4 != 0 OR visible_to_players IS NOT 0 OR id IN (SELECT entity_id FROM main.entity_player_access WHERE user_id = ?3))",
                 params![id, actor.world_id, actor.user_id, gm as i64], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).optional().ok().flatten();
             match found {
-                Some((name, kind, summary)) => reply(StatusCode::OK, &json!({
+                Some((name, kind, summary)) if gm || crate::audience::text_for(&summary, crate::audience::Viewer::Player(actor.user_id)).is_some() => {
+                    let summary = crate::audience::text_for(&summary, crate::audience::of(gm, actor.user_id)).unwrap_or_default();
+                    reply(StatusCode::OK, &json!({
                     "ok": true, "id": id, "name": name, "kind": kind,
                     "summary": summary.chars().filter(|c| !c.is_control()).take(200).collect::<String>(), "url": format!("/entity/{id}"),
-                })),
-                None => detail(StatusCode::NOT_FOUND, "Not found"),
+                }))
+                }
+                _ => detail(StatusCode::NOT_FOUND, "Not found"),
             }
         }
         Route::For => {

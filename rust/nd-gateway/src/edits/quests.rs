@@ -58,7 +58,19 @@ pub(super) fn quest_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
         Some(v) => Some(py_int(v)?).filter(|p| *p != id),
     };
     let party = opt_int_field(&f, "assigned_party_id").ok()?;
-    let links = links_json(&f)?;
+    let mut links = links_json(&f)?;
+    let mut summary = strip(f.get("summary").unwrap_or(""));
+    let mut body = f.get("body").unwrap_or("").to_string();
+    // what the page did not show this person is not lost when they save: linked entries they may not know of, and - for a player,
+    // whose form holds the filtered text - the hidden blocks
+    if !c.p.is_gm {
+        links = keep_unseen_links(c, q.get("world_id")?.as_i64()?, q.get("linked_entities_json"), &links);
+        if !c.is_assistant() {
+            let old = |k: &str| q.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            summary = crate::world_workbench::drafts::keep_hidden(&old("summary"), &summary).0;
+            body = crate::world_workbench::drafts::keep_hidden(&old("body"), &body).0;
+        }
+    }
     orm::update(
         &c.db,
         "quests",
@@ -67,14 +79,30 @@ pub(super) fn quest_edit(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {
             ("title", s(&title)),
             ("status", s(&field_or(&f, "status", "active", "active"))),
             ("category", s(&field_or(&f, "category", "main", "main"))),
-            ("summary", s(&strip(f.get("summary").unwrap_or("")))),
-            ("body", s(f.get("body").unwrap_or(""))),
+            ("summary", s(&summary)),
+            ("body", s(&body)),
             ("parent_id", parent.map_or(Sql::Null, Sql::Integer)),
             ("assigned_party_id", party.map_or(Sql::Null, Sql::Integer)),
             ("linked_entities_json", s(&links)),
         ],
     )?;
     redirect(&format!("/quests/{id}?saved=1"))
+}
+
+/// The saved links to entries the person saving may not know of, added back to the list their form sent.
+fn keep_unseen_links(c: &Ctx, world: i64, old: Option<&Value>, sent: &str) -> String {
+    let parse = |s: &str| serde_json::from_str::<Vec<Value>>(s).unwrap_or_default();
+    let old = old.and_then(Value::as_str).map(parse).unwrap_or_default();
+    let seen = crate::audience::seen_entity_ids(&c.db, world, crate::audience::Viewer::Player(c.p.user_id)).unwrap_or_default();
+    let mut links = parse(sent);
+    let id_of = |v: &Value| v.get("entity_id").and_then(Value::as_i64);
+    let have: std::collections::HashSet<i64> = links.iter().filter_map(id_of).collect();
+    let hidden: Vec<Value> = old.into_iter().filter(|l| id_of(l).is_some_and(|i| !seen.contains(&i) && !have.contains(&i))).collect();
+    if hidden.is_empty() {
+        return sent.to_string();
+    }
+    links.extend(hidden);
+    Value::Array(links).to_string()
 }
 
 pub(super) fn quest_delete(c: &mut Ctx, ids: &[i64]) -> Option<Response<Body>> {

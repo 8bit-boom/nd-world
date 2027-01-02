@@ -120,7 +120,7 @@ pub fn home(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Opti
             counts.insert(k?, json!(n));
         }
     }
-    let recent = rows(&db, &format!("SELECT * FROM entities WHERE entities.world_id = ?1{vis} ORDER BY entities.updated_at DESC LIMIT 8"), &[&wid, &uid])?;
+    let mut recent = rows(&db, &format!("SELECT * FROM entities WHERE entities.world_id = ?1{vis} ORDER BY entities.updated_at DESC LIMIT 8"), &[&wid, &uid])?;
     let mut preview_maps = vec![];
     for (s, d) in crate::maps::world_maps(&db, cfg, wid)?.into_iter().take(6) {
         preview_maps.push(json!({"slug": s, "name": d.get("name").cloned().unwrap_or_else(|| json!(s)), "image_url": crate::maps::map_image(cfg, &s)?}));
@@ -155,10 +155,45 @@ pub fn home(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Opti
     }
     tags.sort_by(|a, b| b.1.cmp(&a.1));
     tags.truncate(40);
-    let recent_boards = rows(&db, "SELECT * FROM invest_boards WHERE invest_boards.world_id = ?1 ORDER BY invest_boards.updated_at DESC LIMIT 3", &[&wid])?;
-    let recent_schematics = rows(&db, "SELECT * FROM schematics WHERE schematics.world_id = ?1 ORDER BY schematics.updated_at DESC LIMIT 3", &[&wid])?;
-    let recent_sessions = rows(&db, "SELECT * FROM game_sessions WHERE game_sessions.world_id = ?1 ORDER BY game_sessions.session_num DESC LIMIT 3", &[&wid])?;
-    let active_quests = rows(&db, "SELECT * FROM quests WHERE quests.world_id = ?1 AND quests.status = 'active' ORDER BY quests.updated_at DESC LIMIT 3", &[&wid])?;
+    let mut recent_boards = rows(&db, "SELECT * FROM invest_boards WHERE invest_boards.world_id = ?1 ORDER BY invest_boards.updated_at DESC LIMIT 3", &[&wid])?;
+    let mut recent_schematics = rows(&db, "SELECT * FROM schematics WHERE schematics.world_id = ?1 ORDER BY schematics.updated_at DESC LIMIT 3", &[&wid])?;
+    let mut recent_sessions = rows(&db, "SELECT * FROM game_sessions WHERE game_sessions.world_id = ?1 ORDER BY game_sessions.session_num DESC LIMIT 3", &[&wid])?;
+    let quest_vis = if is_gm { "" } else { " AND quests.visible_to_players IS NOT 0" };
+    let mut active_quests = rows(&db, &format!("SELECT * FROM quests WHERE quests.world_id = ?1 AND quests.status = 'active'{quest_vis} ORDER BY quests.updated_at DESC LIMIT 3"), &[&wid])?;
+    // what the cards say, as this viewer may read it
+    let viewer = crate::audience::of(is_gm, uid);
+    let mut world_seen = world.clone();
+    crate::audience::clean_row(&mut world_seen, viewer, &["home_welcome_md", "description"]);
+    if !is_gm {
+        if let Some(Value::String(t)) = world_seen.get("home_welcome_md") {
+            let t = crate::retrieval::strip_gm_directives(t);
+            world_seen.insert("home_welcome_md".into(), Value::String(t));
+        }
+        let cols = ["summary", "body", "custom_fields_json", "roleplay_personality", "prep_json", "npcs_json", "loot_json", "live_transcript", "live_transcript_segments_json", "notes", "player_summary", "description", "elements_json", "nodes_json", "title"];
+        for list in [&mut recent, &mut active_quests, &mut recent_sessions, &mut recent_schematics, &mut recent_boards] {
+            list.iter_mut().for_each(|r| crate::audience::clean_row(r, viewer, &cols));
+        }
+        most_linked.iter_mut().for_each(|pair| {
+            if let Some(Value::Object(e)) = pair.get_mut(0) {
+                crate::audience::clean_row(e, viewer, &cols);
+            }
+        });
+        let ws = |k: &str| world.get(k).and_then(|v| v.as_str());
+        let level = |sec: &str| nd_perm::sections::section_level(false, p.role.as_deref(), ws("section_access_json"), ws("custom_kinds_json"), sec) != Some("none");
+        if !level("quests") {
+            active_quests.clear();
+        }
+        if !level("sessions") && !level("session_log") {
+            recent_sessions.clear();
+        }
+        if !level("boards") {
+            recent_boards.clear();
+        }
+        if !level("maps") {
+            recent_schematics.clear();
+        }
+    }
+    p.ctx.insert("world".into(), Value::Object(world_seen));
     // the GM's home sections and pinned tiles, as this viewer may see them
     let shown = |v: &Map<String, Value>| is_gm || v.get("visible_to_players").map_or(true, truthy);
     let mut sections = vec![];

@@ -988,7 +988,11 @@ pub fn sessions_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap
     let total_pages = std::cmp::max(1, (total + 49) / 50);
     let page = page.max(1).min(total_pages);
     let mut st = db.prepare_cached("SELECT *, coalesce(live_transcript, '') != '' AS has_live_transcript FROM game_sessions WHERE world_id = ?1 ORDER BY session_num DESC LIMIT 50 OFFSET ?2").ok()?;
-    let sessions = st.query_map([wid, (page - 1) * 50], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    let mut sessions = st.query_map([wid, (page - 1) * 50], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    if !p.is_gm {
+        let viewer = crate::audience::Viewer::Player(p.user_id);
+        sessions.iter_mut().for_each(|s| crate::audience::clean_row(s, viewer, &["summary", "player_summary", "prep_json", "npcs_json", "loot_json", "live_transcript", "live_transcript_segments_json"]));
+    }
     let mut st = db.prepare_cached("SELECT id, name FROM parties WHERE world_id = ?1").ok()?;
     let mut names = Map::new();
     for r in st.query_map([wid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))).ok()? {
@@ -1207,6 +1211,15 @@ pub fn quests_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
         .ok()?
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
+    let mut quests: Vec<Map<String, Value>> = quests;
+    if !p.is_gm {
+        let viewer = crate::audience::Viewer::Player(p.user_id);
+        quests.iter_mut().for_each(|q| crate::audience::clean_row(q, viewer, &["title", "summary", "body"]));
+        if !term.is_empty() {
+            let t = term.to_lowercase();
+            quests.retain(|q| ["title", "summary", "body"].iter().any(|k| q.get(*k).and_then(Value::as_str).unwrap_or("").to_lowercase().contains(&t)));
+        }
+    }
     let (mut done, mut total): (Vec<(i64, i64)>, Vec<(i64, i64)>) = (vec![], vec![]);
     let bump = |v: &mut Vec<(i64, i64)>, k: i64| match v.iter_mut().find(|(a, _)| *a == k) {
         Some(x) => x.1 += 1,
@@ -1234,8 +1247,13 @@ pub fn quests_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
         let r = st.query_map([wid], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
         Some(r.into_iter().map(Value::Object).collect())
     };
-    let parties = rows("SELECT * FROM parties WHERE world_id = ?1 ORDER BY name")?;
-    let sessions = rows("SELECT * FROM game_sessions WHERE world_id = ?1 ORDER BY session_num DESC LIMIT 50")?;
+    let mut parties = rows("SELECT * FROM parties WHERE world_id = ?1 ORDER BY name")?;
+    let mut sessions = rows("SELECT * FROM game_sessions WHERE world_id = ?1 ORDER BY session_num DESC LIMIT 50")?;
+    if !p.is_gm {
+        let viewer = crate::audience::Viewer::Player(p.user_id);
+        crate::audience::clean_rows(&mut parties, viewer, &["notes", "goals", "loot_json"]);
+        crate::audience::clean_rows(&mut sessions, viewer, &["summary", "player_summary", "prep_json", "npcs_json", "loot_json", "live_transcript", "live_transcript_segments_json"]);
+    }
     // world_can_edit_section(request, world, "quests")
     let can_create = p.is_gm || {
         let s = |k: &str| world.get(k).and_then(|v| v.as_str());
@@ -1453,6 +1471,10 @@ pub fn facts_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) -
     let sessions = rows("SELECT * FROM game_sessions WHERE world_id = ?1 ORDER BY id")?;
     let vis = if p.is_gm { "" } else { " AND visible_to_players IS NOT 0" };
     let mut facts = rows(&format!("SELECT * FROM facts WHERE world_id = ?1{vis} ORDER BY created_at ASC, id ASC"))?;
+    if !p.is_gm && !p.world.as_ref().map_or(Some(false), |w| edit_level(&p, w, "facts"))? {
+        let viewer = crate::audience::Viewer::Player(p.user_id);
+        facts.iter_mut().for_each(|f| crate::audience::clean_row(f, viewer, &["content", "tags"]));
+    }
     // GET /facts/fragment?keys=3,7,none: just those groups ("none" = no session, or a session that is gone)
     let fragment = uri.path() == "/facts/fragment";
     if fragment {
@@ -1554,6 +1576,9 @@ pub fn tables_list(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
     for mut t in tables {
         let can = can_edit_table_row(&db, &p, &t)?;
         t.insert("__nd_can_edit".into(), json!(can));
+        let viewer = crate::audience::of(p.is_gm, p.user_id);
+        crate::audience::clean_row(&mut t, viewer, &["name", "description"]);
+        crate::audience::clean_json_column(&mut t, viewer, &["entries_json"]);
         let cat = t.get("category").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("general").to_string();
         match grouped.iter_mut().find(|(c, _)| *c == cat) {
             Some(g) => g.1.push(Value::Object(t)),
@@ -2395,7 +2420,8 @@ pub fn import_page(pages: &Pages, cfg: &Config, uri: &Uri, headers: &HeaderMap) 
         .ok()?.collect::<Result<_, _>>().ok()?;
     let maps: Vec<Value> = crate::maps::world_maps(&db, cfg, wid)?.into_iter()
         .map(|(slug, d)| { let name = d.get("name").cloned().unwrap_or_else(|| json!(slug)); json!({"slug": slug, "name": name}) }).collect();
-    let mut st = db.prepare_cached("SELECT id, name, kind, image_url FROM entities WHERE world_id = ?1 ORDER BY kind, nd_sort(name), id").ok()?;
+    let seen = crate::audience::seen_entities_sql("", crate::audience::of(p.is_gm, p.user_id));
+    let mut st = db.prepare_cached(&format!("SELECT id, name, kind, image_url FROM entities WHERE world_id = ?1{seen} ORDER BY kind, nd_sort(name), id")).ok()?;
     let entities: Vec<Value> = st.query_map([wid], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, Option<String>>(1)?,
         "kind": r.get::<_, Option<String>>(2)?, "has_image": r.get::<_, Option<String>>(3)?.map_or(false, |s| !s.is_empty())})))
         .ok()?.collect::<Result<_, _>>().ok()?;

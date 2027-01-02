@@ -12,6 +12,9 @@ pipeline. Python also remains temporarily as the parity-test oracle until the se
 The latest full gateway census recorded 781 gateway-only routes, 414 mixed routes and 145 Python-only routes; the Python-only
 list is dominated by invalid/test-only probes and the explicit exceptions above, rather than a remaining general port backlog.
 
+## World Workbench plan (branch `claude/github-repos-review-nett3f`)
+- [x] Step 0, player-facing leak audit: pages, lists, search, calendar, boards, hub, downloads, table rolls, MCP read tools, AI context and background recaps gave players and assistants raw entry text, hidden names or hidden records; fixed, with cross-role tests (`tests/player_leaks.rs`). Recaps and world summaries generated before this may still hold GM text: make them again.
+
 ## Table settings (owner request, branch `claude/github-repos-review-nett3f`; docs/TABLE_VIEWS.md)
 - [x] Per world and per kind: columns (order, names, widths, what players see), spacing, pictures, wrapping, borders, sort, grouping, rows per page, live preview, reset; headings sort. Players' pages (table, cards, filter box) are now read from texts with hidden blocks removed. Rust and headless-browser tests; not tried on a real phone, and the new UI strings were not checked by a native speaker.
 

@@ -510,6 +510,9 @@ fn quest_detail(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, headers
     if !flag(q.get("visible_to_players")) && !p.is_gm {
         return None;
     }
+    let viewer = crate::audience::of(p.is_gm, p.user_id);
+    let seen = crate::audience::seen_entity_ids(db, wid, viewer);
+    let known = |eid: i64| seen.as_ref().map_or(true, |s| s.contains(&eid));
     let mut linked = vec![];
     if let Some(list) = json_or_empty_list(q.get("linked_entities_json"))?.as_array() {
         for l in list {
@@ -519,7 +522,7 @@ fn quest_detail(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, headers
                 None => json!(""),
                 Some(v) => v.clone(),
             };
-            if let Some(e) = row(db, "SELECT id, name FROM entities WHERE id = ?1", eid) {
+            if let Some(e) = row(db, "SELECT id, name FROM entities WHERE id = ?1", eid).filter(|_| known(eid)) {
                 linked.push(json!({"entity": {"id": e.get("id")?, "name": e.get("name")?}, "role": role}));
             }
         }
@@ -529,11 +532,23 @@ fn quest_detail(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, headers
     let edit = crate::pages::edit_level(&p, &world, "quests")?;
     let can_edit = edit && (p.is_gm || p.role.as_deref() == Some("assistant") || q.get("created_by_user_id").and_then(|v| v.as_i64()) == Some(p.user_id));
     let d = nd_render::app::data();
-    p.ctx.insert("parties".into(), Value::Array(rows(db, "SELECT * FROM parties WHERE world_id = ?1 ORDER BY name, id", wid)?));
-    let mut st = db.prepare_cached("SELECT * FROM quests WHERE world_id = ?1 AND id != ?2 ORDER BY title, id").ok()?;
-    let others = st.query_map([wid, id], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    let mut parties = rows(db, "SELECT * FROM parties WHERE world_id = ?1 ORDER BY name, id", wid)?;
+    crate::audience::clean_rows(&mut parties, viewer, &["notes", "goals", "loot_json"]);
+    p.ctx.insert("parties".into(), Value::Array(parties));
+    let vis = if p.is_gm { "" } else { " AND visible_to_players IS NOT 0" };
+    let mut st = db.prepare_cached(&format!("SELECT * FROM quests WHERE world_id = ?1 AND id != ?2{vis} ORDER BY title, id")).ok()?;
+    let mut others: Vec<Map<String, Value>> = st.query_map([wid, id], |r| crate::layout::row_map(r)).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    others.iter_mut().for_each(|o| crate::audience::clean_row(o, viewer, &["title", "summary", "body"]));
     p.ctx.insert("quests".into(), Value::Array(others.into_iter().map(Value::Object).collect()));
-    p.ctx.insert("entities".into(), Value::Array(rows(db, "SELECT * FROM entities WHERE world_id = ?1 ORDER BY name, id", wid)?));
+    let mut entities = rows(db, &format!("SELECT * FROM entities WHERE world_id = ?1{} ORDER BY name, id", crate::audience::seen_entities_sql("", viewer)), wid)?;
+    crate::audience::clean_rows(&mut entities, viewer, &["summary", "body", "custom_fields_json", "roleplay_personality"]);
+    p.ctx.insert("entities".into(), Value::Array(entities));
+    // the quest's own words stay as written only for somebody whose save would keep them: the GM and a GM-assistant. A player who edits
+    // their own quest gets them filtered, and the save keeps what was hidden from them (edits/quests.rs).
+    let mut q = q;
+    if !(p.is_gm || (edit && p.role.as_deref() == Some("assistant"))) {
+        crate::audience::clean_row(&mut q, viewer, &["title", "summary", "body"]);
+    }
     p.ctx.insert("quest".into(), Value::Object(q));
     p.ctx.insert("linked_entities".into(), Value::Array(linked));
     p.ctx.insert("statuses".into(), d.get("quest_statuses")?.clone());
@@ -728,10 +743,31 @@ fn session_detail(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, heade
             return Some(refusal(404));
         }
     }
-    let parties = rows(db, "SELECT * FROM parties WHERE world_id = ?1 ORDER BY name", gw)?;
-    let combats = rows(db, "SELECT * FROM combat_sessions WHERE game_session_id = ?1", id)?;
+    let viewer = crate::audience::of(p.is_gm, p.user_id);
+    // who may change this session sees its words as written (the form saves them back); everybody else reads only what a player may
+    let editor = p.is_gm || {
+        let w = row(db, "SELECT * FROM worlds WHERE id = ?1", gw)?;
+        let s = |k: &str| w.get(k).and_then(|v| v.as_str());
+        nd_perm::sections::section_level(false, p.role.as_deref(), s("section_access_json"), s("custom_kinds_json"), "sessions")? == "edit"
+    };
+    let mut parties = rows(db, "SELECT * FROM parties WHERE world_id = ?1 ORDER BY name", gw)?;
+    crate::audience::clean_rows(&mut parties, viewer, &["notes", "goals", "loot_json"]);
+    let mut combats = rows(db, "SELECT * FROM combat_sessions WHERE game_session_id = ?1", id)?;
+    if !editor {
+        combats.iter_mut().for_each(|c| {
+            if let Value::Object(o) = c {
+                o.insert("combatants_json".into(), json!("[]"));
+                o.insert("log_json".into(), json!("[]"));
+            }
+        });
+    }
+    let seen = crate::audience::seen_entity_ids(db, gw, viewer);
     let npcs = json_or_empty_list(gs.get("npcs_json"))?;
-    let list = npcs.as_array()?.clone();
+    let list: Vec<Value> = npcs.as_array()?.iter().filter(|n| {
+        n.get("kind").and_then(|k| k.as_str()) == Some("player_character")
+            || n.get("entity_id").and_then(|v| v.as_i64()).map_or(true, |i| seen.as_ref().map_or(true, |s| s.contains(&i)))
+    }).cloned().collect();
+    let npcs = Value::Array(list.clone());
     let kind_of = |n: &Value| n.get("kind").and_then(|k| k.as_str()).unwrap_or("entity").to_string();
     let (mut names, mut selected) = (vec![], vec![]);
     for n in &list {
@@ -765,7 +801,10 @@ fn session_detail(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, heade
         None => vec![],
     };
     let vis = if p.is_gm { "" } else { " AND visible_to_players IS NOT 0" };
-    let facts = rows(db, &format!("SELECT * FROM facts WHERE game_session_id = ?1{vis} ORDER BY created_at ASC, id ASC"), id)?;
+    let mut facts = rows(db, &format!("SELECT * FROM facts WHERE game_session_id = ?1{vis} ORDER BY created_at ASC, id ASC"), id)?;
+    if !editor {
+        crate::audience::clean_rows(&mut facts, viewer, &["content", "tags"]);
+    }
     let mut counts: Vec<(String, i64)> = vec![];
     for f in &facts {
         for t in f.get("tags").and_then(|v| v.as_str()).unwrap_or("").split(',') {
@@ -786,10 +825,22 @@ fn session_detail(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, heade
         _ => vec![],
     };
     let next = gs.get("session_num").cloned().unwrap_or(Value::Null);
-    let prep = json_or_empty_list(gs.get("prep_json"))?;
-    let loot = json_or_empty_list(gs.get("loot_json"))?;
+    let mut prep = json_or_empty_list(gs.get("prep_json"))?;
+    let mut loot = json_or_empty_list(gs.get("loot_json"))?;
     let mut gsv = gs.clone();
-    let live = gs.get("live_transcript").and_then(|v| v.as_str()).is_some_and(|t| !t.is_empty());
+    if !editor {
+        // the GM's preparation and the table's raw words are not for reading along
+        prep = json!([]);
+        loot = json!([]);
+        crate::audience::clean_row(&mut gsv, viewer, &["summary", "player_summary"]);
+        if gs.get("player_summary_published").and_then(|v| v.as_i64()).unwrap_or(0) == 0 {
+            gsv.remove("player_summary");
+        }
+        for k in ["prep_json", "npcs_json", "loot_json", "live_transcript", "live_transcript_segments_json", "live_audio_files_json"] {
+            gsv.remove(k);
+        }
+    }
+    let live = editor && gs.get("live_transcript").and_then(|v| v.as_str()).is_some_and(|t| !t.is_empty());
     gsv.insert("has_live_transcript".into(), json!(live));
     let ctx = &mut p.ctx;
     ctx.insert("gsession".into(), Value::Object(gsv));
@@ -960,6 +1011,34 @@ fn party_detail(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, headers
     for v in &vitals {
         by_id.insert(v["id"].as_i64()?.to_string(), v.clone());
     }
+    // what is read along, not edited: history, members and the pickers; the notes and goals stay as written for those whose save keeps them
+    let viewer = crate::audience::of(gm, p.user_id);
+    let (mut member_entities, mut all_entities, mut quests, mut sessions, mut combats, mut events) = (member_entities, all_entities, quests, sessions, combats, events);
+    for list in [&mut member_entities, &mut all_entities] {
+        crate::audience::clean_rows(list, viewer, &["summary", "body", "custom_fields_json", "roleplay_personality"]);
+    }
+    crate::audience::clean_rows(&mut quests, viewer, &["title", "summary", "body"]);
+    crate::audience::clean_rows(&mut events, viewer, &["title", "notes"]);
+    if !gm {
+        for s in sessions.iter_mut() {
+            if let Value::Object(o) = s {
+                for k in ["prep_json", "npcs_json", "loot_json", "live_transcript", "live_transcript_segments_json"] {
+                    o.remove(k);
+                }
+                crate::audience::clean_row(o, viewer, &["summary", "player_summary"]);
+            }
+        }
+        for c in combats.iter_mut() {
+            if let Value::Object(o) = c {
+                o.insert("combatants_json".into(), json!("[]"));
+                o.insert("log_json".into(), json!("[]"));
+            }
+        }
+    }
+    let mut party = party;
+    if edit_level != "full" {
+        crate::audience::clean_row(&mut party, viewer, &["notes", "goals"]);
+    }
     let c = &mut p.ctx;
     c.insert("party".into(), Value::Object(party));
     c.insert("member_pcs".into(), Value::Array(pcs.into_iter().map(Value::Object).collect()));
@@ -999,9 +1078,10 @@ fn session_log_detail(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, h
         return Some(refusal(404));
     }
     let gm = p.is_gm;
-    let summary = gs.get("player_summary").and_then(|v| v.as_str()).unwrap_or("");
-    let published = gs.get("player_summary_published").and_then(|v| v.as_i64()).unwrap_or(0) != 0 && !nd_render::text::py_strip(summary).is_empty();
-    let html = if published { nd_render::md::render_md(summary) } else { String::new() };
+    let viewer = crate::audience::of(gm, p.user_id);
+    let summary = crate::audience::text_for(gs.get("player_summary").and_then(|v| v.as_str()).unwrap_or(""), viewer).unwrap_or_default();
+    let published = gs.get("player_summary_published").and_then(|v| v.as_i64()).unwrap_or(0) != 0 && !nd_render::text::py_strip(&summary).is_empty();
+    let html = if published { nd_render::md::render_md(&summary) } else { String::new() };
     let audience = if gm { "gm" } else { "players" };
     let job = db.query_row("SELECT * FROM audio_jobs WHERE purpose = 'session_log_recap' AND game_session_id = ?1 AND audience = ?2 \
         ORDER BY created_at DESC, id DESC LIMIT 1", rusqlite::params![id, audience], |r| crate::layout::row_map(r)).ok();
@@ -1048,6 +1128,13 @@ fn session_log_detail(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, h
             }
             _ => {}
         }
+    }
+    let mut gs = gs;
+    if !gm {
+        for k in ["summary", "prep_json", "npcs_json", "loot_json", "live_transcript", "live_transcript_segments_json", "live_audio_files_json"] {
+            gs.remove(k);
+        }
+        crate::audience::clean_row(&mut gs, viewer, &["player_summary"]);
     }
     let c = &mut p.ctx;
     c.insert("gsession".into(), Value::Object(gs));
@@ -1307,6 +1394,11 @@ fn party_summary(pages: &Pages, db: &Connection, mut p: PageCtx, id: i64, header
     for pc in &pcs {
         names.insert(pc.get("id")?.as_i64()?.to_string(), pc.get("name").cloned().unwrap_or(Value::Null));
     }
+    let viewer = crate::audience::of(gm, p.user_id);
+    let (mut party, mut ents, mut quests) = (party, ents, quests);
+    crate::audience::clean_row(&mut party, viewer, &["notes", "goals"]);
+    crate::audience::clean_rows(&mut ents, viewer, &["summary", "body", "custom_fields_json", "roleplay_personality"]);
+    crate::audience::clean_rows(&mut quests, viewer, &["title", "summary", "body"]);
     p.ctx.remove("worlds"); // the handler hands the template no worlds list
     let c = &mut p.ctx;
     c.insert("party".into(), Value::Object(party));

@@ -1928,6 +1928,7 @@ fn list_facts(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResult
     let Some(mut facts) = facts else {
         return Ok(None);
     };
+    clean_for(user, &mut facts, &["content"]);
     if let Some(gs) = a.get("game_session_id").filter(|v| !v.is_null()) {
         facts.retain(|f| f["game_session_id"] == *gs);
     }
@@ -1962,7 +1963,10 @@ fn list_quests(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResul
         ),
         None => rows(db, &format!("{sql} ORDER BY title"), &[&wid], f),
     };
-    Ok(out.map(Out::List))
+    Ok(out.map(|mut q| {
+        clean_for(user, &mut q, &["title", "summary"]);
+        Out::List(q)
+    }))
 }
 
 fn search_entities(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResult {
@@ -2002,6 +2006,7 @@ fn search_entities(db: &Connection, user: User, a: &Map<String, Value>) -> ToolR
         let g = |k: &str| e.get(k).cloned().unwrap_or(Value::Null);
         out.push(json!({"id": g("id"), "kind": g("kind"), "subtype": g("subtype"), "name": g("name"), "summary": g("summary")}));
     }
+    clean_for(user, &mut out, &["name", "summary"]);
     Ok(Some(Out::List(out)))
 }
 
@@ -2040,7 +2045,7 @@ fn get_entity(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResult
         Sql::Text(t) => crate::edits::py_isoformat_pub(Some(&json!(t))),
         _ => Value::Null,
     };
-    let v = |i: usize| sql_json(e[i].clone());
+    let v = |i: usize| crate::audience::value_text_for(&sql_json(e[i].clone()), crate::audience::of(user.gm, user.id));
     Ok(Some(Out::Dict(
         json!({"id": v(0), "kind": v(1), "subtype": v(2), "name": v(3), "summary": v(4), "body": v(5), "tags": v(6), "folder": v(7),
         "visible_to_players": visible, "updated_at": updated}),
@@ -2072,7 +2077,7 @@ fn get_rules(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResult 
             json!({"rules_md": "", "note": "This world has no custom rules — the app's bundled core rules apply."}),
         )));
     }
-    let md = if user.gm { md } else { player_rules_md(&md) };
+    let md = if user.gm { md } else { crate::retrieval::strip(&player_rules_md(&md), Some(user.id)).unwrap_or_default() };
     let len = md.chars().count();
     Ok(Some(Out::Dict(json!({"rules_md": md, "length": len}))))
 }
@@ -2121,6 +2126,11 @@ fn list_tables(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResul
         out.push(json!({"id": t[0], "name": t[1], "category": t[2], "description": t[3], "entry_count": n}));
     }
     Ok(Some(Out::List(out)))
+}
+
+/// Players (and assistants) get the text of `cols` without its [gmonly] / [for=] / [reveal=] / [redacted] parts
+fn clean_for(user: User, rows: &mut [Value], cols: &[&str]) {
+    crate::audience::clean_rows(rows, crate::audience::of(user.gm, user.id), cols);
 }
 
 // ── sessions, tables, and the write tools ────────────────────────────────────────────────────────────────
@@ -2251,7 +2261,7 @@ fn get_session(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResul
     }
     let shown = published && !strip(&ps).is_empty();
     base["player_summary"] = if shown {
-        gs["player_summary"].clone()
+        crate::audience::value_text_for(&gs["player_summary"], crate::audience::of(false, user.id))
     } else {
         json!("")
     };
@@ -3048,7 +3058,9 @@ fn get_party(db: &Connection, user: User, a: &Map<String, Value>) -> ToolResult 
                 })
                 .map(|m| m["name"].clone())
                 .collect();
-            json!({"name": i["name"], "qty": i["qty"], "notes": i["notes"], "claimed_by": claimed})
+            let viewer = crate::audience::of(user.gm, user.id);
+            let seen = |k: &str| crate::audience::value_text_for(&i[k], viewer);
+            json!({"name": seen("name"), "qty": i["qty"], "notes": seen("notes"), "claimed_by": claimed})
         })
         .collect();
     Ok(Some(Out::Dict(
@@ -3477,6 +3489,7 @@ fn ask_chronicler(db: &Connection, user: User, a: &Map<String, Value>) -> ToolRe
     ) else {
         return Ok(None);
     };
+    let facts: Vec<Value> = facts.iter().map(|f| crate::audience::value_text_for(f, crate::audience::of(user.gm, user.id))).collect();
     let Some(entities) =
         crate::retrieval::find_relevant_entities(db, wid, &question, 15, (user.id, user.gm))
     else {

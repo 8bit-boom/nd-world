@@ -77,14 +77,15 @@ pub fn get(cfg: &Config, uri: &Uri, headers: &HeaderMap) -> Option<Response<Body
         "now" => now_strip(&db, &pc, &world, is_owner, p.user_id)?,
         "schedule" => schedule_tab(&db, &pc, &world, p.user_id)?,
         "log" => change_log(&db, &pc, is_owner)?,
-        "notes" => notes_tab(&db, &pc, &world, p.user_id)?,
+        "notes" => notes_tab(&db, &pc, &world, p.user_id, p.is_gm)?,
         "sessions" => sessions_tab(&db, &pc, &world)?,
         "keepsakes" => keepsakes_tab(&db, &pc, &world, p.user_id, p.is_gm, is_owner)?,
         "places" => places_tab(&db, &pc, &world)?,
         "handouts" => handouts_tab(&db, &pc, is_owner)?,
         _ => known_world(&db, &p, uri, &pc, &world, is_owner)?,
     };
-    crate::edits::json_response(&out)
+    // quest summaries, calendar notes and the like are read here: a player gets them without the GM's parts
+    crate::edits::json_response(&crate::audience::value_text_for(&out, crate::audience::of(p.is_gm, p.user_id)))
 }
 
 /// `hub_log`: the newest 60 changes, with which the owner can still undo (`char_extras.can_undo`: nothing later, not undone, changed the
@@ -168,7 +169,7 @@ fn excerpt(text: &str) -> String {
 }
 
 /// `hub_notes`: the GM's private notes to this player (excerpts and the thread link) and the character's journal
-fn notes_tab(db: &Connection, pc: &Map<String, Value>, world: &Map<String, Value>, user_id: i64) -> Option<Value> {
+fn notes_tab(db: &Connection, pc: &Map<String, Value>, world: &Map<String, Value>, user_id: i64, is_gm: bool) -> Option<Value> {
     let wid = int(world, "id")?;
     let notes = rows(db, "SELECT * FROM private_notes WHERE world_id = ?1 AND player_user_id = ?2 ORDER BY updated_at DESC LIMIT 50", &[&wid, &user_id])?;
     let party = party_ids_of(db, pc)?;
@@ -182,7 +183,7 @@ fn notes_tab(db: &Connection, pc: &Map<String, Value>, world: &Map<String, Value
     let entries = rows(db, "SELECT * FROM character_journal_entries WHERE character_id = ?1 AND kind = 'journal' ORDER BY created_at DESC", &[&pid])?;
     let mut gm_notes = vec![];
     for n in &notes {
-        gm_notes.push(json!({"id": int(n, "id")?, "title": text(n, "title"), "excerpt": excerpt(&text(n, "content")),
+        gm_notes.push(json!({"id": int(n, "id")?, "title": text(n, "title"), "excerpt": excerpt(&crate::audience::text_for(&text(n, "content"), crate::audience::of(is_gm, user_id))?),
                              "updated_at": crate::edits::py_isoformat_pub(n.get("updated_at"))}));
     }
     let href = if notes.is_empty() { Value::Null } else { json!(with_world(&format!("/worlds/{wid}/notes/{user_id}"), world)) };
@@ -287,6 +288,15 @@ fn known_world(db: &Connection, p: &PageCtx, uri: &Uri, pc: &Map<String, Value>,
         let l = |c: &str| format!("lower({c}) LIKE lower(?2) ESCAPE '\\'");
         results = rows(db, &format!("SELECT * FROM entities WHERE world_id = ?1{base} AND ({} OR {} OR {} OR {}) ORDER BY name, id LIMIT {LIST_CAP}",
             l("name"), l("aliases"), l("tags"), l("summary")), &[&wid, &like])?;
+        if !p.is_gm {
+            // a match only in a part this person cannot read would tell them it is there
+            let needle = term.to_lowercase();
+            results.retain(|e| {
+                ["name", "aliases", "tags", "summary"].iter().any(|k| {
+                    crate::audience::text_for(&text(e, k), crate::audience::Viewer::Player(p.user_id)).is_some_and(|t| t.to_lowercase().contains(&needle))
+                })
+            });
+        }
     } else {
         recent = rows(db, &format!("SELECT * FROM entities WHERE world_id = ?1{base} AND visible_to_players IS NOT 0 ORDER BY updated_at DESC, id LIMIT 12"), &[&wid])?;
     }

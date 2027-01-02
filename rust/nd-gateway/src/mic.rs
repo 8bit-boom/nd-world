@@ -190,7 +190,7 @@ fn plan(cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http
             if std::fs::write(&path, &file.data).is_err() {
                 return Plan::Answer(detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not write the clip to a temporary file"));
             }
-            Plan::Go { b, path, model, remove: true, opts: options_for(&db, wid, &crate::stt::stt_model(cfg), None) }
+            Plan::Go { b, path, model, remove: true, opts: options_for_viewer(&db, wid, &crate::stt::stt_model(cfg), None, member) }
         }
         Route::Check(_) | Route::PrefsGet | Route::PrefsSet | Route::Probe | Route::CapsGet | Route::SettingsGet | Route::SettingsSet | Route::Vocabulary | Route::Storage => unreachable!("handled above"),
         Route::TranscribeUpload => {
@@ -216,7 +216,7 @@ fn plan(cfg: &Config, route: &Route, uri: &axum::http::Uri, headers: &axum::http
                     return Plan::Answer(detail(StatusCode::FORBIDDEN, crate::ai::PLAYER_ATTACHMENT_REFUSAL));
                 }
             }
-            Plan::Go { b, path, model: model.clone(), remove: false, opts: options_for(&db, wid, &model, None) }
+            Plan::Go { b, path, model: model.clone(), remove: false, opts: options_for_viewer(&db, wid, &model, None, member) }
         }
     }
 }
@@ -355,12 +355,37 @@ fn whisper_code(code: &str) -> String {
 /// The options a transcription of this world's audio carries: the language only when it is set AND the probe showed Studio accepts it, timed segments only when
 /// the probe showed they are supported. `session_id` is for the vocabulary hint (only when that switch is on and Studio accepts a prompt).
 pub(crate) fn options_for(db: &rusqlite::Connection, wid: i64, model: &str, session_id: Option<i64>) -> SttOptions {
+    options_for_viewer(db, wid, model, session_id, None)
+}
+
+/// The names a member (not the GM) may have hinted to the speech model: player characters and the entries they can already see.
+/// No pins, session picks or GM terms - a hint can come back in the transcript.
+fn member_vocabulary(db: &rusqlite::Connection, wid: i64, user: i64) -> Vec<String> {
+    let (mut out, mut seen) = (vec![], std::collections::HashSet::new());
+    let viewer = crate::audience::Viewer::Player(user);
+    let sql = format!("SELECT name FROM player_characters WHERE world_id = ?1 UNION ALL SELECT name FROM (SELECT name FROM entities WHERE world_id = ?1{} ORDER BY updated_at DESC LIMIT 120)",
+        crate::audience::seen_entities_sql("", viewer));
+    if let Ok(mut st) = db.prepare(&sql) {
+        let names: Vec<String> = st.query_map([wid], |r| r.get::<_, Option<String>>(0)).map(|it| it.flatten().flatten().collect()).unwrap_or_default();
+        for n in names {
+            push_name(&mut out, &mut seen, &crate::audience::text_for(&n, viewer).unwrap_or_default());
+        }
+    }
+    out.truncate(120);
+    out
+}
+
+/// [`options_for`] for a caller: `member` is the signed-in user when they are not the GM
+fn options_for_viewer(db: &rusqlite::Connection, wid: i64, model: &str, session_id: Option<i64>, member: Option<i64>) -> SttOptions {
     let (language, vocab_on, _extra) = world_settings(db, wid);
     let caps = caps_for(db, model);
     let accepted = |k: &str| caps.as_ref().and_then(|c| c.get("accepted")).and_then(|a| a.get(k)).and_then(|v| v.as_bool()).unwrap_or(false);
     SttOptions {
         language: (!language.is_empty() && accepted("language")).then(|| whisper_code(&language)),
-        prompt: if vocab_on && accepted("prompt") { Some(prompt_for(&vocabulary(db, wid, session_id))).filter(|p| !p.is_empty()) } else { None },
+        prompt: if vocab_on && accepted("prompt") {
+            let names = match member { Some(user) => member_vocabulary(db, wid, user), None => vocabulary(db, wid, session_id) };
+            Some(prompt_for(&names)).filter(|p| !p.is_empty())
+        } else { None },
         verbose: caps.as_ref().and_then(|c| c.get("verbose")).and_then(|v| v.as_bool()).unwrap_or(false),
         temperature: None,
     }
