@@ -224,6 +224,7 @@
         });
         wrap.appendChild(row);
       }
+      if (m.state !== "running") sourceNotes(m).forEach((n) => wrap.appendChild(n));
       const bar = document.createElement("div");
       bar.className = "wb-msg-actions";
       const mk = (label, title, fn) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.title = title; b.onclick = fn; bar.appendChild(b); };
@@ -1058,6 +1059,40 @@
     b.hidden = !tid;
     b.disabled = false;
     b.onclick = () => { b.disabled = true; json("POST", API(pid, "/turns/" + tid + "/skip-look"), {}).catch(() => { b.disabled = false; }); };
+  }
+  // what the answer claims without a source, and every source it was given (the server works both out)
+  const SEEN_BY = { players: "players see it", some: "named players only", gm: "GM only", mixed: "has hidden parts", web: "web page", project: "project file" };
+  function sourceNotes(m) {
+    const say = (s, v) => { let out = root.ndI18n ? root.ndI18n.t(s) : s; Object.keys(v || {}).forEach((k) => { out = out.split("{" + k + "}").join(v[k]); }); return out; };
+    const nodes = [], c = m.evidence_check;
+    if (c) {
+      const box = document.createElement("div"); box.className = "wb-evidence-check"; box.setAttribute("role", "note"); box.setAttribute("data-i18n-skip", "");
+      const line = (text, title) => { const p = document.createElement("p"); p.textContent = "⚠ " + text; if (title) p.title = title; box.appendChild(p); };
+      if (c.no_sources) line(say("Nothing in your sources was read for this answer. Treat its facts as unchecked."));
+      if (c.cites_none) line(say("This answer cites none of the passages read. Treat its facts as unchecked."));
+      if (c.uncited_count) line(say("Statements that name a source but cite none: {n}.", { n: c.uncited_count }), (c.uncited || []).join("\n"));
+      if ((c.unknown || []).length) line(say("Labels that match no source: {list}.", { list: c.unknown.join(", ") }));
+      nodes.push(box);
+    }
+    if ((m.ledger || []).length) {
+      const d = document.createElement("details"); d.className = "wb-sources"; d.setAttribute("data-i18n-skip", "");
+      const sm = document.createElement("summary"); sm.textContent = say("All sources read ({n})", { n: m.ledger.length }); d.appendChild(sm);
+      const ul = document.createElement("ul");
+      m.ledger.forEach((s) => {
+        const li = document.createElement("li");
+        const a = document.createElement(s.url ? "a" : "span");
+        a.textContent = "[" + (s.ids || []).join(", ") + "] " + s.title;
+        if (s.url) { a.href = s.url; a.target = "_blank"; a.rel = "noopener"; }
+        const read = (m.citations || []).find((x) => (s.ids || []).indexOf(x.id) >= 0);
+        const meta = document.createElement("span"); meta.className = "wb-source-meta";
+        meta.textContent = " · " + s.kind + (SEEN_BY[s.visibility] ? " · " + say(SEEN_BY[s.visibility]) : "");
+        li.append(a, meta);
+        if (read && read.excerpt) { const q = document.createElement("blockquote"); q.textContent = String(read.excerpt).slice(0, 400); li.appendChild(q); }
+        ul.appendChild(li);
+      });
+      d.appendChild(ul); nodes.push(d);
+    }
+    return nodes;
   }
   function followTurn(tid) {
     const msg = messages[messages.length - 1];

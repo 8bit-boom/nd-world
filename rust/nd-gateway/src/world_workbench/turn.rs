@@ -629,11 +629,19 @@ impl Progress {
         }
         if state != "running" {
             m["ms"] = json!(self.started.elapsed().as_millis() as i64);
+            crate::sources::describe(&mut m, &self.text, &self.cites);
         }
         if !error.is_empty() {
             m["error"] = json!(error);
         }
         m
+    }
+
+    /// Every source gets its stable id, world and visibility before it is kept or shown
+    fn label_sources(&mut self, db: &Connection) {
+        if let Ok(wid) = db.query_row("SELECT world_id FROM ai_chat_turns WHERE id=?1", params![self.tid], |r| r.get::<_, i64>(0)) {
+            crate::sources::annotate(db, wid, &mut self.cites);
+        }
     }
 
     /// The row (and now and then the saved chat) brought up to date; false when the turn is no longer running (cancelled, or its chat is gone)
@@ -649,6 +657,7 @@ impl Progress {
         if running {
             let _ = db.execute("UPDATE ai_chat_turns SET text=?1, notes=?2, note=?3, phase=?4, updated_at=?5 WHERE id=?6", params![self.text, self.notes, self.note, self.phase, now_secs(), self.tid]);
             if self.cites_dirty {
+                self.label_sources(db);
                 let _ = db.execute("UPDATE ai_chat_turns SET citations_json=?1 WHERE id=?2", params![nd_render::py_dumps_compact(&Value::Array(self.cites.clone())), self.tid]);
                 self.cites_dirty = false;
             }
@@ -670,6 +679,7 @@ impl Progress {
     /// The end of the turn: the row and the saved chat say how it ended. False when the turn had already been ended (cancelled)
     fn finish(&mut self, db: &Connection, status: &str, error: &str) -> bool {
         let state = if status == "done" { "done" } else { status };
+        self.label_sources(db);
         let mut msg = self.message(state, error);
         if !error.is_empty() {
             let shown = format!("⚠ {error}");
@@ -2637,6 +2647,7 @@ fn view(row: &Row, from: usize, known_cites: usize, known_notes: usize, known_va
         if !row.primary.is_null() { m["primary"] = row.primary.clone(); }
         if !row.pictures.is_null() { m["pictures"] = row.pictures.clone(); }
         if !row.web.is_null() { m["web"] = row.web.clone(); }
+        crate::sources::describe(&mut m, &row.text, &row.cites);
         if !row.lang["out_lang"].is_null() { m["out_lang"] = row.lang["out_lang"].clone(); }
         if !row.lang["drift"].is_null() { m["drift"] = row.lang["drift"].clone(); }
         if !row.error.is_empty() {
@@ -2697,6 +2708,7 @@ pub(super) fn cancel(db: &Connection, wid: i64, pid: i64, tid: i64) -> Response<
         let msg = if row.text.is_empty() { None } else {
             let mut m = json!({"role": "assistant", "content": row.text, "citations": row.cites, "think": row.think, "ms": ms, "turn": tid, "state": "cancelled"});
             if !row.notes.is_empty() { m["notes"] = json!(row.notes); }
+            crate::sources::describe(&mut m, &row.text, &row.cites);
             Some(with_sampling(m, &row.sampling))
         };
         put_message(db, row.chat_id, tid, msg);
@@ -3019,6 +3031,8 @@ fn sweep_one(db: &Connection, tid: i64) {
     let why = "The server restarted while this answer was being written. Resume the saved partial, or regenerate it.";
     let mut m = json!({"role": "assistant", "content": if text.is_empty() { format!("⚠ {why}") } else { format!("{text}\n\n⚠ {why}") }, "citations": serde_json::from_str::<Value>(&cites).unwrap_or(json!([])), "think": think, "ms": (now_secs() - created).max(0) * 1000, "turn": tid, "state": "interrupted", "error": why});
     if !notes.is_empty() { m["notes"] = json!(notes); }
+    let read = m["citations"].as_array().cloned().unwrap_or_default();
+    crate::sources::describe(&mut m, &text, &read);
     put_message(db, cid, tid, Some(m));
 }
 

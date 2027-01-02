@@ -77,6 +77,13 @@
      ]
     },
     {
+     "title": {"en": "Sources and choices", "ru": "Источники и настройки"},
+     "items": [
+      {"en": "\"All sources read\" under an answer lists what the AI was given. A ⚠ line means a claim has no source: check it.", "ru": "«All sources read» под ответом показывает, что получил ИИ. Строка ⚠ — утверждение без источника: проверьте."},
+      {"en": "\"Used\" under your question shows the options that applied. The project remembers them.", "ru": "«Used» под вопросом показывает, какие настройки сработали. Проект их запоминает."}
+     ]
+    },
+    {
      "title": {"en": "Layout", "ru": "Оформление"},
      "items": [
       {"en": "Layout chooses how this page is arranged, one choice for a computer and one for a phone. It is kept in this browser.", "ru": "«Layout» задаёт расположение страницы: отдельно для компьютера и телефона. Выбор хранится в этом браузере."},

@@ -513,7 +513,7 @@ worlds they've been invited into (`WorldMembership`).
 | POST | `/api/facts/bulk` | GM | Bulk-inserts facts — the recap-review UI's "Confirm & Save" action. Duplicate content (world-scoped, case/punctuation-blind) is skipped, not re-inserted — response is `{created, skipped_duplicates}`. |
 | POST | `/api/facts/from-job/{job_id}` | GM | Confirms (or dismisses) the Facts a finished `session_recap` job auto-drafted from its transcript (`AudioJob.pending_facts_json`) — body `{facts}` may be an edited/trimmed subset (or `[]` to dismiss without saving); uses the job's own session automatically. Same dedup rule as `/api/facts/bulk`; response is `{created, skipped_duplicates}`. |
 | GET | `/chronicler` | Player | Chat page for the Chronicler assistant. |
-| POST | `/api/chronicler/ask` | Player | Answers a question using only facts/entities visible to the caller's role — the filtering happens server-side before anything reaches the model, not as a prompt instruction. |
+| POST | `/api/chronicler/ask` | Player | Answers a question using only facts/entities visible to the caller's role — the filtering happens server-side before anything reaches the model, not as a prompt instruction. The stream's first frame is `{"sources": [{id, source, kind, title, url, excerpt}]}` (the GM also gets `visibility`). |
 
 ## Combat
 

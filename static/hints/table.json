@@ -99,6 +99,7 @@
       "about": {"en": "Ask what has happened so far. Answers use only facts and lore you may see.", "ru": "Спросите, что уже произошло. Ответы опираются на доступные вам факты и лор."},
       "items": [
         {"en": "Type a question and press Ask.", "ru": "Напишите вопрос и нажмите «Ask»."},
+        {"en": "Under an answer are the sources it cites. Open one to read the page it came from.", "ru": "Под ответом — источники, на которые он ссылается. Откройте, чтобы прочитать страницу."},
         {"who": "gm", "en": "Choose the model and thinking under the settings line.", "ru": "Модель и размышление выбираются в настройках над чатом."}
       ]
     },

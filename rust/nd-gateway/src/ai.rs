@@ -452,8 +452,8 @@ fn tokio_stream_from(mut rx: tokio::sync::mpsc::Receiver<String>) -> impl future
 
 /// What the blocking part decides: answer from the cache, stream a fresh answer, refuse (a player's cooldown), or leave it to Python
 enum Plan {
-    Cached(String),
-    Fresh(Job),
+    Cached(String, Value),
+    Fresh(Job, Value),
     Refuse(Response<Body>),
 }
 
@@ -509,7 +509,7 @@ fn plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Option<Pla
     let key: CacheKey = (wid, p.user_id, question.to_lowercase(), model.clone(), think);
     if let Some((at, answer)) = cache().lock().ok()?.get(&key) {
         if at.elapsed() < CACHE_TTL {
-            return Some(Plan::Cached(answer.clone()));
+            return Some(Plan::Cached(answer.clone(), SOURCES.lock().ok()?.get(&key).cloned().unwrap_or_else(|| json!([]))));
         }
     }
     if !p.is_gm {
@@ -523,9 +523,11 @@ fn plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Option<Pla
     }
     // build_chronicler_system_prompt
     let viewer = (p.user_id, p.is_gm);
-    let mut st = db.prepare_cached(&format!("SELECT content FROM facts WHERE world_id = ?1{} ORDER BY created_at DESC LIMIT 60",
+    let mut st = db.prepare_cached(&format!("SELECT content, id FROM facts WHERE world_id = ?1{} ORDER BY created_at DESC LIMIT 60",
         if p.is_gm { "" } else { " AND visible_to_players IS NOT 0" })).ok()?;
-    let facts: Vec<Option<String>> = st.query_map([wid], |r| r.get(0)).ok()?.collect::<Result<_, _>>().ok()?;
+    let rows: Vec<(Option<String>, i64)> = st.query_map([wid], |r| Ok((r.get(0)?, r.get(1)?))).ok()?.collect::<Result<_, _>>().ok()?;
+    let fact_ids: Vec<i64> = rows.iter().map(|r| r.1).collect();
+    let facts: Vec<Option<String>> = rows.into_iter().map(|r| r.0).collect();
     let entities = crate::retrieval::find_relevant_entities(&db, wid, &question, 15, viewer)?;
     let mut system = CHRONICLER_SYSTEM.to_string();
     let extra = crate::retrieval::instructions_text(&db, wid, !p.is_gm)?;
@@ -540,15 +542,55 @@ fn plan(cfg: &Config, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> Option<Pla
     if facts.is_empty() {
         lines.push("(none recorded yet)".into());
     } else {
-        lines.extend(facts.into_iter().map(|f| format!("- {}", f.unwrap_or_else(|| "None".into()))));
+        lines.extend(facts.iter().enumerate().map(|(n, f)| format!("- [F{}] {}", n + 1, f.clone().unwrap_or_else(|| "None".into()))));
     }
     if !entities.is_empty() {
         lines.push(String::new());
         lines.push("## Relevant entities".into());
         lines.push(crate::retrieval::format_context(&db, &entities, !p.is_gm, &question)?);
     }
+    let sources = chronicler_sources(&db, w, p.is_gm, p.user_id, wid, fact_ids.into_iter().zip(facts).collect(), &entities)?;
+    if !sources.is_empty() {
+        lines.push(String::new());
+        lines.push("## Sources".into());
+        lines.push("When you state something from an entry or a fact, put its label after it.".into());
+        lines.extend(sources.iter().filter(|s| s["kind"] == "entity").map(|s| format!("[{}] {}", s["id"].as_str().unwrap_or(""), s["title"].as_str().unwrap_or(""))));
+    }
     let extra = if think { backend.thinking_predict() } else { Map::new() };
-    Some(Plan::Fresh(Job { backend, requested: model, system: lines.join("\n"), messages: vec![json!({"role": "user", "content": question})], think, extra, cache: Some(key), on_done: None, detached: false }))
+    let sources = Value::Array(sources);
+    SOURCES.lock().ok()?.insert(key.clone(), sources.clone());
+    Some(Plan::Fresh(Job { backend, requested: model, system: lines.join("\n"), messages: vec![json!({"role": "user", "content": question})], think, extra, cache: Some(key), on_done: None, detached: false }, sources))
+}
+
+/// The sources of the cached answers, by the answer's own key
+static SOURCES: std::sync::LazyLock<Mutex<HashMap<CacheKey, Value>>> = std::sync::LazyLock::new(Default::default);
+
+/// What a question was answered from, for the asker: facts `F1..` and entries `S1..`, each with a stable id, a link they may follow and
+/// an excerpt of the text as they may read it. Only the GM is told who else may read a source.
+#[allow(clippy::too_many_arguments)]
+fn chronicler_sources(db: &rusqlite::Connection, world: &Map<String, Value>, is_gm: bool, uid: i64, wid: i64, facts: Vec<(i64, Option<String>)>,
+    entities: &[Map<String, Value>]) -> Option<Vec<Value>> {
+    let viewer = crate::audience::of(is_gm, uid);
+    let facts_page = is_gm || crate::retrieval::member_reads(db, world, uid, "facts");
+    let head = |t: &str, n: usize| t.chars().take(n).collect::<String>();
+    let mut out = vec![];
+    let row = |id: String, kind: &str, reference: i64, title: String, url: String, excerpt: String| {
+        let mut s = json!({"id": id, "source": crate::sources::source_key(kind, &reference.to_string(), None), "kind": kind, "title": title, "url": url, "excerpt": excerpt});
+        if is_gm {
+            s["visibility"] = json!(crate::sources::visibility(db, wid, kind, &reference.to_string()));
+        }
+        s
+    };
+    for (n, (id, text)) in facts.into_iter().enumerate() {
+        let text = crate::audience::text_for(&text.unwrap_or_default(), viewer)?;
+        out.push(row(format!("F{}", n + 1), "fact", id, head(&text, 60), if facts_page { "/facts".into() } else { String::new() }, head(&text, 300)));
+    }
+    for (n, e) in entities.iter().enumerate() {
+        let id = e.get("id").and_then(Value::as_i64)?;
+        let field = |k: &str| crate::audience::text_for(e.get(k).and_then(Value::as_str).unwrap_or(""), viewer);
+        out.push(row(format!("S{}", n + 1), "entity", id, field("name")?, format!("/entity/{id}"), head(&field("summary")?, 300)));
+    }
+    Some(out)
 }
 
 pub(crate) fn client() -> &'static crate::net::HttpsClient {
@@ -1116,15 +1158,35 @@ pub async fn chronicler_ask(cfg: std::sync::Arc<Config>, uri: Uri, headers: Head
     let plan = tokio::task::spawn_blocking(move || plan(&cfg, &uri, &headers, &body)).await.ok()??;
     Some(match plan {
         Plan::Refuse(r) => r,
-        Plan::Cached(answer) => {
+        Plan::Cached(answer, sources) => {
             let (tx, rx) = tokio::sync::mpsc::channel(4);
             tokio::spawn(async move {
+                let _ = tx.send(sse(&json!({"sources": sources}))).await;
                 let _ = tx.send(sse(&json!({"token": answer}))).await;
                 let _ = tx.send("data: [DONE]\n\n".to_string()).await;
             });
             stream_response(rx)
         }
-        Plan::Fresh(job) => run(job),
+        Plan::Fresh(job, sources) => {
+            // the sources go out first, then the answer; a reader who leaves closes both
+            let mut inner = run_channel(job, false);
+            let (tx, rx) = tokio::sync::mpsc::channel(64);
+            tokio::spawn(async move {
+                if tx.send(sse(&json!({"sources": sources}))).await.is_err() {
+                    return;
+                }
+                loop {
+                    tokio::select! {
+                        line = inner.recv() => match line {
+                            Some(line) => if tx.send(line).await.is_err() { break },
+                            None => break,
+                        },
+                        _ = tx.closed() => break,
+                    }
+                }
+            });
+            stream_response(rx)
+        }
     })
 }
 

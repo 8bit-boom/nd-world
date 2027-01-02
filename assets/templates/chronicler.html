@@ -17,6 +17,11 @@
    checkbox is on AND the model actually produced one (see chronEnsureReasoning);
    collapses once the real answer starts streaming, stays there to reopen. */
 .chron-reasoning { max-width: 640px; margin-bottom: .35rem; }
+.chron-sources { margin-top: .5rem; font-size: .76rem; color: var(--text-dim); }
+.chron-sources summary { cursor: pointer; padding: .25rem 0; }
+.chron-sources ul { margin: .2rem 0; padding-left: 1.1rem; }
+.chron-sources li { margin-bottom: .3rem; overflow-wrap: anywhere; }
+.chron-sources blockquote { margin: .15rem 0 0; padding-left: .5rem; border-left: 2px solid var(--border); }
 .chron-reasoning summary { cursor: pointer; font-size: .72rem; color: var(--text-dim); user-select: none; }
 .chron-reasoning-text { margin-top: .3rem; padding: .5rem .8rem; border: 1px dashed var(--border); border-radius: 8px; font-size: .8rem; line-height: 1.5; color: var(--text-dim); font-style: italic; white-space: pre-wrap; word-break: break-word; }
 .chron-bar { display: flex; gap: .6rem; align-items: flex-end; padding-top: .8rem; border-top: 1px solid var(--border); }
@@ -122,6 +127,29 @@ if (_chronModelSel) {
   }).catch(() => {});
 }
 
+// what the answer was written from: the sources it cites first, each a link when its page is one you may open
+function chronSources(bubble, answer, sources) {
+  if (!sources.length) return;
+  const say = (s, n) => (window.ndI18n ? window.ndI18n.t(s) : s).split('{n}').join(n);
+  const cited = (s) => new RegExp('\\[[^\\]]*\\b' + s.id + '\\b').test(answer);
+  const used = sources.filter(cited);
+  const d = document.createElement('details');
+  d.className = 'chron-sources'; d.setAttribute('data-i18n-skip', ''); d.open = used.length > 0;
+  const sm = document.createElement('summary');
+  sm.textContent = used.length ? say('Sources cited ({n})', used.length) : say('Sources it was given ({n})', sources.length);
+  const ul = document.createElement('ul');
+  (used.length ? used : sources).forEach((s) => {
+    const li = document.createElement('li');
+    const a = document.createElement(s.url ? 'a' : 'span');
+    a.textContent = '[' + s.id + '] ' + s.title;
+    if (s.url) a.href = s.url;
+    if (s.excerpt) { a.title = s.excerpt; const q = document.createElement('blockquote'); q.textContent = s.excerpt; li.append(a, q); } else li.appendChild(a);
+    ul.appendChild(li);
+  });
+  d.append(sm, ul);
+  bubble.appendChild(d);
+}
+
 window.chronSend = async function () {
   const inp = document.getElementById('chron-input');
   const btn = document.getElementById('chron-send');
@@ -133,6 +161,7 @@ window.chronSend = async function () {
   btn.disabled = true;
   const bubble = chronAdd('assistant', '…', true);
   let raw = '';
+  let sources = [];
   let streamError = '';
   let reasoning = '';
   let reasoningTextEl = null;
@@ -166,6 +195,7 @@ window.chronSend = async function () {
         if (chunk === '[DONE]') continue;
         try {
           const obj = JSON.parse(chunk);
+          if (Array.isArray(obj.sources)) { sources = obj.sources; continue; }
           if (typeof obj.error === 'string') {
             // A backend failure — never a real answer, so it must not be
             // merged into `raw` as if it were one.
@@ -202,6 +232,7 @@ window.chronSend = async function () {
         '<div style="color:#c44;margin-top:.4rem">⚠ ' + _chronEscHtml(streamError) + '</div>';
     } else {
       bubble.innerHTML = _chronMdToHtml(gotAny ? raw : '(no answer)');
+      if (gotAny) chronSources(bubble, raw, sources);
     }
   } catch (e) {
     bubble.parentElement.classList.remove('chron-thinking');

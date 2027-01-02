@@ -276,6 +276,26 @@ pub fn strip(t: &str, viewer: Option<i64>) -> Option<String> {
     nd_perm::gmonly::strip_gm_only(t, viewer, nd_render::now_minute())
 }
 
+/// What a player or assistant could open: the kind's section is theirs to read and the entry is visible or shared with them
+/// (`audience::can_see_entity`, the entity page's own rule), so nothing is read, quoted or cited that its page would refuse.
+pub(crate) fn openable(db: &Connection, wid: i64, uid: i64, rows: Vec<Map<String, Value>>) -> Option<Vec<Map<String, Value>>> {
+    let world: Map<String, Value> = db.query_row("SELECT * FROM worlds WHERE id = ?1", [wid], |r| crate::layout::row_map(r)).ok()?;
+    Some(rows.into_iter().filter(|e| crate::audience::can_see_entity(db, &world, e, crate::audience::Viewer::Player(uid))).collect())
+}
+
+/// Whether a signed-in member (not the GM) may read a section of this world, by their role in it
+pub(crate) fn member_reads(db: &Connection, world: &Map<String, Value>, uid: i64, section: &str) -> bool {
+    let Some(wid) = world.get("id").and_then(Value::as_i64) else { return false };
+    let role: Option<String> = db.query_row("SELECT role FROM world_memberships WHERE world_id = ?1 AND user_id = ?2", [wid, uid], |r| r.get(0)).ok();
+    let role = match role.as_deref() {
+        Some("assistant" | "owner") => "assistant",
+        Some(_) => "player",
+        None => return false,
+    };
+    let s = |k: &str| world.get(k).and_then(Value::as_str);
+    matches!(nd_perm::sections::section_level(false, Some(role), s("section_access_json"), s("custom_kinds_json"), section), Some("read" | "edit"))
+}
+
 /// `find_relevant_entities(db, world, query, limit, user)`: entity rows, best first; `viewer` = (user id, is_gm)
 pub fn find_relevant_entities(db: &Connection, wid: i64, query: &str, limit: usize, viewer: (i64, bool)) -> Option<Vec<Map<String, Value>>> {
     let (uid, gm) = viewer;
@@ -288,8 +308,12 @@ pub fn find_relevant_entities(db: &Connection, wid: i64, query: &str, limit: usi
     use rusqlite::types::Value as V;
     let words = query_words(query)?;
     if words.is_empty() {
-        return rows(&format!("SELECT e.* FROM entities e WHERE e.world_id = ?1{visible} ORDER BY e.kind, e.name LIMIT {limit}"),
-                    if gm { vec![V::Integer(wid)] } else { vec![V::Integer(wid), V::Integer(uid)] });
+        if gm {
+            return rows(&format!("SELECT e.* FROM entities e WHERE e.world_id = ?1 ORDER BY e.kind, e.name LIMIT {limit}"), vec![V::Integer(wid)]);
+        }
+        let mut all = openable(db, wid, uid, rows(&format!("SELECT e.* FROM entities e WHERE e.world_id = ?1{visible} ORDER BY e.kind, e.name"), vec![V::Integer(wid), V::Integer(uid)])?)?;
+        all.truncate(limit);
+        return Some(all);
     }
     // find_relevant_entities_fts (an FTS failure - Python's ILIKE fallback - is Python's)
     let term = |w: &str| {
@@ -324,7 +348,7 @@ pub fn find_relevant_entities(db: &Connection, wid: i64, query: &str, limit: usi
                 keep.push(e);
             }
         }
-        ordered = keep;
+        ordered = openable(db, wid, uid, keep)?;
     }
     ordered.truncate(limit);
     Some(ordered)
@@ -567,7 +591,10 @@ fn priority_entities_context_as(db: &Connection, wid: i64, query: &str, exclude:
         None => String::new(),
     };
     let mut st = db.prepare_cached(&format!("SELECT * FROM entities WHERE world_id = ?1 AND rag_priority = 1{visible}")).ok()?;
-    let rows: Vec<Map<String, Value>> = st.query_map([wid], |r| crate::layout::row_map(r)).ok()?.collect::<Result<_, _>>().ok()?;
+    let mut rows: Vec<Map<String, Value>> = st.query_map([wid], |r| crate::layout::row_map(r)).ok()?.collect::<Result<_, _>>().ok()?;
+    if let Some(uid) = player {
+        rows = openable(db, wid, uid, rows)?;
+    }
     let mut scored: Vec<(i64, Map<String, Value>, String, String)> = vec![];
     for e in rows {
         if e.get("id").and_then(|v| v.as_i64()).is_some_and(|i| exclude.contains(&i)) {
@@ -720,10 +747,19 @@ pub fn smart_world_context_as(db: &Connection, wid: i64, query: &str, entity_lim
         let not_in = if matched.is_empty() { String::new() } else {
             format!(" AND id NOT IN ({})", matched.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","))
         };
-        non_notes.extend(rows(format!("SELECT * FROM entities WHERE world_id = ?1 AND kind != 'note'{not_in}{visible} ORDER BY kind, name LIMIT {}", entity_limit - non_notes.len()))?);
+        let mut more = rows(format!("SELECT * FROM entities WHERE world_id = ?1 AND kind != 'note'{not_in}{visible} ORDER BY kind, name"))?;
+        if let Some(uid) = player {
+            more = openable(db, wid, uid, more)?;
+        }
+        more.truncate(entity_limit - non_notes.len());
+        non_notes.extend(more);
     }
     if notes_limit > 0 {
-        let latest = rows(format!("SELECT * FROM entities WHERE world_id = ?1 AND kind = 'note'{visible} ORDER BY updated_at DESC LIMIT {notes_limit}"))?;
+        let mut latest = rows(format!("SELECT * FROM entities WHERE world_id = ?1 AND kind = 'note'{visible} ORDER BY updated_at DESC"))?;
+        if let Some(uid) = player {
+            latest = openable(db, wid, uid, latest)?;
+        }
+        latest.truncate(notes_limit);
         notes.extend(latest.into_iter().filter(|e| !matched.contains(&id_of(e))));
     }
     let mut display: Vec<Map<String, Value>> = vec![];
@@ -749,9 +785,10 @@ pub fn smart_world_context_as(db: &Connection, wid: i64, query: &str, entity_lim
         display = front;
     }
     let context = format_context_eligible(db, &display, strip_secrets, query, Some(&matched))?;
-    let rules = rules_context_as(&world, query, RULES_SECTION_LIMIT, !strip_secrets)?;
+    let reads = |section: &str| player.map_or(true, |u| member_reads(db, &world, u, section));
+    let rules = if reads("rules") { rules_context_as(&world, query, RULES_SECTION_LIMIT, !strip_secrets)? } else { String::new() };
     let priority = priority_entities_context_as(db, wid, query, &matched, player)?;
-    let chars = characters_context_as(db, &world, query, player)?;
+    let chars = if reads("characters") { characters_context_as(db, &world, query, player)? } else { String::new() };
     let extra = [rules, priority, chars].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n");
     let context = if extra.is_empty() { context } else if context.is_empty() { extra } else { format!("{extra}\n\n{context}") };
     Some((context, non_notes, notes))

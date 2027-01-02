@@ -418,3 +418,15 @@ A button the GM turned on stays on until turned off; the automatic detection of 
 * **Lore check** (*Check against the world* on a draft): 8 passages of up to 1,400 characters; 16 of up to 3,000 for a Large model with a window of 64k or more. A Small model is asked about at most 2,800 characters of passages at a time, so it answers several short questions.
 * **Batch**: a Large model with a window of 64k or more makes up to 4 entries in one call, so they can know each other. If a call comes back with fewer usable entries than asked, those are kept and the rest of the batch is made one at a time.
 
+
+## Sources and citations
+
+- Every citation of an answer has `source` (the same id for the same thing in every answer: `entity:12`, `fact:3`, `file:source-7`), `world` and `visibility`
+  (`players`, `some`, `gm`, `mixed` = players but with hidden parts, `web`, `project`). The labels (`[S1]`, `[E1]`, `[W1]`) are kept with the saved turn.
+- A finished answer carries `ledger` (every source it was given, once each, in the order first read, with all its labels) and `evidence_check`:
+  `unknown` (labels that match no source), `uncited_count`/`uncited` (statements that name a read source's title and cite nothing), `cites_none`
+  (a long answer citing nothing it read), `no_sources` (nothing was read). The check is a fixed rule, not a model: it cannot tell whether a cited passage
+  really says what the sentence says, and it does not see a claim that names no source. Drafts and other code blocks are not checked.
+- The players' Chronicler numbers what it gives the model (`[F1]` facts, `[S1]` entries), sends them as a `{"sources": [...]}` stream frame before the
+  answer, and the page lists the cited ones. Entries follow the entry page's own rule (section level, visibility, grants) and excerpts are the asker's
+  text. A fact links to `/facts` only for someone who may open it. Only the GM is told a source's visibility. Code: `sources.rs`, `ai.rs`.
