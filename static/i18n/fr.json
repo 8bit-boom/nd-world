@@ -1383,5 +1383,12 @@
  "deep read": "lecture approfondie",
  "web": "web",
  "remembered choices": "choix mémorisés",
- "Used": "Utilisé"
+ "Used": "Utilisé",
+ "Goal is about": "Objet du but",
+ "The world as it is": "Le monde tel qu'il est",
+ "Making new material": "Créer du nouveau",
+ "new material allowed": "nouveauté autorisée",
+ "facts only": "faits seulement",
+ "Cites text the AI wrote earlier, which is not your world's own: {list}.": "Cite un texte écrit auparavant par l'IA, qui ne vient pas de votre monde : {list}.",
+ "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "Le monde tel qu'il est : l'agent n'affirme que ce que disent vos sources. Nouveau : il peut inventer autant que le réglage Créativité le permet. Automatique décide d'après le but."
 }

@@ -92,12 +92,19 @@ fn caps_of(backend: Option<&crate::ai::Backend>, model: &str, think: &super::Thi
 }
 
 /// Start the agent: the job row, then the loop in the background. Returns the job id.
-pub(super) fn start_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, goal: &str, max_steps: Option<i64>, lang: String, think: super::Think, web: Option<String>) -> Option<i64> {
+pub(super) fn start_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, goal: &str, max_steps: Option<i64>, lang: String, mut think: super::Think, rules: super::policy::Policy, web: Option<String>) -> Option<i64> {
     let backend = super::settings::backend_for(db, wid, pid);
+    // a creating run takes the creativity nudge, below a temperature the GM set; it is kept with the thinking choices, so a resumed run has it
+    if let Some(b) = backend.as_ref().filter(|_| !think.sampling.contains_key("temperature")) {
+        let effective = super::settings::effective(b, &b.model, think.on, &serde_json::Map::new(), &serde_json::Map::new());
+        if let Some(t) = rules.temperature(effective.get("temperature").and_then(|v| v["value"].as_f64()).unwrap_or(0.7)) {
+            think.sampling.insert("temperature".into(), json!(t));
+        }
+    }
     let total = steps_for(&caps_of(backend.as_ref(), backend.as_ref().map_or("", |b| b.model.as_str()), &think), &think, max_steps);
-    let jid = insert_job(db, wid, pid, "agent", &json!([{"step":"goal","detail":clean(goal,300)}]), &json!({"goal":clean(goal,500),"done":0,"total":total,"think":think.label(),"log":[]}))?;
+    let jid = insert_job(db, wid, pid, "agent", &json!([{"step":"goal","detail":clean(goal,300)}]), &json!({"goal":clean(goal,500),"done":0,"total":total,"think":think.label(),"options":options_of(&rules, &think),"log":[]}))?;
     let (cfg, goal) = (cfg.clone(), goal.to_string());
-    tokio::runtime::Handle::try_current().ok()?.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_agent(cfg, wid, pid, jid, goal, max_steps, lang, think, web, None)).await });
+    tokio::runtime::Handle::try_current().ok()?.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_agent(cfg, wid, pid, jid, goal, max_steps, lang, think, Some(rules), web, None)).await });
     Some(jid)
 }
 
@@ -130,7 +137,7 @@ pub(super) fn resume_agent(cfg: &Config, db: &Connection, wid: i64, pid: i64, ji
         return true;
     };
     let (cfg, wid, pid) = (cfg.clone(), wid, pid);
-    handle.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_agent(cfg, wid, pid, jid, goal, Some(max_steps), lang, think, None, Some((state, tier)))).await });
+    handle.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_agent(cfg, wid, pid, jid, goal, Some(max_steps), lang, think, None, None, Some((state, tier)))).await });
     true
 }
 
@@ -225,7 +232,7 @@ fn resume_checkpoint(cfg: &Config, db: &Connection, wid: i64, pid: i64, jid: i64
         return false;
     };
     let cfg = cfg.clone();
-    handle.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_agent(cfg, wid, pid, jid, goal, Some(max_steps), lang, think, None, Some((state, tier)))).await });
+    handle.spawn(async move { crate::ai::call::in_job(still_running(&cfg, jid), run_agent(cfg, wid, pid, jid, goal, Some(max_steps), lang, think, None, None, Some((state, tier)))).await });
     true
 }
 
@@ -303,6 +310,9 @@ pub(crate) struct AgentState {
     /// how much of the schema the model server takes (agent_kit)
     #[serde(default)]
     pub schema_level: i64,
+    /// what the run may claim and invent (policy.rs)
+    #[serde(default)]
+    pub policy: Value,
     /// (LM-21) pictures sent to the model in this run
     #[serde(default)]
     pub looks: i64,
@@ -434,7 +444,7 @@ fn read_many(db: &Connection, wid: i64, pid: i64, calls: &[Value], room: usize, 
 }
 
 /// (LM-18) Does the goal ask for something to be made? Then a run that staged nothing is checked too.
-fn asks_for_drafts(goal: &str) -> bool {
+pub(super) fn asks_for_drafts(goal: &str) -> bool {
     super::paste::words(goal).iter().any(|w| matches!(w.as_str(), "draft" | "drafts" | "create" | "stage" | "add" | "make") || ["созда", "добав", "черновик", "придума"].iter().any(|s| w.starts_with(s)))
 }
 
@@ -459,12 +469,26 @@ fn check_text(db: &Connection, goal: &str, staged: &[i64]) -> String {
         clean(goal, 500), if titles.is_empty() { "nothing".to_string() } else { titles.join("; ") })
 }
 
-async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, asked_steps: Option<i64>, lang: String, think: super::Think, web: Option<String>, resume: Option<(AgentState, Option<Caps>)>) {
+/// The choices a run is held to, shown beside its goal
+fn options_of(rules: &super::policy::Policy, think: &super::Think) -> Value {
+    let mut out = rules.to_value();
+    out["think"] = json!(think.label());
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, asked_steps: Option<i64>, lang: String, think: super::Think, rules: Option<super::policy::Policy>, web: Option<String>, resume: Option<(AgentState, Option<Caps>)>) {
     let (resume, saved_caps) = match resume {
         Some((s, c)) => (Some(s), c),
         None => (None, None),
     };
     let mut st = resume.clone().unwrap_or_default();
+    // a run saved before the rules were kept takes them from its goal and the project's saved creativity
+    let rules = rules.or_else(|| super::policy::Policy::from_value(&st.policy)).unwrap_or_else(|| {
+        let saved = writes::open(&cfg).and_then(|db| super::settings::project_composer(&db, wid, pid).get("creativity").and_then(Value::as_str).map(str::to_string));
+        super::policy::Policy::of(None, saved.as_deref(), &goal)
+    });
+    st.policy = rules.to_value();
     if web.is_some() {
         st.web = web;
     }
@@ -513,10 +537,11 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
         }
         None => system,
     };
+    let system = format!("{system}{}", rules.block());
     if st.messages.is_empty() {
         st.messages = vec![json!({"role":"user","content":format!("Goal: {goal}\n\nProject notes: {}", if notes.trim().is_empty() { "(none)".to_string() } else { clean(&notes, 2000) })})];
     }
-    let result_of = |st: &AgentState, done: i64| json!({"goal":clean(&goal,500),"done":done,"total":max_steps,"think":think.label(),"think_state":think.to_value(),"lang":lang,"tier":caps.tier.name(),"staged":st.staged,"applied":st.applied,"files":st.made,"log":st.log});
+    let result_of = |st: &AgentState, done: i64| json!({"goal":clean(&goal,500),"done":done,"total":max_steps,"think":think.label(),"think_state":think.to_value(),"options":options_of(&rules, &think),"lang":lang,"tier":caps.tier.name(),"staged":st.staged,"applied":st.applied,"files":st.made,"log":st.log});
 
     if let Some(pending) = st.pending_action.take() {
         let action = pending["action"].as_str().unwrap_or("work");
@@ -883,6 +908,7 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
         staged_note.push_str(&format!("\n\nFrom the web (not part of your world unless you decide so):\n{}", pages.join("\n")));
     }
     let body = format!("{answer}{staged_note}");
+    crate::sources::annotate(&db, wid, &mut labels.cites);
     let _ = db.execute_batch("BEGIN IMMEDIATE");
     let artifact = insert_artifact(&db, wid, pid, "agent_report", &format!("Agent: {}", clean(&goal, 80)), &body, &Value::Array(labels.cites.clone()));
     let Some(artifact) = artifact else {
@@ -892,6 +918,13 @@ async fn run_agent(cfg: Config, wid: i64, pid: i64, jid: i64, goal: String, aske
     let mut result = result_of(&st, st.step);
     for (k, v) in [("ok", json!(true)), ("finished", json!(finished)), ("artifact_id", json!(artifact)), ("citations", json!(labels.cites))] {
         result[k] = v;
+    }
+    // a report on the world as it is says what it claims without support, like a chat answer
+    if rules.intent == super::policy::Intent::Facts {
+        let check = crate::sources::check_answer(&answer, &labels.cites);
+        if !check.is_null() {
+            result["evidence_check"] = check;
+        }
     }
     let final_status = if finished { "completed" } else { "incomplete" };
     job_finish(&db, jid, final_status, &result, "");

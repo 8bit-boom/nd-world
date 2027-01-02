@@ -438,3 +438,16 @@ A new answer takes what its request leaves out from the project's saved choices:
 request says is never replaced. The Web switch is not filled in: the internet is used only when the request itself asks. A "continue" keeps the continued answer's options; answering questions and resuming keep the stored request. Agent
 runs and audits read `run` too; the Entities tab's prompts now carry the remembered preference lines. The effective options are stored in the turn's
 request and shown under the question ("Used: …"), including the ask mode the server chose (`assume` when ✨ Create answers at once).
+
+## What an agent run may claim and invent (`policy.rs`)
+
+* **Source classes**, by the source's kind: `world` (entries, notes, quests, facts, sessions, rules), `reference` (project documents and anything unknown),
+  `generated` (files and reports the AI wrote) and `web`. Every citation carries it as `origin`, and an answer or report that cites `generated` text says so.
+* **Intent** of an agent run: `facts` or `create`. The request's `intent` decides (the **Goal is about** list); without it, a goal that asks for something
+  to be made is `create`, any other `facts`.
+* `facts`: state only what a source says, whatever Creativity is set to; the finished report is checked for unsupported claims like a chat answer
+  (`evidence_check` on the job). `create`: the Creativity setting (the request's, else the project's saved one) says how far to invent and nudges the
+  temperature (never over one you set); invented material is not cited.
+* The Think level, the intent and the creativity are kept in the job (`result.options`) and shown in **Plan & Jobs**; a run that is answered, resumed
+  after a restart or continued keeps them. Chat turns already keep their own request, which the script follow-up pass uses.
+

@@ -63,6 +63,7 @@ pub fn annotate(db: &Connection, wid: i64, cites: &mut [Value]) {
         o.insert("source".into(), json!(source_key(&kind, &reference, source_id)));
         o.insert("world".into(), json!(wid));
         o.insert("visibility".into(), json!(visibility(db, wid, &kind, &reference)));
+        o.insert("origin".into(), json!(crate::world_workbench::policy::origin(&kind).name()));
     }
 }
 
@@ -84,7 +85,7 @@ pub fn ledger(cites: &[Value]) -> Vec<Value> {
             }
             continue;
         }
-        out.push(json!({"source": key, "ids": if label.is_empty() { json!([]) } else { json!([label]) }, "title": g("title"), "kind": g("kind"), "url": g("url"), "visibility": g("visibility")}));
+        out.push(json!({"source": key, "ids": if label.is_empty() { json!([]) } else { json!([label]) }, "title": g("title"), "kind": g("kind"), "url": g("url"), "visibility": g("visibility"), "origin": g("origin")}));
     }
     out
 }
@@ -158,14 +159,17 @@ pub fn check_answer(text: &str, cites: &[Value]) -> Value {
     let uncited: Vec<String> = statements(text).into_iter()
         .filter(|s| labels_in(s).is_empty() && titles.iter().any(|t| s.to_lowercase().contains(t.as_str())))
         .collect();
+    // text the AI wrote earlier is not the world's own word for anything
+    let generated: Vec<String> = used.iter().filter(|l| cites.iter().any(|c| c["id"] == l.as_str() && c["origin"] == "generated"))
+        .fold(vec![], |mut out, l| { if !out.contains(l) { out.push(l.clone()); } out });
     let draft = text.contains("```");
     let cites_none = !cites.is_empty() && !draft && text.chars().count() >= 160 && !used.iter().any(|l| known.contains(&l.as_str()));
     let no_sources = cites.is_empty() && !draft;
-    if unknown.is_empty() && uncited.is_empty() && !cites_none && !no_sources {
+    if unknown.is_empty() && uncited.is_empty() && !cites_none && !no_sources && generated.is_empty() {
         return Value::Null;
     }
     json!({"unknown": unknown, "uncited_count": uncited.len(), "uncited": uncited.iter().take(3).map(|s| s.chars().take(100).collect::<String>()).collect::<Vec<_>>(),
-        "cites_none": cites_none, "no_sources": no_sources})
+        "cites_none": cites_none, "no_sources": no_sources, "generated": generated})
 }
 
 /// A finished answer's `ledger` and `evidence_check`, added to the message or view that shows it.
@@ -211,5 +215,12 @@ mod tests {
         assert_eq!(check_answer("Ports are busy.", &[])["no_sources"], true);
         assert!(check_answer("```nd-create\n{\"name\":\"Iron Guild\"}\n```", &cites).is_null(), "a draft is not a claim");
         assert!(check_answer("", &[]).is_null());
+    }
+
+    #[test]
+    fn citing_text_the_ai_wrote_is_said() {
+        let cites = vec![json!({"id": "S1", "title": "Old report", "kind": "made_file", "origin": "generated"}), json!({"id": "S2", "title": "Harbour", "kind": "entity", "origin": "world"})];
+        assert_eq!(check_answer("The harbour is closed [S1]. It has one gate [S1].", &cites)["generated"], json!(["S1"]));
+        assert!(check_answer("The harbour is closed [S2].", &cites).is_null());
     }
 }

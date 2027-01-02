@@ -1383,5 +1383,12 @@
  "deep read": "gründliches Lesen",
  "web": "Web",
  "remembered choices": "gemerkte Entscheidungen",
- "Used": "Verwendet"
+ "Used": "Verwendet",
+ "Goal is about": "Worum geht es im Ziel",
+ "The world as it is": "Die Welt, wie sie ist",
+ "Making new material": "Neues Material schaffen",
+ "new material allowed": "neues Material erlaubt",
+ "facts only": "nur Fakten",
+ "Cites text the AI wrote earlier, which is not your world's own: {list}.": "Zitiert früher von der KI geschriebenen Text, der nicht aus deiner Welt stammt: {list}.",
+ "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "Die Welt, wie sie ist: Der Agent behauptet nur, was deine Quellen sagen. Neues Material: Er darf erfinden, soweit die Kreativitätseinstellung es erlaubt. Automatisch entscheidet nach dem Ziel."
 }

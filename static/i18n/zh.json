@@ -1383,5 +1383,12 @@
  "deep read": "深度阅读",
  "web": "网络",
  "remembered choices": "已记住的选择",
- "Used": "已用"
+ "Used": "已用",
+ "Goal is about": "目标内容",
+ "The world as it is": "世界现状",
+ "Making new material": "创作新内容",
+ "new material allowed": "允许新内容",
+ "facts only": "仅限事实",
+ "Cites text the AI wrote earlier, which is not your world's own: {list}.": "引用了 AI 之前写的文字，并非你世界本身的内容：{list}。",
+ "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "世界现状：代理只陈述来源中的内容。创作新内容：可在创造力设置允许的范围内发挥。自动则根据目标判断。"
 }

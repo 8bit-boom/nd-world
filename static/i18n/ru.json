@@ -1776,5 +1776,12 @@
  "deep read": "глубокое чтение",
  "web": "веб",
  "remembered choices": "запомненные решения",
- "Used": "Использовано"
+ "Used": "Использовано",
+ "Goal is about": "О чём цель",
+ "The world as it is": "О мире, как он есть",
+ "Making new material": "Создание нового",
+ "new material allowed": "можно придумывать новое",
+ "facts only": "только факты",
+ "Cites text the AI wrote earlier, which is not your world's own: {list}.": "Ссылается на текст, написанный ИИ раньше, а не на ваш мир: {list}.",
+ "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "О мире, как он есть: агент утверждает только то, что есть в ваших источниках. Создание нового: может придумывать в пределах настройки «Творчество». Автоматически — по тексту цели."
 }

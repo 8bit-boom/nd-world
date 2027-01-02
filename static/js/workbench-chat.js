@@ -1090,6 +1090,7 @@
       if (c.cites_none) line(say("This answer cites none of the passages read. Treat its facts as unchecked."));
       if (c.uncited_count) line(say("Statements that name a source but cite none: {n}.", { n: c.uncited_count }), (c.uncited || []).join("\n"));
       if ((c.unknown || []).length) line(say("Labels that match no source: {list}.", { list: c.unknown.join(", ") }));
+      if ((c.generated || []).length) line(say("Cites text the AI wrote earlier, which is not your world's own: {list}.", { list: c.generated.join(", ") }));
       nodes.push(box);
     }
     if ((m.ledger || []).length) {

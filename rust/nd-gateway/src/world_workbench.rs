@@ -32,6 +32,7 @@ mod language;
 mod blocks;
 pub(crate) mod compose;
 pub(crate) mod paste;
+pub(crate) mod policy;
 pub(crate) use tune::is_russian;
 mod prose;
 mod update;
@@ -3462,6 +3463,9 @@ fn blocking(
                 return detail(StatusCode::BAD_REQUEST, "Say what the agent should do (goal)");
             }
             let think = Think::for_project(&db, wid, pid, &input);
+            // what the request leaves out is what the GM last chose for the project
+            let filled = settings::remembered(&db, wid, pid, &input, &Map::new());
+            let rules = policy::Policy::of(input.get("intent").and_then(Value::as_str), filled.get("creativity").and_then(Value::as_str), &goal);
             // (Pass 1b) the goal is what Automatic reads
             let out = match language::override_of(&input) {
                 Ok(over) => language::of_flow(&db, wid, pid, over.as_deref(), &goal, &crate::i18n::page_code(headers)),
@@ -3469,7 +3473,7 @@ fn blocking(
             };
             // none asked: the Think level decides (and the model's tier: LM-18)
             let steps = input.get("max_steps").and_then(Value::as_i64);
-            match agent::start_agent(cfg, &db, wid, pid, &goal, steps, if matches!(out.code.as_str(), "en" | "ru") { out.tail() } else { format!("{}{}", out.rules(false, false), out.tail()) }, think, (input.get("web").and_then(Value::as_bool) == Some(true)).then(|| clean(input.get("web_lang").and_then(Value::as_str).unwrap_or(""), 5).to_lowercase())) {
+            match agent::start_agent(cfg, &db, wid, pid, &goal, steps, if matches!(out.code.as_str(), "en" | "ru") { out.tail() } else { format!("{}{}", out.rules(false, false), out.tail()) }, think, rules, (input.get("web").and_then(Value::as_bool) == Some(true)).then(|| clean(input.get("web_lang").and_then(Value::as_str).unwrap_or(""), 5).to_lowercase())) {
                 Some(job_id) => reply(StatusCode::OK, &json!({"ok":true,"job_id":job_id,"jobs":list_jobs(&db, wid, pid)["jobs"]})),
                 None => detail(StatusCode::INTERNAL_SERVER_ERROR, "Could not start the agent"),
             }

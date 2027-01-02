@@ -552,7 +552,7 @@ function runProjectAgent() {
   if (window.wbInputMemory && _wbProject) window.wbInputMemory.save(wbAgentGoalStorage(), wbAgentGoalUser(), _wbProject.id, goal);
   const webBox = document.getElementById('project-agent-web');
   const web = !!(webBox && webBox.checked && window.wbWeb && window.wbWeb.enabled());
-  _runProjectJob('/agent', { goal, think: wbThink(), preserve_thinking: wbPreserve(), extra_passes: wbExtraPasses(), web: web || undefined, web_lang: web && window.ndI18n ? window.ndI18n.lang : undefined }, 'Agent', el);
+  _runProjectJob('/agent', { goal, intent: (document.getElementById('project-agent-intent') || {}).value || undefined, think: wbThink(), preserve_thinking: wbPreserve(), extra_passes: wbExtraPasses(), web: web || undefined, web_lang: web && window.ndI18n ? window.ndI18n.lang : undefined }, 'Agent', el);
 }
 
 // The reports a project has produced (plans, agent runs, audits): newest first, each opens to its text, findings and citations.
@@ -655,6 +655,26 @@ function _jobLine(job) {
   if (r.text) bits.push(r.text.replace(/[*_`#>]/g, '').split('\n').map((x) => x.trim()).filter(Boolean)[0].slice(0, 120));
   return bits.join(' · ');
 }
+// what an agent run was held to (the server records it), and what its report claims without support
+function _jobRules(r) {
+  const say = (s, v) => { let out = window.ndI18n ? window.ndI18n.t(s) : s; Object.keys(v || {}).forEach((k) => { out = out.split('{' + k + '}').join(v[k]); }); return out; };
+  const LORE = { lore: 'stick to my lore', gaps: 'fill gaps', inventive: 'inventive', wild: 'wild' };
+  const o = r.options, c = r.evidence_check, lines = [];
+  if (o) {
+    const parts = [say('Think') + ': ' + (o.think === 'off' ? say('Off') : o.think)];
+    if (o.intent === 'create') parts.push(say('new material allowed'), say('Lore') + ': ' + say(LORE[o.creativity] || o.creativity));
+    else parts.push(say('facts only'));
+    lines.push(say('Used') + ': ' + parts.join(' · '));
+  }
+  if (c) {
+    if (c.no_sources) lines.push('⚠ ' + say('Nothing in your sources was read for this answer. Treat its facts as unchecked.'));
+    if (c.cites_none) lines.push('⚠ ' + say('This answer cites none of the passages read. Treat its facts as unchecked.'));
+    if (c.uncited_count) lines.push('⚠ ' + say('Statements that name a source but cite none: {n}.', { n: c.uncited_count }));
+    if ((c.unknown || []).length) lines.push('⚠ ' + say('Labels that match no source: {list}.', { list: c.unknown.join(', ') }));
+    if ((c.generated || []).length) lines.push('⚠ ' + say("Cites text the AI wrote earlier, which is not your world's own: {list}.", { list: c.generated.join(', ') }));
+  }
+  return lines;
+}
 function _jobDetails(job) {
   const r = job.result || {};
   const box = document.createElement('div');
@@ -664,6 +684,7 @@ function _jobDetails(job) {
   if (job.playbook === 'fill_thin' && window.wbThin) { window.wbThin.itemLines(job).forEach(add); return box; }
   if ((job.playbook === 'create_batch' || job.playbook === 'long_text') && window.wbBatch) { window.wbBatch.itemLines(job).forEach(add); if (!box.childNodes.length) add('No items yet.'); return box; }
   if (r.goal && job.playbook !== 'agent') add('Goal: ' + r.goal);
+  if (job.playbook === 'agent') _jobRules(r).forEach((line) => { const d = document.createElement('div'); d.setAttribute('data-i18n-skip', ''); d.textContent = line; box.appendChild(d); });
   if (r.text) {
     const body = document.createElement('div');
     body.style.cssText = 'white-space:pre-wrap;margin:.3rem 0;padding:.4rem .5rem;border:1px solid var(--border);border-radius:4px;color:var(--text);max-height:340px;overflow:auto';

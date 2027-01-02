@@ -1383,5 +1383,12 @@
  "deep read": "精読",
  "web": "ウェブ",
  "remembered choices": "記憶した選択",
- "Used": "使用設定"
+ "Used": "使用設定",
+ "Goal is about": "目標の内容",
+ "The world as it is": "現状の世界",
+ "Making new material": "新しい内容の作成",
+ "new material allowed": "新規の内容を許可",
+ "facts only": "事実のみ",
+ "Cites text the AI wrote earlier, which is not your world's own: {list}.": "AIが以前書いた文章を引用しています（あなたの世界のものではありません）: {list}。",
+ "The world as it is: the agent states only what your sources say. Making new material: it may invent as far as the Creativity setting allows. Automatic decides from the goal.": "現状の世界：エージェントは情報源にあることだけを述べます。新規作成：創造性の設定の範囲で創作できます。自動は目標から判断します。"
 }
